@@ -8,6 +8,20 @@ from mobilerun import telemetry
 from mobilerun_agents.config.settings import get_agent_settings
 from mobilerun_agents.config.user_config import AgentConfig, MobileConfig
 
+_TERMINAL_REASONS: frozenset[str] = frozenset(
+    {
+        "complete",
+        "max_steps",
+        "stuck",
+        "cycle",
+        "abstained",
+        "repair_attempts",
+        "output_attempts",
+        "output_validation",
+        "error",
+    }
+)
+
 
 class RunAnalytics:
     def __init__(
@@ -84,7 +98,9 @@ class RunAnalytics:
             },
         )
 
-    async def finish(self, success: bool, steps: int) -> None:
+    async def finish(
+        self, success: bool, steps: int, reason: str, error: str | None = None
+    ) -> None:
         if self._finished:
             return
         self._finished = True
@@ -94,6 +110,8 @@ class RunAnalytics:
                 "run_id": self._run_id,
                 "success": success,
                 "steps": steps,
+                "reason": reason if reason in _TERMINAL_REASONS else "unknown",
+                "error": error,
                 "unique_packages_count": len(self._packages),
                 "unique_activities_count": len(self._activities),
             },

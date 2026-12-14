@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Include terminal reasons and exception class names in run-finished telemetry.
+
 - Known limit: verification codes appear in run data.
 
 - Remove the add-on's `sensitive_parameters` tool option. Local tool inputs and device actions use the standard recording behavior.

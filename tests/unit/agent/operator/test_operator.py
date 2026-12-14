@@ -429,8 +429,13 @@ async def test_caller_recorder_ownership_and_opt_out(config, tmp_path, kind):
 @pytest.mark.anyio
 @pytest.mark.parametrize("exit_kind", ["unsuccessful", "error", "cancel"])
 async def test_owned_recording_finalizes_without_macro_on_unsuccessful_exit(
-    config, tmp_path, exit_kind
+    config, tmp_path, exit_kind, monkeypatch
 ):
+    from mobilerun import telemetry
+
+    events = []
+    monkeypatch.setattr(telemetry, "capture", lambda name, props: events.append((name, props)))
+    monkeypatch.setattr(telemetry, "flush", lambda timeout: None)
     acted = asyncio.Event()
 
     class Selector(Script):
@@ -466,6 +471,8 @@ async def test_owned_recording_finalizes_without_macro_on_unsuccessful_exit(
     assert manifest["status"] == ("cancelled" if exit_kind == "cancel" else "failed")
     assert json.loads((folder / "steps.jsonl").read_text())["ok"] is True
     assert not (tmp_path / "macros").exists()
+    if exit_kind == "cancel":
+        assert not any(name == "run_finished" for name, _ in events)
 
 
 @pytest.mark.anyio
@@ -636,9 +643,76 @@ async def test_run_telemetry_uses_actual_run_configuration(config, monkeypatch):
         "run_id",
         "success",
         "steps",
+        "reason",
+        "error",
         "unique_packages_count",
         "unique_activities_count",
     }
+    assert finished["reason"] == "complete"
+    assert finished["error"] is None
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("case", ["max_steps", "schema", "error", "unknown"])
+async def test_run_finished_terminal_details(config, monkeypatch, case):
+    from mobilerun import telemetry
+
+    events = []
+    monkeypatch.setattr(telemetry, "capture", lambda name, props: events.append((name, props)))
+    monkeypatch.setattr(telemetry, "flush", lambda timeout: None)
+
+    class TerminalWorkflow(Workflow):
+        @step
+        async def finish(self, ctx: Context, ev: StartEvent) -> StopEvent:
+            if case == "error":
+                raise ValueError("private exception message")
+            status = TerminalStatus(
+                success=case == "schema",
+                reason={"schema": "complete", "unknown": "private terminal reason"}.get(
+                    case, "max_steps"
+                ),
+            )
+            ctx.write_event_to_stream(Finished(steps=1))
+            return StopEvent(result=Outcome(status=status, output={"count": "private output"}))
+
+    async with fake_device() as phone:
+
+        async def run():
+            return await consumers.execute_workflow(
+                TerminalWorkflow,
+                config,
+                phone,
+                "read",
+                (),
+                Answer if case == "schema" else None,
+                1,
+                5,
+                memory_factory=lambda: RunMemory.for_executor(config, "android"),
+                record=False,
+            )
+
+        if case == "error":
+            with pytest.raises(ValueError):
+                await run()
+        else:
+            result = await run()
+            assert not result.success
+
+    finished = [props for name, props in events if name == "run_finished"]
+    assert len(finished) == 1
+    assert (
+        finished[0]["reason"]
+        == {
+            "max_steps": "max_steps",
+            "schema": "output_validation",
+            "error": "error",
+            "unknown": "unknown",
+        }[case]
+    )
+    assert finished[0]["error"] == ("ValueError" if case == "error" else None)
+    assert "private exception message" not in str(finished[0])
+    assert "private output" not in str(finished[0])
+    assert "private terminal reason" not in str(finished[0])
 
 
 @pytest.mark.anyio
