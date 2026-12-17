@@ -1771,3 +1771,52 @@ async def test_public_operator_rejects_duplicate_extension_names(config):
             pytest.raises(ValueError, match="Duplicate registry extension namespace"),
         ):
             await agent.do(phone, "finish")
+
+
+@pytest.mark.anyio
+async def test_sdk_number_and_proxy_share_only_explicit_grants(config, monkeypatch):
+    import httpx
+    from mobilerun.errors.operators import ExtensionBindError
+    from mobilerun_core import ConnectProxyRef
+    from mobilerun_sdk import AsyncMobilerun
+    from mobilerun_sdk.sdk import AsyncConnectProxyManager, AsyncPhoneNumberManager
+
+    def unexpected(request):
+        pytest.fail("Selecting SDK handles must not request cloud operations")
+
+    class Probe(Script):
+        async def select(self, ctx, facts, memory, registry):
+            assert set(registry.by_name) == {
+                "complete",
+                "phone_number_messages",
+                "phone_number_wait_for_code",
+                "proxy_status",
+                "proxy_apply",
+            }
+            return await super().select(ctx, facts, memory, registry)
+
+    async with (
+        AsyncMobilerun(
+            api_key="offline",
+            http_client=httpx.AsyncClient(transport=httpx.MockTransport(unexpected)),
+        ) as client,
+        fake_device() as phone,
+        fake_device() as other,
+    ):
+        for device in (phone, other):
+            monkeypatch.setattr(device, "proxy_types", (ConnectProxyRef,))
+            monkeypatch.setattr(device, "supports", lambda name: name == "set_proxy")
+        number = AsyncPhoneNumberManager(client).from_id("fake-number")
+        proxy = AsyncConnectProxyManager(client).from_id("existing")
+        selector = Probe(
+            ("proxy_apply", {"id": "existing"}), ("complete", {"success": True, "message": "done"})
+        )
+        operator = AgentOperator(selector, resources=[number, proxy], record=False)
+        with (
+            ConfigLoader.override(config),
+            patch.object(phone, "set_proxy", return_value=None) as apply,
+        ):
+            assert (await operator.do(phone, "apply selected proxy", max_steps=3)).success
+            with pytest.raises(ExtensionBindError, match="different device"):
+                await operator.do(other, "apply selected proxy")
+            apply.assert_awaited_once_with(ConnectProxyRef("existing"))

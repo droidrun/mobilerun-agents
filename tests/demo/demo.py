@@ -13,17 +13,13 @@ from typing import TypeVar
 
 import click
 from mobilerun.config.settings import get_settings
-from mobilerun.core.extensions import Extension
 from mobilerun.core.operator import Operator
-from mobilerun.core.phone_number import CloudPhoneNumber
-from mobilerun.errors import ExtensionNotSupported
-from mobilerun.errors.cloud import NumberAttachmentConflict
 from mobilerun.macro import MacroError, MacroPlayer, OlderMacroError, load_macro, resolve_macro_path
 from mobilerun.models.results import ExecutionResult
 from mobilerun_core import Device, LocalDevices, PortalError, UnsupportedOperation
 from mobilerun_core.domains import CloudDevices, DictCredentials, list_credentials
 from mobilerun_sdk import AsyncMobilerun
-from mobilerun_sdk.sdk import AsyncMailboxManager
+from mobilerun_sdk.sdk import AsyncMailboxManager, AsyncPhoneNumberManager
 from pydantic import BaseModel, Field
 from workflows import Context, Workflow, step
 from workflows.events import StartEvent, StopEvent
@@ -87,7 +83,7 @@ CREDENTIAL_GOAL = (
 )
 PHONE_NUMBER_ID: str | None = None  # existing cloud number ID, never a new purchase
 PHONE_NUMBER_GOAL = (
-    "Read the attached phone number and use sms.messages to check the latest inbound SMS "
+    "Use phone_number_messages to check the latest inbound SMS "
     "for a verification code. Report whether you found a code, not the code itself."
 )
 MAILBOX_ID: str | None = None  # existing cloud mailbox ID, never a new purchase
@@ -207,25 +203,16 @@ async def planner_delegation(phone: Device, goal: str = GOAL) -> Result:
     return await execute(PlanningOperator(planner, await delegated_selector()), phone, goal)
 
 
-async def with_extension(
+async def with_resource(
     phone: Device,
-    extension: object,
+    resource: object,
     goal: str,
-    exclude: tuple[str, ...] = (),
     output: type[T] | None = None,
     *,
     native_names: Collection[str] = (),
 ) -> ExecutionResult[T]:
-    config = ConfigLoader.load().model_copy(deep=True)
-    config.tools.exclude = [*(config.tools.exclude or []), *exclude]
-    with ConfigLoader.override(config):
-        operator = AgentOperator(
-            await llm_selector(),
-            extensions=(extension,) if isinstance(extension, Extension) else (),
-            resources=() if isinstance(extension, Extension) else (extension,),
-            native_names=native_names,
-        )
-        return await execute(operator, phone, goal, output)
+    operator = AgentOperator(await llm_selector(), resources=[resource], native_names=native_names)
+    return await execute(operator, phone, goal, output)
 
 
 # Use a local fake vault or an existing cloud entry without exposing its value.
@@ -248,7 +235,7 @@ async def vault_login(phone: Device) -> str:
         ]
         if len(matches) != 1:
             return "skipped: expected one matching credential"
-        result: Result = await with_extension(
+        result: Result = await with_resource(
             phone,
             matches[0],
             CREDENTIAL_GOAL.format(name=CREDENTIAL_NAME),
@@ -257,38 +244,28 @@ async def vault_login(phone: Device) -> str:
     return f"success={result.success} steps={result.steps}"
 
 
-async def verification_status(
-    phone: Device, extension: object, goal: str, exclude: tuple[str, ...] = ()
-) -> str:
+async def verification_status(phone: Device, resource: object, goal: str) -> str:
     goal += " Set output.found to true or false and leave the completion message null."
     # These examples present only a boolean; omit per-step and free-form console output.
     was_disabled = AGENT_CONSOLE.disabled
     AGENT_CONSOLE.disabled = True
     try:
-        result = await with_extension(phone, extension, goal, exclude, CodeCheck)
+        result = await with_resource(phone, resource, goal, CodeCheck)
     finally:
         AGENT_CONSOLE.disabled = was_disabled
     status = "found" if result.output and result.output.found else "not found"
     return f"{status}; steps={result.steps}"
 
 
-# Temporarily attach an existing cloud number and read inbound SMS only.
+# Borrow an existing number without changing its device binding.
 async def phone_number(phone: Device) -> str:
     if not PHONE_NUMBER_ID:
         return "skipped: set PHONE_NUMBER_ID"
     if phone.info().backend != "cloud":
-        return "skipped: use a cloud phone with telephony support"
-    async with CloudPhoneNumber(PHONE_NUMBER_ID) as number:
-        if number.device_id is not None:
-            return "skipped: use an unbound cloud number"
-        try:
-            await number.attach(phone)
-        except ExtensionNotSupported:
-            return "skipped: use a cloud phone with telephony support"
-        except NumberAttachmentConflict:
-            return "skipped: use a test phone without a bound number"
-        goal = PHONE_NUMBER_GOAL.replace("sms.messages", "sms__messages")
-        return await verification_status(phone, number, goal, exclude=("sms.send",))
+        return "skipped: use a cloud phone"
+    async with AsyncMobilerun() as client:
+        number = await AsyncPhoneNumberManager(client).get(PHONE_NUMBER_ID)
+        return await verification_status(phone, number, PHONE_NUMBER_GOAL)
 
 
 # Borrow an existing mailbox and wait briefly for a synthetic email code.

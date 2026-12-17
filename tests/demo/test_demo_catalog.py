@@ -9,11 +9,12 @@ from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
+import httpx
 import pytest
 from llama_index.core.base.llms.types import ImageBlock, ToolCallBlock
 from llama_index.core.llms import ChatMessage, ChatResponse, MockLLM
-from mobilerun.core.extensions import Extension, function
 from mobilerun_core.testing import FakeMailbox
+from mobilerun_sdk import AsyncMobilerun
 from pydantic import PrivateAttr
 
 from mobilerun_agents.agent.action_selector.decision_model.base import Decision
@@ -87,7 +88,7 @@ def test_edit_block_is_preserved(demo):
         ),
         "PHONE_NUMBER_ID": None,
         "PHONE_NUMBER_GOAL": (
-            "Read the attached phone number and use sms.messages to check the latest inbound SMS "
+            "Use phone_number_messages to check the latest inbound SMS "
             "for a verification code. Report whether you found a code, not the code itself."
         ),
     }
@@ -165,7 +166,7 @@ class Replies(MockLLM):
                     "credential_type_field",
                     {"id": "com.android.chrome/demo-login", "field": "password"},
                 ),
-                ("sms__messages", {}),
+                ("phone_number_messages", {"id": "fake-number"}),
                 ("mailbox_wait_for_otp", {"id": "fake-mailbox", "timeout": 1}),
                 ("key", {"name_or_code": "back"}),
             ):
@@ -176,7 +177,7 @@ class Replies(MockLLM):
             args["output"] = {"level": 80, "charging": False}
         if tool == "complete" and "mailbox_wait_for_otp" in names:
             args.update(message="314159", output={"found": True})
-        if tool == "complete" and "sms__messages" in names:
+        if tool == "complete" and "phone_number_messages" in names:
             args.update(message="synthetic private SMS body", output={"found": False})
         self._calls.append(tool)
         return ChatResponse(
@@ -197,51 +198,13 @@ class Replies(MockLLM):
         return chunks()
 
 
-class FakeSMS(Extension):
-    default_name = "sms"
-    id = "fake-number"
-    phone_number = None
-    device_id = None
-
-    def __init__(self, expected_device):
-        super().__init__()
-        self.expected_device = expected_device
-        self.events = []
-
-    async def __aenter__(self):
-        return self
-
-    async def __aexit__(self, *exc):
-        self.events.append("close")
-        self.device_id = None
-        await self.close()
-
-    async def attach(self, device, *, replace=False):
-        assert device is self.expected_device and not replace
-        self.device_id = device.device_id
-        self.events.append("attach")
-
-    @function
-    async def messages(self) -> list[str]:
-        """Read synthetic messages."""
-        assert self.device_id is not None
-        self.events.append("messages")
-        return []
-
-    async def send(self, to, text):
-        pytest.fail("demo sent a text")
-
-    async def wait_for_code(self, **kwargs):
-        pytest.fail("SMS demo must read message history")
-
-
 @pytest.mark.parametrize("name", CASES)
 def test_catalog_runs_with_fakes(
     demo, monkeypatch, tmp_path, capsys, name, isolate_device_discovery
 ):
     driver = DemoDriver(expected_text=demo["CREDENTIAL_PASSWORD"])
     phone, history, decisions = fake_device(driver=driver), [], []
-    number = FakeSMS(phone)
+    requests = []
     config = MobileConfig()
     config.tracing.enabled = config.agent.streaming = False
     verification = name in {"phone_number", "mailbox"}
@@ -276,9 +239,59 @@ def test_catalog_runs_with_fakes(
                 message="Jev finished",
             )
 
-    def existing_number(resource_id):
-        assert resource_id == "fake-number"
-        return number
+    def respond(request):
+        requests.append((request.method, request.url.path, dict(request.url.params)))
+        if request.method != "GET":
+            pytest.fail("The demo must only read an existing number")
+        if request.url.path == "/v1/numbers/phones/fake-number":
+            return httpx.Response(
+                200,
+                json={
+                    "data": {
+                        "id": "fake-number",
+                        "state": "active",
+                        "phoneNumber": "+12025550123",
+                        "actions": {"bindDevice": False, "cancel": False, "send": True},
+                        "cancelAtPeriodEnd": False,
+                        "cancellable": False,
+                        "canSend": True,
+                        "lineCapabilities": {"sms": {"inbound": True, "outbound": True}},
+                    }
+                },
+            )
+        if request.url.path == "/v1/numbers/phones/fake-number/messages":
+            return httpx.Response(
+                200,
+                json={
+                    "items": [
+                        {
+                            "id": "msg",
+                            "kind": "message",
+                            "direction": "inbound",
+                            "status": "received",
+                            "body": "synthetic private SMS body",
+                            "createdAt": "2026-01-01T00:00:00Z",
+                            "occurredAt": "2026-01-01T00:00:00Z",
+                        }
+                    ],
+                    "pagination": {
+                        "page": 1,
+                        "pages": 1,
+                        "pageSize": 10,
+                        "hasNext": False,
+                        "hasPrev": False,
+                        "total": 1,
+                    },
+                },
+            )
+        pytest.fail("Unexpected SDK request")
+
+    def client():
+        return AsyncMobilerun(
+            api_key="offline",
+            base_url="https://example.test/v1",
+            http_client=httpx.AsyncClient(transport=httpx.MockTransport(respond)),
+        )
 
     async def existing_mailbox(resource_id):
         assert resource_id == "fake-mailbox"
@@ -295,9 +308,8 @@ def test_catalog_runs_with_fakes(
     for key, value in {
         "build_llm": build_llm,
         "TypeSafeDecisionModel": Jev,
-        "CloudPhoneNumber": existing_number,
         "CloudDevices": lambda: nullcontext(SimpleNamespace(get=connect)),
-        "AsyncMobilerun": nullcontext,
+        "AsyncMobilerun": client,
         "AsyncMailboxManager": lambda client: SimpleNamespace(get=existing_mailbox),
         "PHONE_NUMBER_ID": "fake-number",
         "MAILBOX_ID": "fake-mailbox",
@@ -329,7 +341,8 @@ def test_catalog_runs_with_fakes(
     captured = capsys.readouterr()
     out = captured.out
     assert f"=== {name} ===" in out and CASES[name] in out
-    assert number.events == (["attach", "messages", "close"] if name == "phone_number" else [])
+    if name != "phone_number":
+        assert not requests
     assert demo["CREDENTIAL_PASSWORD"] not in out and "314159" not in out
     if verification:
         assert out.strip().splitlines() == [f"=== {name} ===", CASES[name]]
@@ -358,7 +371,15 @@ def test_catalog_runs_with_fakes(
         )
         assert [args for verb, args, _ in driver.calls if verb == "input_text"] == [("[redacted]",)]
     if name == "phone_number":
-        assert all("sms__messages" in names and "sms__send" not in names for _, names, _ in history)
+        assert requests == [
+            ("GET", "/v1/numbers/phones/fake-number", {}),
+            ("GET", "/v1/numbers/phones/fake-number/messages", {"direction": "inbound"}),
+        ]
+        assert "synthetic private SMS body" in history[-1][0]
+        assert all(
+            names == {"phone_number_messages", "phone_number_wait_for_code", "complete"}
+            for _, names, _ in history
+        )
     if name in {"compare_models", "compare_setups"}:
         assert out.count("\tTrue\t") == (2 if name == "compare_models" else 4)
     if name == "custom_tool":

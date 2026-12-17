@@ -15,7 +15,6 @@ from mobilerun.core.extensions import (
 )
 from mobilerun.core.operator import Operator
 from mobilerun.core.operator.bindings import NATIVE_NAMES
-from mobilerun.core.phone_number import PhoneNumber
 from mobilerun.core.runs import ActionRecording
 from mobilerun.core.screen import ScreenProvider
 from mobilerun.macro import MacroPlayer, build_macro, load_macro
@@ -469,27 +468,22 @@ async def test_opaque_atomic_records_underlying_extension_call(tmp_path, monkeyp
     assert [step.action.arguments["name"] for step in steps] == ["bench.fixed", "bench.ping"]
 
 
-def test_instance_attribute_cannot_expose_phone_number_send(monkeypatch):
-    class Number(PhoneNumber):
-        phone_number = None
-        id = "fixture-number"
-        device_id = None
+@pytest.mark.parametrize("shadow", [False, True])
+def test_cloud_extension_send_alias_stays_blocked(monkeypatch, shadow):
+    class Number(Extension):
+        cloud_native = True
 
         @function
-        async def messages(self, *, after: datetime | None = None) -> list[str]:
+        async def messages(self) -> list[str]:
             return []
-
-        async def wait_for_code(
-            self, *, sender: str | None = None, timeout: float = 60, after: datetime | None = None
-        ) -> str:
-            return "482913"
 
         @function(name="deliver")
         async def send(self, to: str, text: str) -> None:
             pytest.fail("Sending must not reach the service")
 
     number = Number(name="sms")
-    monkeypatch.setattr(number, "send", None)
+    if shadow:
+        monkeypatch.setattr(number, "send", None)
     tools = registry(fake_device(), number)
     assert "sms__deliver" not in tools.by_name
     assert "sms__messages" in tools.by_name
