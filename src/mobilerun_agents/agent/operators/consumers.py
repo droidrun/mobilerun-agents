@@ -79,9 +79,8 @@ def prepare_tools(
     screen: StepScreen | None = None,
     native_names: Collection[str],
 ) -> ToolRegistry:
-    """Keep the traditional operator catalog at the device-facing edge."""
+    """Assemble a catalog after the public operator has checked the device pairing."""
     if operator is not None:
-        operator.preflight(device)
         extensions = operator.extensions
     extensions = tuple(extensions)
     owners = {extension.name: extension for extension in extensions}

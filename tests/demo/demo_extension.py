@@ -28,9 +28,9 @@ async def main() -> None:
     async with await LocalDevices().get(DEVICE_ID, backend="local-android-adb") as device:
         bench = Bench()
         try:
-            result: ExecutionResult[BaseModel] = await AgentOperator(extensions=(bench,)).do(
-                device, GOAL
-            )
+            result: ExecutionResult[BaseModel] = await AgentOperator(
+                extensions=(bench,), native_names=()
+            ).do(device, GOAL)
             print(result.success, result.answer)
         finally:
             await bench.close()

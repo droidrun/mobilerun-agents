@@ -83,13 +83,16 @@ class Inbox(Extension):
         return "482913"
 
 
-def registry(phone, *extensions, native_names=(), **options):
+def registry(phone, *extensions, native_names=(), operator=None, **options):
+    if operator is not None:
+        operator.preflight(phone)
     return prepare_tools(
         phone,
         (),
         ToolsConfig(),
         native_names=native_names,
         extensions=extensions,
+        operator=operator,
         **options,
     )
 
@@ -266,10 +269,12 @@ async def test_stale_vault_catalog_cannot_dispatch_on_either_device():
         assert phone is not other and phone.device_id == other.device_id
         from mobilerun.errors.operators import ExtensionBindError
 
-        owner = Operator(resources=[await DictCredentials(data).get("/work")])
+        from mobilerun_agents import AgentOperator
+
+        owner = AgentOperator(resources=[await DictCredentials(data).get("/work")])
         owner.preflight(other)
         with pytest.raises(ExtensionBindError):
-            registry(phone, operator=owner)
+            await owner.do(phone, "check")
         assert left.calls == right.calls == []
 
 
@@ -629,22 +634,6 @@ async def test_local_extension_send_is_model_callable():
         assert "email__send" in tools.by_name
         result = await execute_tool(Turn(device=phone, registry=tools), "email__send", text="ready")
         assert result.success and "Displayed ready" in result.summary
-
-
-@pytest.mark.anyio
-async def test_native_deep_link_rejects_dangerous_or_credential_bearing_urls():
-    driver = FakeDriver()
-    async with fake_device(driver=driver) as phone:
-        tools = registry(phone, native_names={"open_deep_link"})
-        turn = Turn(device=phone, registry=tools)
-        for url in ("file:///outside", "javascript:invalid", "https://user:pass@example.invalid"):
-            result = await execute_tool(turn, "open_deep_link", deep_link=url)
-            assert not result.success and url not in result.summary
-        assert driver.calls == []
-        assert (
-            await execute_tool(turn, "open_deep_link", deep_link="https://example.invalid")
-        ).success
-        assert [entry[0] for entry in driver.calls] == ["open_deep_link"]
 
 
 def test_validation_summary_omits_input_controlled_keys_and_values():

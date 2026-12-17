@@ -1,11 +1,15 @@
 import importlib
+from contextlib import nullcontext
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 from click.testing import CliRunner
+from mobilerun.cli.devices.base import selection
+from mobilerun.cli.devices.cloud.resume import resume as resume_command
 from mobilerun.cli.devices.utils import approval
 from mobilerun.cli.devices.utils.connection import device as connection
+from mobilerun_core import HitlDenied
 from mobilerun_core.domains import CloudDevices
 
 from mobilerun_agents import AgentOperator
@@ -94,37 +98,21 @@ def test_potentially_paid_cloud_resume_requires_consent(
     monkeypatch.setattr(approval, "is_interactive", lambda: interactive)
     prompt = AsyncMock(return_value=answer)
     monkeypatch.setattr(approval, "confirm_prompt_async", prompt)
-    monkeypatch.setenv("MOBILERUN_API_KEY", "test-key")
     resume = AsyncMock()
-
-    class FakeCloud:
-        def __init__(self, *, hitl_gate, **options):
-            self.gate = hitl_gate
-
-        async def get(self, identifier):
-            phone = fake_device()
-
-            async def approved_resume():
-                if await self.gate("device.resume", {"may_be_charged": True}):
-                    await resume(identifier)
-
-            phone.resume = approved_resume
-            return phone
-
-    async def do(device, goal, **options):
-        await device.resume()
-        return SimpleNamespace(success=True)
-
-    monkeypatch.setattr(connection, "CloudDevices", FakeCloud)
-    monkeypatch.setattr(AgentOperator, "do", AsyncMock(side_effect=do))
-    result = CliRunner().invoke(agent, ["run", "goal", "phone-id", "--cloud", *flags])
+    client = Mock()
+    client.with_options.return_value.devices.resume = resume
+    monkeypatch.setattr(selection, "cloud_client", lambda **kwargs: nullcontext(client))
+    result = CliRunner().invoke(resume_command, ["phone-id", *flags])
 
     assert result.exit_code == (0 if allowed else 1), (result.output, result.exception)
     if allowed:
+        client.with_options.assert_called_once_with(max_retries=0)
         resume.assert_awaited_once_with("phone-id")
     else:
-        resume.assert_not_awaited()
-        assert ("not approved" if interactive else "pass --yes") in result.output
+        client.with_options.assert_not_called()
+        resume.assert_not_called()
+        assert isinstance(result.exception, HitlDenied)
+        assert ("not approved" if interactive else "pass --yes") in str(result.exception)
     if interactive and not flags:
         prompt.assert_awaited_once_with(
             "Approve device resume?\n"

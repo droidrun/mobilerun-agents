@@ -127,7 +127,11 @@ def test_addon_imports_only_allowed_framework_apis():
                 ):
                     targets = [arg.value]
             for target in targets:
-                assert not target.startswith("mobilerun_core.")
+                assert target.partition(".")[0] not in {
+                    "mobilerun_core",
+                    "mobilerun_core_local",
+                    "mobilerun_sdk",
+                }, (relative, node.lineno, target)
                 if target != "mobilerun" and not target.startswith("mobilerun."):
                     continue
                 if target not in allowed and target not in TEMPORARY.get(relative, set()):

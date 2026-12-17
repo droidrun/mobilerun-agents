@@ -36,7 +36,7 @@ The workflow streams live data; the operator writes only `agent.json` into the r
 
 ### Tool selection and compatibility
 
-`AgentOperator().do(device, goal)` and `PlanningOperator().do(device, goal)` keep the existing supported native actions. Both accept `native_names=` to select a subset. Passing `tools=` or `resources=` (even an empty sequence), or a nonempty `extensions=`, disables implicit native actions. To combine a custom tool with taps, use `AgentOperator(tools=[lookup], native_names={"tap"})`. The operator still supplies completion and configured memory tools. Observation does not grant any action.
+`AgentOperator().do(device, goal)` and `PlanningOperator().do(device, goal)` keep the existing supported native actions. Both accept `native_names=` to select a subset. Standalone `extensions=` calls preserve those defaults. Use `native_names=()` to disable them. Passing `tools=` or `resources=` (even an empty sequence) disables implicit native actions even alongside extensions. To combine a custom tool with taps, use `AgentOperator(tools=[lookup], native_names={"tap"})`. The operator still supplies completion and configured memory tools. Observation does not grant any action.
 
 Pass an individual credential or a bound method such as `resources=[box.wait_for_otp]`. Only that method is exposed. To borrow a screen recorder, enter it with the operator's extensions and the same resources that contribute masking values. Mailbox resources need no masking entry. Legacy vault macro references are resolved by Framework. Custom selectors now receive immutable `RunFacts` in the second argument. Use `facts.platform` and `facts.tree_supported` for prompt choices.
 

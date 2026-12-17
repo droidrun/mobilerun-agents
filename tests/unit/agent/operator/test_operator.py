@@ -4,6 +4,7 @@ import logging
 from datetime import date
 from enum import Enum
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 from mobilerun.core.extensions import Extension, function
@@ -1499,7 +1500,19 @@ async def test_run_memory_closes_after_workflow(
 @pytest.mark.anyio
 @pytest.mark.parametrize("planning", [False, True])
 @pytest.mark.parametrize(
-    "mode", ["legacy", "local", "resource", "explicit", "empty", "extension", "extension_tap"]
+    "mode",
+    [
+        "legacy",
+        "local",
+        "resource",
+        "explicit",
+        "empty",
+        "extension",
+        "extension_tap",
+        "extension_none",
+        "extension_tools",
+        "extension_resources",
+    ],
 )
 async def test_public_operator_native_grants(config, planning, mode):
     from mobilerun.core.operator.bindings import NATIVE_NAMES
@@ -1524,6 +1537,9 @@ async def test_public_operator_native_grants(config, planning, mode):
     options = {
         "legacy": {},
         "extension": {"extensions": [bench]},
+        "extension_none": {"extensions": [bench], "native_names": ()},
+        "extension_tools": {"extensions": [bench], "tools": []},
+        "extension_resources": {"extensions": [bench], "resources": []},
         "extension_tap": {"extensions": [bench], "native_names": {"tap"}},
         "local": {"tools": [report]},
         "resource": {"resources": [box.wait_for_otp]},
@@ -1557,9 +1573,11 @@ async def test_public_operator_native_grants(config, planning, mode):
     driver = FakeDriver()
     with ConfigLoader.override(config):
         async with fake_device(driver=driver) as phone:
-            result = await operator.do(phone, "check", max_steps=6)
+            with patch.object(operator, "check", wraps=operator.check) as check:
+                result = await operator.do(phone, "check", max_steps=6)
+            check.assert_called_once_with(phone)
     assert result.success and observed
-    if mode == "legacy":
+    if mode in {"legacy", "extension"}:
         assert {"tap", "type", "wait"} <= observed[0]
     else:
         assert all(names == ({"tap"} if tap_selected else set()) for names in observed)

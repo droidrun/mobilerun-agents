@@ -35,9 +35,7 @@ class RecordingOperator(Operator):
         super().__init__(extensions=extensions, resources=resources or ())
         self._local_tools = tuple(tools or ())
         if native_names is None:
-            native_names = (
-                NATIVE_NAMES if tools is None and resources is None and not extensions else ()
-            )
+            native_names = NATIVE_NAMES if tools is None and resources is None else ()
         self._native_names = tuple(native_names)
 
     def with_masking(
