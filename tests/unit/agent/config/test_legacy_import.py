@@ -261,12 +261,12 @@ async def test_imported_type_secret_exclusion_removes_default_vault_aliases():
     config = ConfigLoader.load()
     phone = fake_device()
     extensions = (await DictCredentials({"work": "SYNTHETIC_VALUE"}).get("/work"),)
-    default = prepare_tools(
-        phone, (), ToolsConfig(), operator=Operator(resources=extensions), native_names=NATIVE_NAMES
-    )
+    owner = Operator(resources=extensions)
+    owner.preflight(phone)
+    default = prepare_tools(phone, (), ToolsConfig(), operator=owner, native_names=NATIVE_NAMES)
     assert "credential_type_field" in default.by_name
     offered = prepare_tools(
-        phone, (), config.tools, operator=Operator(resources=extensions), native_names=NATIVE_NAMES
+        phone, (), config.tools, operator=owner, native_names=NATIVE_NAMES
     ).by_name
     assert "credential_type_field" not in offered
     assert "complete" in offered

@@ -7,7 +7,7 @@ from typing import Self, TypeVar
 
 from mobilerun.core.extensions import Extension
 from mobilerun.core.operator import Operator
-from mobilerun.core.operator.bindings import NATIVE_NAMES, Device
+from mobilerun.core.operator.bindings import Device
 from mobilerun.core.runs import ActionRecording
 from mobilerun.models.results import ExecutionResult
 from pydantic import BaseModel
@@ -32,11 +32,9 @@ class RecordingOperator(Operator):
         tools: Sequence[Tool] | None = None,
         native_names: Collection[str] | None = None,
     ) -> None:
-        super().__init__(extensions=extensions, resources=resources or ())
-        self._local_tools = tuple(tools or ())
-        if native_names is None:
-            native_names = NATIVE_NAMES if tools is None and resources is None else ()
-        self._native_names = tuple(native_names)
+        super().__init__(extensions=extensions, resources=resources)
+        self._local_tools = None if tools is None else tuple(tools)
+        self._native_names = None if native_names is None else tuple(native_names)
 
     def with_masking(
         self,

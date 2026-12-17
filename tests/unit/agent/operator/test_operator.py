@@ -1583,3 +1583,127 @@ async def test_public_operator_native_grants(config, planning, mode):
         assert all(names == ({"tap"} if tap_selected else set()) for names in observed)
     assert calls == (["report"] if mode == "local" else [])
     assert [verb for verb, *_ in driver.calls if verb == "tap"] == (["tap"] if tap_selected else [])
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("planning", [False, True])
+@pytest.mark.parametrize("mode", ["whole", "method", "mixed"])
+async def test_device_resource_actions(config, planning, mode):
+    from mobilerun.core.operator.bindings import NATIVE_NAMES
+    from mobilerun_core.testing import FakeMailbox
+
+    driver = FakeDriver()
+    async with fake_device(driver=driver) as phone:
+        options = {
+            "whole": {"resources": [phone]},
+            "method": {"resources": [phone.tap]},
+            "mixed": {
+                "resources": [phone.tap, FakeMailbox().wait_for_otp],
+                "native_names": {"tap", "wait"},
+            },
+        }[mode]
+        expected = {
+            "whole": {name for name in NATIVE_NAMES if phone.supports(name)},
+            "method": {"tap"},
+            "mixed": {"tap", "wait", "mailbox_wait_for_otp"},
+        }[mode]
+
+        class Probe(Script):
+            async def select(self, ctx, facts, memory, registry):
+                assert set(registry.by_name) == expected | {"complete"}
+                return await super().select(ctx, facts, memory, registry)
+
+        selector = Probe(
+            ("tap", {"x": 1, "y": 2}), ("complete", {"success": True, "message": "done"})
+        )
+        operator = (
+            PlanningOperator(ScriptPlanner(), selector, record=False, **options)
+            if planning
+            else AgentOperator(selector, record=False, **options)
+        )
+        with ConfigLoader.override(config):
+            result = await operator.do(phone, "tap", max_steps=6)
+        assert result.success
+        assert [args for name, args, _ in driver.calls if name == "tap"] == [(1, 2)]
+
+
+@pytest.mark.anyio
+async def test_device_resource_rejects_foreign_handle_and_raw_reads(config):
+    from mobilerun.errors.operators import ExtensionBindError
+
+    driver = FakeDriver()
+    async with fake_device(driver=driver) as phone, fake_device() as other:
+        assert other.id == phone.id
+        with pytest.raises(TypeError):
+            AgentOperator(resources=[phone.screenshot_bytes])
+        for foreign in (other, other.tap):
+            with ConfigLoader.override(config), pytest.raises(ExtensionBindError):
+                await AgentOperator(Script(), resources=[foreign], record=False).do(phone, "tap")
+        assert not driver.calls
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("bound", [False, True])
+async def test_task_resource_uses_copied_operator_run_device(config, bound):
+    import httpx
+    from mobilerun_sdk import AsyncMobilerun
+    from mobilerun_sdk.sdk import AsyncTaskManager
+
+    requests = []
+
+    def respond(request):
+        requests.append((request.method, request.url.path, json.loads(request.content)))
+        return httpx.Response(200, json={"id": "task-1", "streamUrl": "offline"})
+
+    class Probe(Script):
+        async def select(self, ctx, facts, memory, registry):
+            schema = registry.by_name["tasks_run"].metadata.get_parameters_dict()
+            assert set(schema["properties"]) == {"task"}
+            for key in ("device_id", "deviceId", "id"):
+                assert registry.validate(
+                    SelectedCall(
+                        tool_id="bad",
+                        tool_name="tasks_run",
+                        tool_kwargs={"task": "read", key: "foreign"},
+                    )
+                )
+            return await super().select(ctx, facts, memory, registry)
+
+    selector = Probe(
+        ("tasks_run", {"task": "read"}), ("complete", {"success": True, "message": "done"})
+    )
+    async with (
+        AsyncMobilerun(
+            api_key="offline",
+            base_url="https://example.test/v1",
+            http_client=httpx.AsyncClient(transport=httpx.MockTransport(respond)),
+        ) as client,
+        fake_device(driver=FakeDriver(device_id="original")) as first,
+        fake_device(driver=FakeDriver(device_id="current")) as current,
+    ):
+        tasks = AsyncTaskManager(client)
+        original = AgentOperator(selector, resources=[tasks.run if bound else tasks], record=False)
+        first.cloud_resolvable = current.cloud_resolvable = True
+        original.preflight(first)
+        copied = original.with_masking(mask_screens=True)
+        with ConfigLoader.override(config):
+            assert (await copied.do(current, "read", max_steps=3)).success
+        assert requests == [("POST", "/v1/tasks", {"deviceId": "current", "task": "read"})]
+
+
+@pytest.mark.anyio
+async def test_device_method_keeps_native_link_validation(config):
+    driver = FakeDriver()
+    async with fake_device(driver=driver) as phone:
+        selector = Script(
+            ("open_deep_link", {"deep_link": "file:///outside"}),
+            ("open_deep_link", {"deep_link": "https://example.invalid"}),
+            ("complete", {"success": True, "message": "done"}),
+        )
+        with (
+            ConfigLoader.override(config),
+            patch.object(driver, "open_deep_link", wraps=driver.open_deep_link) as opened,
+        ):
+            agent = AgentOperator(selector, resources=[phone.open_deep_link], record=False)
+            assert (await agent.do(phone, "open link", max_steps=4)).success
+        opened.assert_awaited_once_with("https://example.invalid")

@@ -37,7 +37,7 @@ operator = AgentOperator(resources=[login], native_names={"tap_element"}, mask_s
 result = await operator.do(device, "Focus the password field and enter the saved login password.")
 ```
 
-Here `values` is a package-scoped mapping supplied by the caller. Explicit `tools=` or `resources=` selections grant no native actions by default, even with extensions. Standalone `extensions=` calls retain the standard actions unless restricted with `native_names=`. See [tool selection](operators/README.md#tool-selection-and-compatibility).
+Here `values` is a package-scoped mapping supplied by the caller. Explicit `tools=` or `resources=` selections disable inherited native actions, even with extensions. Select a native action directly with `resources=[device.tap]` or `native_names={"tap"}`. Standalone `extensions=` calls retain the standard actions unless restricted with `native_names=`. See [tool selection](operators/README.md#tool-selection-and-compatibility).
 
 The agent only writes `agent.json` alongside an active recording; prompt screenshots stay in memory. Actions-only recording installs hooks on the same device. Use `full_evidence=True` for before/after evidence, or pass an already-entered recorder for the same device. Both outputs are raw by default. Use `mask_screens=True` / `--mask` for model input and `mask_recordings=True` / `--mask-recording` for operator-owned full evidence (`--full-evidence` on `agent run`). Each replaces password and held vault values in its UI tree text, descriptions and hints with `***` and blacks out their screenshot areas. Borrowed recordings keep their own `ScreenRecording(mask=...)` setting. See [recording options](../../../README.md#saved-data-and-diagnostics).
 

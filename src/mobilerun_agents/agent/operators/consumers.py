@@ -11,12 +11,11 @@ from pathlib import Path
 from typing import Protocol, TypeVar
 from uuid import uuid4
 
-from mobilerun.core.extensions import Extension, compile_tools, get_function_declaration
+from mobilerun.core.extensions import Extension, get_function_declaration
 from mobilerun.core.operator import Operator
 from mobilerun.core.operator.bindings import (
     Device,
     RunFacts,
-    bind_actions,
     observation_callback,
 )
 from mobilerun.core.operator.recording import recording_session
@@ -69,7 +68,7 @@ class WorkflowFactory(Protocol):
 
 def prepare_tools(
     device: Device,
-    tools: Sequence[Tool],
+    tools: Sequence[Tool] | None,
     tool_config: ToolsConfig,
     output_model: type[BaseModel] | None = None,
     decision_config: DecisionConfig | None = None,
@@ -77,12 +76,14 @@ def prepare_tools(
     extensions: Sequence[Extension] = (),
     operator: Operator | None = None,
     screen: StepScreen | None = None,
-    native_names: Collection[str],
+    native_names: Collection[str] | None,
+    memory_tools: Sequence[Tool] = (),
 ) -> ToolRegistry:
     """Assemble a catalog after the public operator has checked the device pairing."""
-    if operator is not None:
-        extensions = operator.extensions
-    extensions = tuple(extensions)
+    if operator is None:
+        operator = Operator(extensions=extensions)
+        operator.preflight(device)
+    extensions = operator.extensions
     owners = {extension.name: extension for extension in extensions}
     if len(owners) != len(extensions):
         raise ValueError("Duplicate registry extension namespace")
@@ -98,14 +99,15 @@ def prepare_tools(
             if isfunction(send) and (decl := get_function_declaration(send)) is not None:
                 sends.add(f"{owner.name}.{decl.name}")
     actions = tuple(
-        bind_actions(
+        operator.bound_actions(
             device,
-            native_names,
+            native_names=native_names,
+            tools_supplied=tools is not None,
             wait_duration=tool_config.wait_duration,
         )
     )
     local = []
-    for member in tools:
+    for member in (*(tools or ()), *memory_tools):
         params = {name: device for name, kind in member.injected.items() if kind == "device"}
         if params:
             bound = update_wrapper(partial(member.function, **params), member.function)
@@ -124,7 +126,7 @@ def prepare_tools(
         decision_config,
         facts=RunFacts.from_device(device),
         actions=actions,
-        compiled=compile_tools(extensions) if operator is None else operator.tools(),
+        compiled=operator.tools(),
         blocked_sends=frozenset(sends),
         screen=screen,
     )
@@ -135,7 +137,7 @@ async def execute_workflow(
     config: MobileConfig,
     device: Device,
     goal: str,
-    tools: Sequence[Tool],
+    tools: Sequence[Tool] | None,
     output: type[T] | None,
     max_steps: int,
     timeout: float | None,
@@ -146,7 +148,7 @@ async def execute_workflow(
     extensions: Sequence[Extension] = (),
     resources: Sequence[object] = (),
     operator: Operator | None = None,
-    native_names: Collection[str] = (),
+    native_names: Collection[str] | None = None,
     context_supplier: ContextSupplier | None = None,
     recorder: ActionRecording | None = None,
     full_evidence: bool = False,
@@ -180,13 +182,14 @@ async def execute_workflow(
                 )
                 registry = prepare_tools(
                     device,
-                    tools if planning else [*tools, *block_tools(memory.memory_blocks)],
+                    tools,
                     config.tools,
                     None if planning else output,
                     config.agent.decision,
                     extensions=extensions,
                     operator=operator,
                     native_names=native_names,
+                    memory_tools=() if planning else block_tools(memory.memory_blocks),
                     screen=screen,
                 )
                 session = RunSession(

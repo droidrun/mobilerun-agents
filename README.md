@@ -31,7 +31,7 @@ async with await LocalDevices().get("emulator-5554", backend="local-android-adb"
     result = await MacroAgentOperator("macros/my-task/v1.jsonl").do(device, "Finish the task")
 ```
 
-Device-only and standalone `extensions=` calls keep the standard supported actions. Use `native_names=()` for an extension without device actions. Supplying `tools=` or `resources=`, even an empty sequence, selects a custom catalog. Add only the native actions needed with `native_names=`. Completion and configured memory tools remain available. Framework extensions use `@function` and go in `extensions=[service]`.
+Device-only and standalone `extensions=` calls keep the standard supported actions. Use `native_names=()` for an extension without device actions. Supplying `tools=` or `resources=`, even an empty sequence, selects a custom catalog. Select native actions with `native_names=` or a bound method such as `resources=[device.tap]`. Passing the entire device selects all supported native actions. See [device and task tools](src/mobilerun_agents/agent/operators/README.md#tool-selection-and-compatibility). Completion and configured memory tools remain available. Framework extensions use `@function` and go in `extensions=[service]`.
 
 For a login screen already open in the target app, supply one credential and allow taps to focus the password field. Here `values` is a caller-provided mapping of package names to credential names and fields.
 
