@@ -161,7 +161,12 @@ async def test_repair_splices_next_version_and_does_not_redispatch(write_macro, 
 
 
 @pytest.mark.anyio
-async def test_supplied_agent_records_repair_in_macro_run(write_macro):
+@pytest.mark.parametrize("restricted", [False, True])
+async def test_supplied_agent_records_repair_in_macro_run(write_macro, restricted):
+    from mobilerun.core.operator.bindings import NATIVE_NAMES
+
+    credential = await DictCredentials({"login": "fixture-marker"}).get("/login")
+
     class Selector(ActionSelector):
         def __init__(self):
             self.calls = iter(
@@ -174,6 +179,9 @@ async def test_supplied_agent_records_repair_in_macro_run(write_macro):
             )
 
         async def select(self, ctx, device, memory, registry):
+            if restricted:
+                assert set(registry.by_name).intersection(NATIVE_NAMES) == {"tap"}
+                assert ("credential_type_field" in registry.by_name) == standalone_run
             name, arguments = next(self.calls)
             return Selection(
                 calls=[SelectedCall(tool_id=name, tool_name=name, tool_kwargs=arguments)]
@@ -181,11 +189,17 @@ async def test_supplied_agent_records_repair_in_macro_run(write_macro):
 
     source = write_macro([tap(1, 1, fp("original"), fp("ready"))])
     phone, driver = await screen_phone()
-    agent = AgentOperator(selector=Selector())
+    standalone_run = False
+    agent = (
+        AgentOperator(selector=Selector(), resources=[credential], native_names={"tap"})
+        if restricted
+        else AgentOperator(selector=Selector())
+    )
     config = MobileConfig(tracing={"enabled": False})
     with ConfigLoader.override(config):
         async with phone:
-            result = await operator(source, agent).do(phone, "goal")
+            result = await operator(source, agent, mask_screens=restricted).do(phone, "goal")
+            standalone_run = True
             standalone = await agent.do(phone, "next goal")
 
     assert result.success and standalone.success

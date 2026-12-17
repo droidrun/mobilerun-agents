@@ -1498,7 +1498,9 @@ async def test_run_memory_closes_after_workflow(
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("planning", [False, True])
-@pytest.mark.parametrize("mode", ["legacy", "local", "resource", "explicit", "empty"])
+@pytest.mark.parametrize(
+    "mode", ["legacy", "local", "resource", "explicit", "empty", "extension", "extension_tap"]
+)
 async def test_public_operator_native_grants(config, planning, mode):
     from mobilerun.core.operator.bindings import NATIVE_NAMES
     from mobilerun_core.testing import FakeMailbox
@@ -1511,25 +1513,37 @@ async def test_public_operator_native_grants(config, planning, mode):
         calls.append("report")
 
     box = FakeMailbox(codes=["123456"])
+
+    class Bench(Extension):
+        @function
+        async def status(self) -> str:
+            """Report status."""
+            return "ready"
+
+    bench = Bench(name="bench")
     options = {
         "legacy": {},
+        "extension": {"extensions": [bench]},
+        "extension_tap": {"extensions": [bench], "native_names": {"tap"}},
         "local": {"tools": [report]},
         "resource": {"resources": [box.wait_for_otp]},
         "explicit": {"tools": [report], "native_names": ["tap"]},
         "empty": {"tools": [], "resources": []},
     }[mode]
     observed = []
+    tap_selected = mode in {"explicit", "extension_tap"}
 
     class Probe(ActionSelector):
         async def select(self, ctx, facts, memory, registry):
             native = set(registry.by_name).intersection(NATIVE_NAMES)
             observed.append(native)
+            assert ("bench__status" in registry.by_name) == mode.startswith("extension")
             assert "mailbox_messages" not in registry.by_name
             assert ("mailbox_wait_for_otp" in registry.by_name) == (mode == "resource")
             state = await ctx.store.get_state()
             if not state.actions and mode == "local":
                 name, args = ("report", {}) if state.repair else ("tap", {"x": 1, "y": 2})
-            elif not state.actions and mode == "explicit":
+            elif not state.actions and tap_selected:
                 name, args = "tap", {"x": 1, "y": 2}
             else:
                 name, args = "complete", {"success": True, "message": "ok"}
@@ -1548,8 +1562,6 @@ async def test_public_operator_native_grants(config, planning, mode):
     if mode == "legacy":
         assert {"tap", "type", "wait"} <= observed[0]
     else:
-        assert all(names == ({"tap"} if mode == "explicit" else set()) for names in observed)
+        assert all(names == ({"tap"} if tap_selected else set()) for names in observed)
     assert calls == (["report"] if mode == "local" else [])
-    assert [verb for verb, *_ in driver.calls if verb == "tap"] == (
-        ["tap"] if mode == "explicit" else []
-    )
+    assert [verb for verb, *_ in driver.calls if verb == "tap"] == (["tap"] if tap_selected else [])

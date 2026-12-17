@@ -82,7 +82,7 @@ def test_edit_block_is_preserved(demo):
         "CREDENTIAL_PACKAGE": "com.android.chrome",
         "CREDENTIAL_PASSWORD": "test-password-123",
         "CREDENTIAL_GOAL": (
-            "Open Chrome, tap the search bar, then use the vault's type-secret tool to type the password "
+            "Open Chrome, tap the search bar, then use credential_type_field to type the password "
             "of the saved credential {name} into it. Don't press enter. Report whether the field is filled."
         ),
         "PHONE_NUMBER_ID": None,
@@ -113,6 +113,7 @@ class DemoDriver(FakeDriver):
         super().__init__(
             supported={
                 "press_button",
+                "start_app",
                 "stop_app",
                 "tap",
                 "input_text",
@@ -349,6 +350,12 @@ def test_catalog_runs_with_fakes(
     if name == "macro":
         assert driver.calls.count(("press_button", ("back",), {})) == 2
     if name == "vault_login":
+        from mobilerun.core.operator.bindings import NATIVE_NAMES
+
+        assert history and all(
+            set(names).intersection(NATIVE_NAMES) == {"start_app", "tap_element"}
+            for _, names, _ in history
+        )
         assert [args for verb, args, _ in driver.calls if verb == "input_text"] == [("[redacted]",)]
     if name == "phone_number":
         assert all("sms__messages" in names and "sms__send" not in names for _, names, _ in history)

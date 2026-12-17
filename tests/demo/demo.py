@@ -82,7 +82,7 @@ CREDENTIAL_NAME = "demo-login"
 CREDENTIAL_PACKAGE = "com.android.chrome"  # vault lookup key for Chrome
 CREDENTIAL_PASSWORD = "test-password-123"  # fake, local only
 CREDENTIAL_GOAL = (
-    "Open Chrome, tap the search bar, then use the vault's type-secret tool to type the password "
+    "Open Chrome, tap the search bar, then use credential_type_field to type the password "
     "of the saved credential {name} into it. Don't press enter. Report whether the field is filled."
 )
 PHONE_NUMBER_ID: str | None = None  # existing cloud number ID, never a new purchase
@@ -92,7 +92,7 @@ PHONE_NUMBER_GOAL = (
 )
 MAILBOX_ID: str | None = None  # existing cloud mailbox ID, never a new purchase
 MAILBOX_GOAL = (
-    "Use email__wait_for_code with a short timeout to check for a verification code. "
+    "Use mailbox_wait_for_otp with a short timeout to check for a verification code. "
     "Report whether you found a code, not the code itself."
 )
 # ---------------------------------------------------------------------
@@ -213,6 +213,8 @@ async def with_extension(
     goal: str,
     exclude: tuple[str, ...] = (),
     output: type[T] | None = None,
+    *,
+    native_names: Collection[str] = (),
 ) -> ExecutionResult[T]:
     config = ConfigLoader.load().model_copy(deep=True)
     config.tools.exclude = [*(config.tools.exclude or []), *exclude]
@@ -221,6 +223,7 @@ async def with_extension(
             await llm_selector(),
             extensions=(extension,) if isinstance(extension, Extension) else (),
             resources=() if isinstance(extension, Extension) else (extension,),
+            native_names=native_names,
         )
         return await execute(operator, phone, goal, output)
 
@@ -246,7 +249,10 @@ async def vault_login(phone: Device) -> str:
         if len(matches) != 1:
             return "skipped: expected one matching credential"
         result: Result = await with_extension(
-            phone, matches[0], CREDENTIAL_GOAL.format(name=CREDENTIAL_NAME)
+            phone,
+            matches[0],
+            CREDENTIAL_GOAL.format(name=CREDENTIAL_NAME),
+            native_names={"start_app", "tap_element"},
         )
     return f"success={result.success} steps={result.steps}"
 
@@ -310,7 +316,13 @@ async def note(ctx: Context[AgentState], text: str) -> str:
 
 # Register a custom tool with a workflow-injected Context.
 async def custom_tool(phone: Device) -> Result:
-    return await execute(AgentOperator(await llm_selector(), tools=[note]), phone, CUSTOM_TOOL_GOAL)
+    return await execute(
+        AgentOperator(
+            await llm_selector(), tools=[note], native_names={"start_app", "tap_element"}
+        ),
+        phone,
+        CUSTOM_TOOL_GOAL,
+    )
 
 
 def latest_checkpoint() -> Path | None:

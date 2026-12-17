@@ -443,3 +443,57 @@ def test_loader_does_not_reapply_env_to_context_override(monkeypatch, tmp_path, 
     with ConfigLoader.override(resolved):
         assert ConfigLoader.load() is resolved
         assert ConfigLoader.load(str(path)).recording.enabled is not resolved.recording.enabled
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("bound", [False, True])
+async def test_borrowed_screen_requires_only_masking_resources(tmp_path, bound):
+    from mobilerun_core.testing import FakeMailbox
+
+    from mobilerun_agents import AgentOperator, Selection
+    from mobilerun_agents.agent.models.selection import SelectedCall
+
+    mailbox = FakeMailbox()
+    credential = await DictCredentials({"login": "fixture-marker"}).get("/login")
+    driver = FakeDriver()
+    driver.ui_tree["a11y_tree"][0]["text"] = "fixture-marker"
+
+    class Finish:
+        async def select(self, ctx, facts, memory, registry):
+            state = await ctx.store.get_state()
+            assert "fixture-marker" not in state.current.ui.formatted_text
+            assert "***" in state.current.ui.formatted_text
+            assert "mailbox_wait_for_otp" in registry.by_name
+            assert ("mailbox_messages" in registry.by_name) is not bound
+            assert "tap" not in registry.by_name
+            return Selection(
+                calls=[
+                    SelectedCall(
+                        tool_id="finish",
+                        tool_name="complete",
+                        tool_kwargs={"success": True, "message": "ok"},
+                    )
+                ]
+            )
+
+    operator = AgentOperator(
+        Finish(),
+        resources=[credential, mailbox.wait_for_otp if bound else mailbox],
+        mask_screens=True,
+    )
+    async with fake_device(driver=driver) as phone:
+        async with ScreenRecording(
+            phone,
+            runs_dir=tmp_path,
+            resources=[credential],
+            extensions=operator.extensions,
+            mask=True,
+        ) as recorder:
+            assert (await operator.do(phone, "finish", recorder=recorder)).success
+            assert recorder.resources == (credential,)
+        async with ScreenRecording(
+            phone, runs_dir=tmp_path, resources=[mailbox], extensions=operator.extensions, mask=True
+        ) as uncovered:
+            with pytest.raises(ValueError, match="credential resources"):
+                await operator.do(phone, "finish", recorder=uncovered)
+            assert uncovered.step_index == 0
