@@ -6,12 +6,11 @@ import logging
 from collections.abc import Callable, Collection, Sequence
 from dataclasses import replace
 from functools import partial, update_wrapper
-from inspect import isfunction
 from pathlib import Path
 from typing import Protocol, TypeVar
 from uuid import uuid4
 
-from mobilerun.core.extensions import Extension, get_function_declaration
+from mobilerun.core.extensions import Extension
 from mobilerun.core.operator import Operator
 from mobilerun.core.operator.bindings import (
     Device,
@@ -19,7 +18,6 @@ from mobilerun.core.operator.bindings import (
     observation_callback,
 )
 from mobilerun.core.operator.recording import recording_session
-from mobilerun.core.phone_number import PhoneNumber
 from mobilerun.core.runs import ActionRecording, ScreenRecording
 from mobilerun.macro import MacroError, build_macro
 from mobilerun.models.recording import RunStatus, RunStep
@@ -84,20 +82,8 @@ def prepare_tools(
         operator = Operator(extensions=extensions)
         operator.preflight(device)
     extensions = operator.extensions
-    owners = {extension.name: extension for extension in extensions}
-    if len(owners) != len(extensions):
+    if len({extension.name for extension in extensions}) != len(extensions):
         raise ValueError("Duplicate registry extension namespace")
-    sends: set[str] = set()
-    for owner in extensions:
-        if not isinstance(owner, PhoneNumber) and not owner.cloud_native:
-            continue
-        sends.update(
-            f"{owner.name}.{name}" for name in ("send", "mailbox_send", "phone_number_send")
-        )
-        for base in type(owner).__mro__:
-            send = vars(base).get("send")
-            if isfunction(send) and (decl := get_function_declaration(send)) is not None:
-                sends.add(f"{owner.name}.{decl.name}")
     actions = tuple(
         operator.bound_actions(
             device,
@@ -127,7 +113,7 @@ def prepare_tools(
         facts=RunFacts.from_device(device),
         actions=actions,
         compiled=operator.tools(),
-        blocked_sends=frozenset(sends),
+        blocked_sends=operator.blocked_sends(),
         screen=screen,
     )
 

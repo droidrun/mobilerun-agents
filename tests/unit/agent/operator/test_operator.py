@@ -1719,3 +1719,55 @@ async def test_device_method_keeps_native_link_validation(config):
             agent = AgentOperator(selector, resources=[phone.open_deep_link], record=False)
             assert (await agent.do(phone, "open link", max_steps=4)).success
         opened.assert_awaited_once_with("https://example.invalid")
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("planning", [False, True])
+@pytest.mark.parametrize("extra", ["none", "tap", "tasks"])
+async def test_resource_send_stays_blocked(config, planning, extra):
+    from mobilerun_core.testing import FakeTasks
+
+    sent = []
+
+    class Number:
+        kind = "phone_number"
+
+        async def send(self, text: str) -> None:
+            """Send a fixture message."""
+            sent.append(text)
+
+    class Probe(Script):
+        async def select(self, ctx, facts, memory, registry):
+            expected = {"none": set(), "tap": {"tap"}, "tasks": {"tasks_run"}}[extra]
+            assert set(registry.by_name) == expected | {"complete"}
+            for name in ("phone_number_send", "resources.phone_number_send"):
+                call = SelectedCall(tool_id="blocked", tool_name=name, tool_kwargs={"text": "test"})
+                assert registry.validate(call) == "Unavailable tool"
+                with pytest.raises(ValueError, match="Unavailable tool"):
+                    await registry.execute(call, ctx)
+            return await super().select(ctx, facts, memory, registry)
+
+    async with fake_device() as phone:
+        resources = [Number(), *{"none": [], "tap": [phone.tap], "tasks": [FakeTasks()]}[extra]]
+        selector = Probe(("complete", {"success": True, "message": "done"}))
+        operator = (
+            PlanningOperator(ScriptPlanner(), selector, resources=resources, record=False)
+            if planning
+            else AgentOperator(selector, resources=resources, record=False)
+        )
+        assert "resources.phone_number_send" in {tool.canonical_name for tool in operator.tools()}
+        with ConfigLoader.override(config):
+            assert (await operator.do(phone, "finish", max_steps=4)).success
+    assert not sent
+
+
+@pytest.mark.anyio
+async def test_public_operator_rejects_duplicate_extension_names(config):
+    extensions = [Extension(name="bench"), Extension(name="bench")]
+    agent = AgentOperator(Script(), extensions=extensions, record=False)
+    async with fake_device() as phone:
+        with (
+            ConfigLoader.override(config),
+            pytest.raises(ValueError, match="Duplicate registry extension namespace"),
+        ):
+            await agent.do(phone, "finish")

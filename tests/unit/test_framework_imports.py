@@ -32,12 +32,10 @@ PUBLIC = {
         "Tool",
         "ToolArgumentsError",
         "ToolCallInfo",
-        "get_function_declaration",
         "tool_dispatch_guard",
     },
     "mobilerun.core.mailbox": {"CloudMailbox", "Mailbox"},
     "mobilerun.core.operator": {"Operator", "load_operator"},
-    "mobilerun.core.phone_number": {"CloudPhoneNumber", "PhoneNumber"},
     "mobilerun.core.runs": {
         "ActionRecording",
         "ScreenRecording",
