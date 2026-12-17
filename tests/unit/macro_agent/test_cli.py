@@ -10,7 +10,7 @@ from llama_index.core.llms import MockLLM
 from mobilerun.core.extensions import Extension, function
 from mobilerun.core.runs import observation_fingerprint
 from mobilerun.models.results import ExecutionResult
-from mobilerun_core import AsyncAdbAndroidDevice, HitlDenied
+from mobilerun_core import AdbAndroidDevice, HitlDenied
 
 from mobilerun_agents import AgentOperator
 from mobilerun_agents.agent.action_selector import ActionSelector, loader
@@ -125,8 +125,12 @@ def test_mismatch_repair_only_approves_offered_indexed_taps_during_handoff(
         return await device.tap_element(target)
 
     @asynccontextmanager
-    async def open_fake(*, base_url, hitl_gate):
-        async with AsyncAdbAndroidDevice.from_driver(
+    async def open_fake(*, base_url):
+        yield None
+
+    @asynccontextmanager
+    async def connected(hitl_gate):
+        async with AdbAndroidDevice.from_driver(
             driver, platform_hint="android", hitl_gate=hitl_gate
         ) as selected:
             async with fake_device(driver=other_driver, hitl_gate=hitl_gate) as other:
@@ -160,6 +164,21 @@ def test_mismatch_repair_only_approves_offered_indexed_taps_during_handoff(
                     await indexed_tap(selected)
                 events.append("after")
 
+    async def connect_device(run, identifier, kind, settings, backend, gate):
+        scope = connected(gate)
+        fake = await scope.__aenter__()
+        device = await fake.connect(identifier)
+        original = device.aclose
+
+        async def close():
+            device.aclose = original
+            await scope.__aexit__(None, None, None)
+
+        device.aclose = close
+        return device
+
+    monkeypatch.setattr(base_replay_module.LocalSetup, "ensure_portal_ready", AsyncMock())
+    monkeypatch.setattr(base_replay_module, "connect_device", connect_device)
     monkeypatch.setattr(base_replay_module, "open_client", open_fake)
 
     async def ready_fingerprint():
@@ -268,7 +287,11 @@ def sms_replay(write_macro, monkeypatch):
             messages.append((to, text))
 
     @asynccontextmanager
-    async def open_fake(*, base_url, hitl_gate):
+    async def open_fake(*, base_url):
+        yield None
+
+    @asynccontextmanager
+    async def connected(hitl_gate):
         async with fake_device(hitl_gate=hitl_gate) as device:
 
             async def connect(identifier, **options):
@@ -281,6 +304,21 @@ def sms_replay(write_macro, monkeypatch):
                 local=SimpleNamespace(ensure_portal_ready=AsyncMock()),
             )
 
+    async def connect_device(run, identifier, kind, settings, backend, gate):
+        scope = connected(gate)
+        fake = await scope.__aenter__()
+        device = await fake.connect(identifier)
+        original = device.aclose
+
+        async def close():
+            device.aclose = original
+            await scope.__aexit__(None, None, None)
+
+        device.aclose = close
+        return device
+
+    monkeypatch.setattr(base_replay_module.LocalSetup, "ensure_portal_ready", AsyncMock())
+    monkeypatch.setattr(base_replay_module, "connect_device", connect_device)
     monkeypatch.setattr(base_replay_module, "open_client", open_fake)
     path = write_macro(
         [

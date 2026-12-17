@@ -31,7 +31,7 @@ def test_agent_image_size_and_mapping_agree_on_android():
         async with fake_device(driver=driver) as device:
             limits = Capabilities(max_image_side=500)
             options = ScreenOptions(vision_resize_policy=ModelResizePolicy(limits))
-            screen = StepScreen(ScreenProvider(device, options=options))
+            screen = StepScreen(ScreenProvider(device, options=options).observe)
             before = await screen.observe()
             snapshot, live = await screen.with_image(before)
             assert live is not None
@@ -56,7 +56,9 @@ def test_android_image_without_input_extent_cannot_aim():
             device.state_provider = ScriptedStateProvider(
                 replace(native, geometry=replace(native.geometry, input_size=None))
             )
-            screen = StepScreen(ScreenProvider(device, options=ScreenOptions(normalized=True)))
+            screen = StepScreen(
+                ScreenProvider(device, options=ScreenOptions(normalized=True)).observe
+            )
             snapshot = await screen.observe(screenshot=True)
             live = screen.current(snapshot)
             assert live is not None and live.screenshot is not None

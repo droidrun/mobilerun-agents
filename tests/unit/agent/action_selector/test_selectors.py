@@ -9,12 +9,14 @@ from llama_index.core.memory.memory import DEFAULT_MEMORY_BLOCKS_TEMPLATE
 from llama_index.llms.anthropic.utils import messages_to_anthropic_messages
 from llama_index.llms.google_genai.utils import prepare_chat_params
 from llama_index.llms.openai.utils import to_openai_message_dict, to_openai_responses_message_dict
-from mobilerun.core.credentials import DictCredentials
+from mobilerun.core.operator import Operator
+from mobilerun.core.operator.bindings import NATIVE_NAMES
 from mobilerun.core.screen import ScreenProvider
 from mobilerun.models.context import ContextItem
 from mobilerun.models.screen import ScreenView
 from mobilerun.utils.images import resize_image_to_dimensions_with_grid
-from mobilerun_core import Action, ScreenGeometry
+from mobilerun_core import ScreenGeometry
+from mobilerun_core.domains import DictCredentials
 from PIL import Image
 
 from mobilerun_agents.agent.action_selector import DecisionSelector
@@ -28,10 +30,10 @@ from mobilerun_agents.agent.events import Detail, Observed
 from mobilerun_agents.agent.logs import ConsoleLog
 from mobilerun_agents.agent.memory import read_memory
 from mobilerun_agents.agent.memory.memory import RunMemory
+from mobilerun_agents.agent.operators.consumers import prepare_tools
 from mobilerun_agents.agent.tools.declarations.decorator import tool
-from mobilerun_agents.agent.tools.registry import ToolRegistry
 from mobilerun_agents.agent.workflows.core.snapshot import StepScreen, StepSnapshot
-from mobilerun_agents.agent.workflows.core.state import ActionRecord
+from mobilerun_agents.agent.workflows.core.state import Action, ActionRecord
 from mobilerun_agents.config.user_config import (
     DecisionConfig,
     MemoryConfig,
@@ -44,7 +46,7 @@ from tests.unit.device_fixtures import FakeDriver, ScriptedStateProvider, execut
 
 def _wait_turn(goal="Test", ui=None):
     device = fake_device()
-    registry = ToolRegistry.from_tools(device, (), ToolsConfig(), native_names={"wait"})
+    registry = prepare_tools(device, (), ToolsConfig(), native_names={"wait"})
     return Turn(
         goal, device=device, registry=registry, snapshot=StepSnapshot(ui=ui or ScreenView())
     )
@@ -52,11 +54,9 @@ def _wait_turn(goal="Test", ui=None):
 
 async def _visual_turn(image, goal="Test", native_names=("tap", "tap_element", "wait")):
     device = fake_device(driver=FakeDriver(screenshot_bytes=image))
-    screen = StepScreen(ScreenProvider(device))
+    screen = StepScreen(ScreenProvider(device).observe)
     projected = await screen.observe(screenshot=True)
-    registry = ToolRegistry.from_tools(
-        device, (), ToolsConfig(), native_names=native_names, screen=screen
-    )
+    registry = prepare_tools(device, (), ToolsConfig(), native_names=native_names, screen=screen)
     return Turn(goal, device=device, registry=registry, snapshot=projected)
 
 
@@ -117,10 +117,12 @@ async def test_indexed_tap_eligibility_agrees_between_selectors_and_dispatch(
     if secure:
         driver.ui_tree["a11y_tree"][0]["isPassword"] = True
     async with fake_device(driver=driver, hitl_gate=lambda *_: True) as device:
-        screen = StepScreen(ScreenProvider(device))
+        screen = StepScreen(ScreenProvider(device).observe)
         snapshot = await screen.observe()
         (row,) = snapshot.ui.elements
-        registry = ToolRegistry.from_tools(device, [], ToolsConfig(), screen=screen)
+        registry = prepare_tools(
+            device, [], ToolsConfig(), screen=screen, native_names=NATIVE_NAMES
+        )
         turn = Turn(device=device, registry=registry, snapshot=snapshot)
         if path == "decision":
             await turn.select(DecisionSelector(Model(), "off"))
@@ -306,12 +308,12 @@ async def test_vault_selection_preserves_other_calls_in_chat_history():
     marker = "fake-unrecognized-sensitive-value"
     ui = ScreenView(formatted_text=marker)
     device = fake_device()
-    name, parameter = "vault__type_secret_work", "text"
-    extensions = (DictCredentials({"work": "fake-vault-secret"}, device=device),)
+    name, parameter = "credential_type_field", "text"
+    extensions = (await DictCredentials({"work": "fake-vault-secret"}).get("/work"),)
     typed = f'<invoke name="type"><parameter name="{parameter}">{marker}</parameter></invoke>'
-    calls = f'<invoke name="{name}"></invoke>{typed}'
-    registry = ToolRegistry.from_tools(
-        device, (), ToolsConfig(), extensions=extensions, native_names={"type"}
+    calls = f'<invoke name="{name}"><parameter name="id">/work</parameter><parameter name="field">password</parameter></invoke>{typed}'
+    registry = prepare_tools(
+        device, (), ToolsConfig(), operator=Operator(resources=extensions), native_names={"type"}
     )
     turn = Turn(device=device, registry=registry, snapshot=StepSnapshot(ui=ui))
 
@@ -662,9 +664,11 @@ async def test_lazy_vision_replaces_tree_and_bound_snapshot_before_selection(ima
         row["text"] = "Second"
         second = await device.observe(screenshot=True)
         device.state_provider = ScriptedStateProvider(first, second)
-        screen = StepScreen(ScreenProvider(device))
+        screen = StepScreen(ScreenProvider(device).observe)
         snapshot = await screen.observe(screenshot=False)
-        registry = ToolRegistry.from_tools(device, (), ToolsConfig(), screen=screen)
+        registry = prepare_tools(
+            device, (), ToolsConfig(), screen=screen, native_names=NATIVE_NAMES
+        )
         turn = Turn(device=device, registry=registry, snapshot=snapshot)
         await turn.select(Chat() if selector_kind == "llm" else DecisionSelector(Model()))
         assert "Second" in turn.state.current.ui.formatted_text
@@ -677,6 +681,7 @@ async def test_lazy_vision_replaces_tree_and_bound_snapshot_before_selection(ima
 async def test_llm_can_use_bound_tree_coordinates_when_screenshot_is_unavailable(
     normalized, model_x, model_y
 ):
+    from mobilerun.core.operator.bindings import observation_callback
     from mobilerun.core.screen import ScreenOptions
 
     class Chat(LLMSelector):
@@ -694,9 +699,13 @@ async def test_llm_can_use_bound_tree_coordinates_when_screenshot_is_unavailable
 
     driver = FakeDriver(supported={"tap", "get_ui_tree"})
     async with fake_device(driver=driver) as device:
-        screen = StepScreen(ScreenProvider(device, options=ScreenOptions(normalized=normalized)))
+        screen = StepScreen(
+            observation_callback(device, options=ScreenOptions(normalized=normalized))
+        )
         snapshot = await screen.observe(screenshot=False)
-        registry = ToolRegistry.from_tools(device, (), ToolsConfig(), screen=screen)
+        registry = prepare_tools(
+            device, (), ToolsConfig(), screen=screen, native_names=NATIVE_NAMES
+        )
         turn = Turn(device=device, registry=registry, snapshot=snapshot)
         [call] = (await turn.select(Chat())).calls
         assert call.tool_kwargs == {"x": 20, "y": 40}
@@ -722,10 +731,12 @@ async def test_llm_excludes_native_coordinates_without_input_extent(image):
         captured = await device.observe(screenshot=True)
         no_extent = replace(captured, geometry=ScreenGeometry((100, 200), None))
         device.state_provider = ScriptedStateProvider(no_extent)
-        screen = StepScreen(ScreenProvider(device))
+        screen = StepScreen(ScreenProvider(device).observe)
         snapshot = await screen.observe(screenshot=True)
         assert snapshot.ui.geometry.input_size is None
-        registry = ToolRegistry.from_tools(device, (), ToolsConfig(), screen=screen)
+        registry = prepare_tools(
+            device, (), ToolsConfig(), screen=screen, native_names=NATIVE_NAMES
+        )
         turn = Turn(device=device, registry=registry, snapshot=snapshot)
         with pytest.raises(InvalidResponse):
             await turn.select(Chat())

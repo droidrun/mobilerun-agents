@@ -3,11 +3,12 @@ from unittest.mock import AsyncMock
 
 import pytest
 from llama_index.core.llms import ChatMessage, ChatResponse
+from mobilerun.core.operator.bindings import NATIVE_NAMES
 from mobilerun.models.screen import ScreenView
 
 from mobilerun_agents.agent.action_selector.llm.base import LLMSelector
 from mobilerun_agents.agent.action_selector.llm.calls import InvalidResponse
-from mobilerun_agents.agent.tools.registry import ToolRegistry
+from mobilerun_agents.agent.operators.consumers import prepare_tools
 from mobilerun_agents.agent.workflows.core.snapshot import StepSnapshot
 from mobilerun_agents.config.user_config import ToolsConfig
 from tests.unit.agent.action_selector.fixtures import Turn
@@ -16,7 +17,7 @@ from tests.unit.device_fixtures import fake_device
 
 def _turn(goal="Test"):
     device = fake_device()
-    registry = ToolRegistry.from_tools(device, (), ToolsConfig(), native_names={"wait"})
+    registry = prepare_tools(device, (), ToolsConfig(), native_names={"wait"})
     return Turn(goal, device=device, registry=registry, snapshot=StepSnapshot(ui=ScreenView()))
 
 
@@ -30,7 +31,7 @@ def test_invalid_reply_returns_safe_signal_for_workflow_repair():
         _achat = AsyncMock(return_value=reply)
 
     from mobilerun_agents import tool
-    from mobilerun_agents.agent.tools.registry import ToolRegistry
+    from mobilerun_agents.agent.operators.consumers import prepare_tools
     from mobilerun_agents.config.user_config import ToolsConfig
 
     @tool
@@ -38,7 +39,9 @@ def test_invalid_reply_returns_safe_signal_for_workflow_repair():
         """Use a secret."""
 
     turn = _turn(goal="Wait")
-    turn.registry = ToolRegistry.from_tools(turn.device, [private_text], ToolsConfig())
+    turn.registry = prepare_tools(
+        turn.device, [private_text], ToolsConfig(), native_names=NATIVE_NAMES
+    )
     chat = Chat()
     with pytest.raises(InvalidResponse) as error:
         asyncio.run(turn.select(chat))

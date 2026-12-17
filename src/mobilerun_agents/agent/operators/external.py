@@ -6,8 +6,8 @@ from typing import TypeVar
 
 from mobilerun.core.extensions import Extension
 from mobilerun.core.operator import Operator, load_operator
+from mobilerun.core.operator.bindings import Device
 from mobilerun.models.results import ExecutionResult
-from mobilerun_core import AsyncDevice
 from pydantic import BaseModel
 
 T = TypeVar("T", bound=BaseModel)
@@ -26,7 +26,7 @@ class ExternalOperator(Operator):
 
     async def _execute(
         self,
-        device: AsyncDevice,
+        device: Device,
         instruction: str,
         *,
         output: type[T] | None = None,

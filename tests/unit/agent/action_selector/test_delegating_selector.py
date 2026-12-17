@@ -1,4 +1,5 @@
 import pytest
+from mobilerun.core.operator.bindings import NATIVE_NAMES
 from mobilerun.models.screen import ScreenView
 from pydantic import BaseModel
 
@@ -7,7 +8,7 @@ from mobilerun_agents.agent.action_selector.decision_model.base import Decision,
 from mobilerun_agents.agent.action_selector.llm.calls import InvalidResponse
 from mobilerun_agents.agent.models.selection import SelectedCall
 from mobilerun_agents.agent.operators import AgentOperator
-from mobilerun_agents.agent.tools.registry import ToolRegistry
+from mobilerun_agents.agent.operators.consumers import prepare_tools
 from mobilerun_agents.agent.workflows.core.snapshot import StepSnapshot
 from mobilerun_agents.config.loader import ConfigLoader
 from mobilerun_agents.config.user_config import MobileConfig, ToolsConfig
@@ -18,7 +19,7 @@ from tests.unit.device_fixtures import fake_device
 
 def _turn(goal="Test"):
     device = fake_device()
-    registry = ToolRegistry.from_tools(device, (), ToolsConfig(), native_names={"wait"})
+    registry = prepare_tools(device, (), ToolsConfig(), native_names={"wait"})
     return Turn(goal, device=device, registry=registry, snapshot=StepSnapshot(ui=ScreenView()))
 
 
@@ -158,7 +159,9 @@ class Output(BaseModel):
 @pytest.mark.anyio
 async def test_typed_success_delegates_selection_and_repair():
     turn = _turn()
-    turn.registry = ToolRegistry.from_tools(turn.device, [], ToolsConfig(), output_model=Output)
+    turn.registry = prepare_tools(
+        turn.device, [], ToolsConfig(), output_model=Output, native_names=NATIVE_NAMES
+    )
     model = Model(("complete", 0.9), completion_success=True)
     typed_completion = pick("complete", success=True, message=None, output={"count": 42})
     delegate = Stub(InvalidResponse("redo typed completion"), Selection(calls=[typed_completion]))
@@ -177,8 +180,8 @@ async def test_typed_success_delegates_selection_and_repair():
 @pytest.mark.anyio
 async def test_completion_stays_with_primary_when_it_needs_no_typed_output(output_model, success):
     turn = _turn()
-    turn.registry = ToolRegistry.from_tools(
-        turn.device, [], ToolsConfig(), output_model=output_model
+    turn.registry = prepare_tools(
+        turn.device, [], ToolsConfig(), output_model=output_model, native_names=NATIVE_NAMES
     )
     model = Model(("complete", 0.9), completion_success=success)
     selector = DelegatingSelector(DecisionSelector(model, "off"), Stub())
@@ -192,7 +195,9 @@ async def test_completion_stays_with_primary_when_it_needs_no_typed_output(outpu
 @pytest.mark.anyio
 async def test_bare_selector_rejects_typed_output_before_asking_model():
     turn = _turn()
-    turn.registry = ToolRegistry.from_tools(turn.device, [], ToolsConfig(), output_model=Output)
+    turn.registry = prepare_tools(
+        turn.device, [], ToolsConfig(), output_model=Output, native_names=NATIVE_NAMES
+    )
     model = Model(("wait", 0.9))
 
     with pytest.raises(SelectorCannotServe, match="typed output.*LLM selector or a delegate"):

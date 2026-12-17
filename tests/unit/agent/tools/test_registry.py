@@ -7,19 +7,19 @@ from uuid import UUID
 
 import pytest
 from llama_index.core.tools import ToolSelection
-from mobilerun.core.credentials import DictCredentials
 from mobilerun.core.extensions import (
     Extension,
     bind_atomic,
-    compile_tools,
     function,
     tool_dispatch_guard,
 )
-from mobilerun.core.mailbox import Mailbox
+from mobilerun.core.operator import Operator
+from mobilerun.core.operator.bindings import NATIVE_NAMES
 from mobilerun.core.phone_number import PhoneNumber
 from mobilerun.core.runs import ActionRecording
 from mobilerun.core.screen import ScreenProvider
 from mobilerun.macro import MacroPlayer, build_macro, load_macro
+from mobilerun_core.domains import DictCredentials
 from pydantic import (
     AfterValidator,
     AliasChoices,
@@ -34,10 +34,10 @@ from pydantic import (
 )
 from pydantic_core import PydanticCustomError, SchemaValidator, core_schema
 
+from mobilerun_agents.agent.operators.consumers import prepare_tools
 from mobilerun_agents.agent.tools.declarations.decorator import tool
 from mobilerun_agents.agent.tools.helpers.errors import tool_error_summary
 from mobilerun_agents.agent.tools.models.results import ActionResult
-from mobilerun_agents.agent.tools.registry import ToolRegistry
 from mobilerun_agents.agent.workflows.core.snapshot import StepScreen
 from mobilerun_agents.config.user_config import ToolsConfig
 from tests.unit.agent.action_selector.fixtures import Turn
@@ -67,7 +67,8 @@ class Bench(Extension):
         return text
 
 
-class Inbox(Mailbox):
+class Inbox(Extension):
+    cloud_native = True
     default_name = "email"
 
     @property
@@ -83,7 +84,7 @@ class Inbox(Mailbox):
 
 
 def registry(phone, *extensions, native_names=(), **options):
-    return ToolRegistry.from_tools(
+    return prepare_tools(
         phone,
         (),
         ToolsConfig(),
@@ -106,7 +107,7 @@ def test_native_allowlist_is_gated_by_capabilities_and_never_widened():
     phone = fake_device(driver=FakeDriver(supported={"tap", "uninstall_app"}))
     tools = registry(phone, native_names={"tap", "uninstall_app", "type"})
     assert set(tools.by_name) == {"tap", "complete"}
-    assert tools.device is phone
+    assert tools.facts.platform == phone.info().platform
 
 
 @pytest.mark.anyio
@@ -156,7 +157,7 @@ async def test_projected_index_must_still_match_native_observation():
     ) as phone:
         observed = await phone.observe()
         phone.state_provider = ScriptedStateProvider(observed, replace(observed, elements=()))
-        screen = StepScreen(ScreenProvider(phone))
+        screen = StepScreen(ScreenProvider(phone).observe)
         snapshot = await screen.observe()
         tools = registry(phone, native_names={"tap", "tap_element"}, screen=screen)
         turn = Turn(device=phone, registry=tools, snapshot=snapshot)
@@ -178,7 +179,7 @@ async def test_index_projection_cannot_dispatch_on_another_core_handle():
         fake_device(driver=left, hitl_gate=approve) as phone,
         fake_device(driver=right, hitl_gate=approve) as other,
     ):
-        screen = StepScreen(ScreenProvider(other))
+        screen = StepScreen(ScreenProvider(other).observe)
         snapshot = await screen.observe()
         tools = registry(phone, native_names={"tap_element"}, screen=screen)
         turn = Turn(device=phone, registry=tools, snapshot=snapshot)
@@ -192,7 +193,7 @@ async def test_index_projection_cannot_dispatch_on_another_core_handle():
 async def test_coordinate_dispatch_uses_pinned_native_pixels():
     driver = FakeDriver()
     async with fake_device(driver=driver) as phone:
-        screen = StepScreen(ScreenProvider(phone))
+        screen = StepScreen(ScreenProvider(phone).observe)
         snapshot = await screen.observe()
         tools = registry(phone, native_names={"tap"}, screen=screen)
         turn = Turn(device=phone, registry=tools, snapshot=snapshot)
@@ -228,11 +229,12 @@ def test_excluded_alias_cannot_hide_a_collision():
 
     service = Bench()
     with pytest.raises(ValueError, match="Duplicate tool name"):
-        ToolRegistry.from_tools(
+        prepare_tools(
             fake_device(),
             (bench__ping,),
             ToolsConfig(exclude=["bench.ping"]),
             extensions=(service,),
+            native_names=NATIVE_NAMES,
         )
 
 
@@ -241,9 +243,16 @@ async def test_bound_vault_types_on_its_device_handle():
     driver = FakeDriver()
     data = {"work": "fixture-credential-value"}
     async with fake_device(driver=driver) as phone:
-        tools = registry(phone, DictCredentials(data, device=phone))
+        tools = registry(
+            phone, operator=Operator(resources=[await DictCredentials(data).get("/work")])
+        )
         assert (
-            await execute_tool(Turn(device=phone, registry=tools), "vault__type_secret_work")
+            await execute_tool(
+                Turn(device=phone, registry=tools),
+                "credential_type_field",
+                id="/work",
+                field="password",
+            )
         ).success
         assert [name for name, *_ in driver.calls].count("input_text") == 1
 
@@ -255,32 +264,25 @@ async def test_stale_vault_catalog_cannot_dispatch_on_either_device():
     data = {"work": "fixture-credential-value"}
     async with fake_device(driver=left) as phone, fake_device(driver=right) as other:
         assert phone is not other and phone.device_id == other.device_id
-        vault = DictCredentials(data, device=phone)
-        stale = compile_tools((DictCredentials(data, device=other),))
-        # Exercise the obsolete call shape: callers must not be able to inject a catalog.
-        try:
-            tools = ToolRegistry.from_tools(
-                phone, (), ToolsConfig(), extensions=(vault,), extension_tools=stale
-            )
-        except TypeError as error:
-            assert "extension_tools" in str(error)
-        else:
-            await execute_tool(Turn(device=phone, registry=tools), "vault__type_secret_work")
-            # Report verbs only so synthetic credential values never enter test output.
-            assert [name for name, *_ in left.calls + right.calls] == []
-            pytest.fail("Registry accepted a stale compiled vault catalog")
+        from mobilerun.errors.operators import ExtensionBindError
+
+        owner = Operator(resources=[await DictCredentials(data).get("/work")])
+        owner.preflight(other)
+        with pytest.raises(ExtensionBindError):
+            registry(phone, operator=owner)
         assert left.calls == right.calls == []
 
 
 @pytest.mark.anyio
 async def test_unbound_vault_still_offers_metadata_but_cannot_type():
     driver = FakeDriver()
-    async with fake_device(driver=driver) as phone:
-        tools = registry(phone, DictCredentials({"work": "fixture-credential-value"}))
-        turn = Turn(device=phone, registry=tools)
-        metadata = await execute_tool(turn, "vault__list")
-        assert metadata.success and "work" in metadata.summary
-        assert not (await execute_tool(turn, "vault__type_secret_work")).success
+    async with fake_device(driver=driver):
+        owner = Operator(resources=[await DictCredentials({"work": "fixture"}).get("/work")])
+        assert "work" in str(await owner.context())
+        from mobilerun.errors.tools import ToolInvocationError
+
+        with pytest.raises(ToolInvocationError):
+            await owner.tools()[0].invoke({"id": "/work", "field": "password"})
         assert driver.calls == []
 
 
@@ -289,11 +291,14 @@ async def test_credential_atomic_records_reference_not_value(tmp_path):
     marker = "fixture-credential-value"
     driver = FakeDriver()
     async with fake_device(driver=driver) as phone:
-        vault = DictCredentials({"work": marker}, device=phone)
-        async with ActionRecording(phone, runs_dir=tmp_path, extensions=[vault]) as rec:
-            tools = registry(phone, vault, native_names={"type"})
+        vault = await DictCredentials({"work": marker}).get("/work")
+        owner = Operator(resources=[vault])
+        async with ActionRecording(phone, runs_dir=tmp_path, extensions=owner.extensions) as rec:
+            tools = registry(phone, operator=owner, native_names={"type"})
             turn = Turn(device=phone, registry=tools)
-            assert (await execute_tool(turn, "vault__type_secret_work")).success
+            assert (
+                await execute_tool(turn, "credential_type_field", id="/work", field="password")
+            ).success
             assert (await execute_tool(turn, "type", text="ordinary")).success
     text = (rec.run_dir / "steps.jsonl").read_text()
     assert marker not in text
@@ -333,23 +338,26 @@ async def test_recorded_credential_alias_builds_and_replays_against_same_vault(
                 "example.app": {"work": {"password": marker if state == "packaged" else "unused"}},
             }
         )
-        names = {
-            "simple": "vault__type_secret_work",
-            "packaged": "vault__type_secret__encoded_p6578616d706c652e617070_n776f726b",
-            "unscoped": "vault__type_secret__encoded_u_n776f726b",
-        }
-        vault = DictCredentials(data, device=phone)
-        async with ActionRecording(phone, runs_dir=tmp_path, extensions=[vault]) as rec:
-            tools = registry(phone, vault)
+        identifier = f'{expected_args.get("package", "")}/{expected_args["name"]}'
+        owner = Operator(resources=[await DictCredentials(data).get(identifier)])
+        async with ActionRecording(phone, runs_dir=tmp_path, extensions=owner.extensions) as rec:
+            tools = registry(phone, operator=owner)
             turn = Turn(device=phone, registry=tools)
-            assert (await execute_tool(turn, names[state])).success
+            assert (
+                await execute_tool(turn, "credential_type_field", id=identifier, field="password")
+            ).success
         steps_path = rec.run_dir / "steps.jsonl"
         assert marker not in steps_path.read_text()
         macro_path = build_macro(steps_path, "vault-input")
         steps = load_macro(macro_path)
-        assert await MacroPlayer(phone, extensions=(vault,)).replay_macro(steps)
+        assert await MacroPlayer(
+            phone, extensions=owner.extensions, resources=owner.resources
+        ).replay_macro(steps)
         assert [step.action.arguments for step in steps] == [
-            {"name": "vault.type_secret", "arguments": expected_args}
+            {
+                "name": "resources.credential_type_field",
+                "arguments": {"id": identifier, "field": "password"},
+            }
         ]
         assert marker not in macro_path.read_text()
     assert typed == [True, True]

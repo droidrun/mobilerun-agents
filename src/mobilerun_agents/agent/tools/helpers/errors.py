@@ -5,7 +5,6 @@ from types import UnionType
 from typing import TYPE_CHECKING, Annotated, Literal, Union, cast, get_args, get_origin
 
 from mobilerun.errors.tools import ToolInvocationError
-from mobilerun_core import StaleElement, UnsupportedOperation
 from pydantic import (
     AliasChoices,
     AliasPath,
@@ -154,10 +153,6 @@ def tool_error_summary(error: Exception, schema: type[BaseModel] | None = None) 
     match error:
         case ToolInvocationError():
             return getattr(error, "code", None) or type(error).__name__
-        case StaleElement():
-            return "StaleElement: observe the screen and select again"
-        case UnsupportedOperation():
-            return "UnsupportedOperation: this device cannot perform the action"
         case ValidationError():
             lines = []
             for issue in error.errors(

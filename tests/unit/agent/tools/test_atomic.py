@@ -5,11 +5,12 @@ import pytest
 from llama_index.core.tools import ToolSelection
 from mobilerun.core.extensions import Extension, function
 from mobilerun.core.operator import Operator
+from mobilerun.core.operator.bindings import NATIVE_NAMES
 from mobilerun.core.screen import ScreenOptions, ScreenProvider
 from mobilerun_core import UnsupportedOperation
 
+from mobilerun_agents.agent.operators.consumers import prepare_tools
 from mobilerun_agents.agent.tools.declarations.decorator import tool
-from mobilerun_agents.agent.tools.registry import ToolRegistry
 from mobilerun_agents.agent.workflows.core.snapshot import StepScreen
 from mobilerun_agents.config.user_config import ToolsConfig
 from tests.unit.agent.action_selector.fixtures import Turn
@@ -31,7 +32,7 @@ async def test_atomic_expands_finite_addon_choices():
         """Use a secret."""
 
     async with fake_device() as phone:
-        registry = ToolRegistry.from_tools(
+        registry = prepare_tools(
             phone, [mode, free, secret], ToolsConfig(max_schema_combinations=4), native_names=()
         )
         options = await registry.atomic_tools(exclude={"wait"})
@@ -46,7 +47,9 @@ async def test_atomic_expands_finite_addon_choices():
             {"success": True},
             {"success": False},
         ]
-        limited = ToolRegistry.from_tools(phone, [mode], ToolsConfig(max_schema_combinations=3))
+        limited = prepare_tools(
+            phone, [mode], ToolsConfig(max_schema_combinations=3), native_names=NATIVE_NAMES
+        )
         assert "mode" not in {a.action.name for a in await limited.atomic_tools()}
 
 
@@ -75,7 +78,7 @@ async def test_compiled_alias_projects_once_and_resolves_to_its_canonical_parent
 
     operator = Operator(extensions=(Settings(name="settings"),))
     async with fake_device() as phone:
-        registry = ToolRegistry.from_tools(
+        registry = prepare_tools(
             phone,
             (),
             ToolsConfig(),
@@ -101,11 +104,11 @@ async def test_swipe_atomic_uses_native_pixels_for_dispatch(normalized, monkeypa
     async with fake_device(driver=driver) as phone:
         info = phone.info()
         monkeypatch.setattr(phone, "info", lambda: replace(info, backend="cloud"))
-        screen = StepScreen(ScreenProvider(phone, options=ScreenOptions(normalized=normalized)))
-        snapshot = await screen.observe()
-        registry = ToolRegistry.from_tools(
-            phone, (), ToolsConfig(), screen=screen, native_names={"swipe"}
+        screen = StepScreen(
+            ScreenProvider(phone, options=ScreenOptions(normalized=normalized)).observe
         )
+        snapshot = await screen.observe()
+        registry = prepare_tools(phone, (), ToolsConfig(), screen=screen, native_names={"swipe"})
         assert not any(a.action.name == "swipe" for a in await registry.atomic_tools())
         turn = Turn(device=phone, registry=registry, snapshot=snapshot)
         choices = await registry.atomic_tools(snapshot=snapshot)
@@ -128,7 +131,7 @@ async def test_atomic_apps_prioritize_named_goal():
         apps=[{"app_id": "org.maps", "label": "Maps"}, {"app_id": "org.notes", "label": "Notes"}],
     )
     async with fake_device(driver=driver) as phone:
-        registry = ToolRegistry.from_tools(phone, (), ToolsConfig(), native_names={"start_app"})
+        registry = prepare_tools(phone, (), ToolsConfig(), native_names={"start_app", "list_apps"})
         choices = await registry.atomic_tools(goal="Read a note in Notes")
         assert [(a.action.arguments, a.label) for a in choices if a.action.name == "start_app"] == [
             ({"app_id": "org.notes"}, "start_app Notes"),
@@ -147,17 +150,17 @@ async def test_atomic_apps_missing_inventory_leaves_other_options(declared):
         },
     )
     async with fake_device(driver=driver) as phone:
-        registry = ToolRegistry.from_tools(phone, (), ToolsConfig(), native_names={"start_app"})
-        assert {a.action.name for a in await registry.atomic_tools(exclude={"wait"})} == {
-            "complete"
-        }
+        registry = prepare_tools(phone, (), ToolsConfig(), native_names={"start_app", "list_apps"})
+        assert {a.action.name for a in await registry.atomic_tools(exclude={"wait"})} == (
+            {"complete", "list_apps"} if declared else {"complete"}
+        )
 
 
 @pytest.mark.anyio
 async def test_key_uses_core_parameter_for_name_or_code():
     driver = FakeDriver(supported={"press_button"})
     async with fake_device(driver=driver) as phone:
-        registry = ToolRegistry.from_tools(phone, (), ToolsConfig(), native_names={"key"})
+        registry = prepare_tools(phone, (), ToolsConfig(), native_names={"key"})
         key = registry.by_name["key"]
         assert set(key.metadata.get_parameters_dict()["properties"]) == {"name_or_code"}
         choices = await registry.atomic_tools(exclude={"complete", "wait"})
@@ -217,9 +220,9 @@ async def test_llm_keeps_extension_alias_and_does_not_remap_extension_coordinate
 
     operator = Operator(extensions=(Settings(name="settings"),))
     async with fake_device() as device:
-        screen = StepScreen(ScreenProvider(device))
+        screen = StepScreen(ScreenProvider(device).observe)
         snapshot = await screen.observe(screenshot=False)
-        registry = ToolRegistry.from_tools(
+        registry = prepare_tools(
             device,
             (),
             ToolsConfig(),

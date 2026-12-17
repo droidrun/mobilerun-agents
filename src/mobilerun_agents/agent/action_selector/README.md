@@ -7,7 +7,7 @@
 **Contents:**
 
 - `__init__.py` — selector exports.
-- `base.py` — the `select(ctx, device, memory, registry)` contract. Its inputs and `Selection` result use [agent-owned types](../models/README.md).
+- `base.py` — the `select(ctx, facts, memory, registry)` contract. Its inputs and `Selection` result use [agent-owned types](../models/README.md).
 - `delegating.py` — hand off an explicit request or typed completion to the LLM and route retries for that step.
 - `loader.py` — resolve a setup into a selector or planner and executor, with optional Jev delegation.
 - `llm/`, `decision_model/` — chat-based and choice-based implementations.

@@ -1,13 +1,23 @@
 import json
+from collections.abc import Mapping
+from dataclasses import dataclass
 from typing import Literal, cast
 
 from mobilerun.models.context import JSONValue
-from mobilerun_core import Action
 from pydantic import BaseModel, ConfigDict, Field
 
 from mobilerun_agents.config.settings import DEFAULT_MAX_STEPS
 
 from .snapshot import StepSnapshot
+
+
+@dataclass(frozen=True, repr=False)
+class Action:
+    """A model choice, independent of any device or recording."""
+
+    name: str
+    arguments: Mapping[str, object]
+    scope: Literal["device", "tool", "extension"]
 
 
 class JevAbstention(BaseModel):

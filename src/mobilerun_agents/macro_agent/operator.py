@@ -11,9 +11,10 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 from typing import TypeVar, Unpack, cast
 
-from mobilerun.core.credentials import CredentialProvider
 from mobilerun.core.extensions import Extension, ToolCallInfo, tool_dispatch_guard
 from mobilerun.core.operator import Operator
+from mobilerun.core.operator.bindings import Device, DeviceDisconnectedError
+from mobilerun.core.operator.recording import check_recorder
 from mobilerun.core.runs import (
     ActionRecording,
     ScreenRecording,
@@ -36,7 +37,6 @@ from mobilerun.macro.utils import compare_states
 from mobilerun.models.recording import RECORDING_SCHEMA_VERSION, RunStatus, RunStep
 from mobilerun.models.results import ExecutionResult
 from mobilerun.utils.prompts import PromptLoader
-from mobilerun_core import AsyncDevice, DeviceDisconnectedError
 from pydantic import BaseModel, ValidationError
 
 from mobilerun_agents.agent.action_selector.loader import default_setup
@@ -124,6 +124,7 @@ class MacroAgentOperator(MacroOperator):
         record: bool | None = None,
         *,
         extensions: Sequence[Extension] = (),
+        resources: Sequence[object] = (),
         recorder: ActionRecording | None = None,
         indexed_tap_approval: IndexedTapApproval | None = None,
         mask_screens: bool = False,
@@ -131,7 +132,11 @@ class MacroAgentOperator(MacroOperator):
         **player_options: Unpack[PlayerOptions],
     ) -> None:
         super().__init__(
-            macro_file, start_from_step=start_from_step, extensions=extensions, **player_options
+            macro_file,
+            start_from_step=start_from_step,
+            extensions=extensions,
+            resources=resources,
+            **player_options,
         )
         self._agent = agent
         self._config = config
@@ -143,7 +148,7 @@ class MacroAgentOperator(MacroOperator):
 
     async def _handoff(
         self,
-        device: AsyncDevice,
+        device: Device,
         prompt: str,
         deadline: asyncio.Timeout,
         remaining: int | None,
@@ -152,13 +157,11 @@ class MacroAgentOperator(MacroOperator):
     ) -> ExecutionResult[T]:
         # A missing fingerprint can also indicate secure UI, so do not send
         # an unverified screen (or its screenshot) to a model.
-        credentials = tuple(
-            extension
-            for extension in (recorder.extensions if recorder is not None else self.extensions)
-            if isinstance(extension, CredentialProvider)
+        credentials = (
+            recorder.resources if isinstance(recorder, ScreenRecording) else self.resources
         )
         try:
-            screen = await ScreenProvider(device, extensions=credentials, mask=True).observe(
+            screen = await ScreenProvider(device, resources=credentials, mask=True).observe(
                 screenshot=False
             )
         except (DeviceDisconnectedError, OSError, NotImplementedError):
@@ -214,7 +217,7 @@ class MacroAgentOperator(MacroOperator):
                         device=type(device).__name__,
                     )
                 agent = cast(AgentOperator | PlanningOperator, agent).with_masking(
-                    screen_extensions=credentials,
+                    screen_resources=credentials,
                     mask_screens=mask_screens,
                     mask_recordings=mask_recordings,
                 )
@@ -235,7 +238,7 @@ class MacroAgentOperator(MacroOperator):
 
     async def _execute(
         self,
-        device: AsyncDevice,
+        device: Device,
         instruction: str,
         *,
         output: type[T] | None = None,
@@ -257,25 +260,8 @@ class MacroAgentOperator(MacroOperator):
         if enabled is None:
             enabled = config.recording.enabled
         recording = enabled and recording_policy()[0]
-        extensions = (
-            *self.extensions,
-            *(
-                extension
-                for extension in (self._agent.extensions if self._agent is not None else ())
-                if isinstance(extension, CredentialProvider)
-                and not any(extension is replay for replay in self.extensions)
-            ),
-        )
-        if self._recorder is not None and self._recorder.device is not device:
-            raise ValueError("Macro recorder belongs to a different device")
-        if self._recorder is not None:
-            for extension in extensions:
-                if isinstance(extension, CredentialProvider) and not any(
-                    extension is covered for covered in self._recorder.extensions
-                ):
-                    raise ValueError(
-                        f"Borrowed recorder does not cover credential extension '{extension.name}'"
-                    )
+        resources = (*self.resources, *(self._agent.resources if self._agent is not None else ()))
+        check_recorder(device, self._recorder, resources)
         credential_dispatched = False
         recorder = self._recorder if recording else None
         owned = recording and recorder is None
@@ -286,7 +272,8 @@ class MacroAgentOperator(MacroOperator):
                     kind="macro_replay",
                     source_macro=str(target),
                     by="macro",
-                    extensions=extensions,
+                    extensions=self.extensions,
+                    resources=resources,
                     mask=mask_recordings,
                 )
             else:
@@ -295,7 +282,7 @@ class MacroAgentOperator(MacroOperator):
                     kind="macro_replay",
                     source_macro=str(target),
                     by="macro",
-                    extensions=extensions,
+                    extensions=self.extensions,
                 )
         status: RunStatus = "failed"
         active_step: int | None = None
@@ -316,7 +303,9 @@ class MacroAgentOperator(MacroOperator):
                 trajectory_path=str(run_dir) if run_dir is not None else None,
             )
 
-        player = MacroPlayer(device, extensions=self.extensions, **self.player_options)
+        player = MacroPlayer(
+            device, extensions=self.extensions, resources=self.resources, **self.player_options
+        )
         deadline = asyncio.timeout(timeout)
         failure = "Macro replay failed"
         async with deadline, AsyncExitStack() as replay:
@@ -334,7 +323,7 @@ class MacroAgentOperator(MacroOperator):
                     run_dir = recorder.start_run()
                 is_credential = step.action.scope == "extension" and str(
                     step.action.arguments.get("name", "")
-                ).endswith(".type_secret")
+                ).endswith((".type_secret", ".credential_type_field"))
                 remaining = None if max_steps is None else max_steps - used
                 if remaining is not None and remaining <= 0:
                     failure = "Macro replay ran out of steps"

@@ -4,9 +4,9 @@ from unittest.mock import AsyncMock
 
 import pytest
 from click.testing import CliRunner
-from mobilerun.cli.devices.base import selection
 from mobilerun.cli.devices.utils import approval
-from mobilerun_core import AsyncMobilerun, CloudDeviceHandle
+from mobilerun.cli.devices.utils.connection import device as connection
+from mobilerun_core.domains import CloudDevices
 
 from mobilerun_agents import AgentOperator
 from mobilerun_agents.cli.agent import agent
@@ -28,11 +28,11 @@ def test_cloud_agent_runs_without_additional_consent(monkeypatch, isolate_device
     phone = fake_device()
     connect = AsyncMock(return_value=phone)
     run = AsyncMock(return_value=SimpleNamespace(success=True, error=None, answer="ok"))
-    monkeypatch.setattr(AsyncMobilerun, "connect", connect)
+    monkeypatch.setattr(CloudDevices, "get", connect)
     monkeypatch.setattr(AgentOperator, "do", run)
     result = CliRunner().invoke(agent, ["run", "goal", "phone-id", "--cloud"])
     assert result.exit_code == 0, result.output
-    connect.assert_awaited_once_with("phone-id", backend="cloud")
+    connect.assert_awaited_once_with("phone-id")
     run.assert_awaited_once_with(phone, "goal", max_steps=None)
     prompt.assert_not_called()
 
@@ -63,11 +63,11 @@ def test_local_agent_does_not_require_consent(monkeypatch, isolate_device_discov
         async def __aexit__(self, *args):
             pass
 
-        async def connect(self, serial, **options):
+        async def get(self, serial, **options):
             events.append(("connect", serial))
             return fake_device(hitl_gate=self.gate)
 
-    monkeypatch.setattr(selection, "AsyncMobilerun", FakeClient)
+    monkeypatch.setattr(connection, "LocalDevices", FakeClient)
     run = AsyncMock(return_value=SimpleNamespace(success=True, error=None, answer="ok"))
     monkeypatch.setattr(AgentOperator, "do", run)
     result = CliRunner().invoke(agent, ["run", "goal", "serial", "--android"])
@@ -96,32 +96,26 @@ def test_potentially_paid_cloud_resume_requires_consent(
     monkeypatch.setattr(approval, "confirm_prompt_async", prompt)
     monkeypatch.setenv("MOBILERUN_API_KEY", "test-key")
     resume = AsyncMock()
-    sdk = SimpleNamespace(devices=SimpleNamespace(resume=resume))
-    sdk.with_options = lambda **options: sdk
-    cloud_handle = None
 
-    class FakeClient:
+    class FakeCloud:
         def __init__(self, *, hitl_gate, **options):
             self.gate = hitl_gate
 
-        async def __aenter__(self):
-            return self
+        async def get(self, identifier):
+            phone = fake_device()
 
-        async def __aexit__(self, *args):
-            pass
+            async def approved_resume():
+                if await self.gate("device.resume", {"may_be_charged": True}):
+                    await resume(identifier)
 
-        async def connect(self, identifier, *, backend):
-            assert backend == "cloud"
-            nonlocal cloud_handle
-            cloud_handle = CloudDeviceHandle(sdk, identifier, hitl_gate=self.gate)
-            return fake_device(hitl_gate=self.gate)
+            phone.resume = approved_resume
+            return phone
 
     async def do(device, goal, **options):
-        assert cloud_handle is not None
-        await cloud_handle.resume()
+        await device.resume()
         return SimpleNamespace(success=True)
 
-    monkeypatch.setattr(selection, "core_session", FakeClient)
+    monkeypatch.setattr(connection, "CloudDevices", FakeCloud)
     monkeypatch.setattr(AgentOperator, "do", AsyncMock(side_effect=do))
     result = CliRunner().invoke(agent, ["run", "goal", "phone-id", "--cloud", *flags])
 

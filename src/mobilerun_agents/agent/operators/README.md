@@ -34,7 +34,13 @@ or incur costs; inspect and trust it before running.
 
 The workflow streams live data; the operator writes only `agent.json` into the recorded run. It stores sanitized thoughts, plans, memory, and tool choices linked to committed action IDs in the core `steps.jsonl`. Workflow contexts and prompt screenshots are not saved by the agent. If a successful workflow's output does not match the requested schema, `ExecutionResult.output` is `None`.
 
-Direct and planning operators borrow the caller's `AsyncDevice` and explicit `extensions=`. Use `do()` for instructions and `expect()` for typed verification. Framework tools are compiled once per run; add-on `@tool` declarations still go in `tools=`. The caller keeps ownership of the device and extensions.
+### Tool selection and compatibility
+
+`AgentOperator().do(device, goal)` and `PlanningOperator().do(device, goal)` keep the existing supported native actions. Both accept `native_names=` to select a subset. Passing `tools=` or `resources=` (even an empty sequence), or a nonempty `extensions=`, disables implicit native actions. To combine a custom tool with taps, use `AgentOperator(tools=[lookup], native_names={"tap"})`. The operator still supplies completion and configured memory tools. Observation does not grant any action.
+
+Pass an individual credential or a bound method such as `resources=[box.wait_for_otp]`. Only that method is exposed. To borrow a screen recorder, pass the same resources and the operator's extensions when entering it. Legacy vault macro references are resolved by Framework. Custom selectors now receive immutable `RunFacts` in the second argument. Use `facts.platform` and `facts.tree_supported` for prompt choices.
+
+Direct and planning operators borrow the caller's `Device` and explicit `extensions=`. Use `do()` for instructions and `expect()` for typed verification. Framework tools are compiled once per run; add-on `@tool` declarations still go in `tools=`. The caller keeps ownership of the device and extensions.
 
 An extension instance cannot be recorded by two concurrent runs. Use a separate instance per concurrent run, or use `record=False`.
 

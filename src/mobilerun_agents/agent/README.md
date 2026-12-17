@@ -19,7 +19,7 @@
 
 **Examples:**
 
-Run one instruction on a caller-owned `mobilerun_core.AsyncDevice`. This can use LLM tokens.
+Run one instruction on a caller-owned `Device`. This can use LLM tokens.
 
 ```python
 from mobilerun_agents import AgentOperator

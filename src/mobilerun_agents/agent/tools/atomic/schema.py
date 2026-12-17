@@ -7,8 +7,8 @@ from math import prod
 
 from llama_index.core.tools import BaseTool
 from mobilerun.models.context import JSONValue
-from mobilerun_core import Action
 
+from mobilerun_agents.agent.workflows.core.state import Action
 from mobilerun_agents.config.prompts import render_prompt
 from mobilerun_agents.config.user_config import DecisionConfig, ToolsConfig
 

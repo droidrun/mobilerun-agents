@@ -1,10 +1,10 @@
 """Observe, select, execute and finish one agent invocation."""
 
+from asyncio import sleep
 from contextlib import AbstractContextManager, nullcontext
 from typing import Any
 
 from mobilerun.core.runs import recording_scope
-from mobilerun_core import Action
 from pydantic import BaseModel, ValidationError
 from workflows import Context, Workflow, step
 from workflows.events import Event, StartEvent, StopEvent
@@ -19,6 +19,7 @@ from mobilerun_agents.agent.tools.atomic.scope import action_scope
 from mobilerun_agents.agent.tools.helpers.errors import tool_error_summary
 from mobilerun_agents.agent.tools.models.results import ActionResult, Completion
 from mobilerun_agents.agent.tools.registry import ToolRegistry
+from mobilerun_agents.agent.workflows.core.state import Action
 from mobilerun_agents.config.user_config import AgentConfig
 
 from .core.state import ActionRecord, AgentState, Outcome, TerminalStatus
@@ -91,7 +92,7 @@ class AgentWorkflow(Workflow):
         with recording_scope(enabled=False):
             match ev:
                 case Observe() if self.config.settle_delay:
-                    await session.device.wait(self.config.settle_delay)
+                    await sleep(self.config.settle_delay)
             snapshot = await session.observe()
         async with ctx.store.edit_state() as state:
             number = state.step_count
@@ -132,7 +133,7 @@ class AgentWorkflow(Workflow):
         try:
             prompt = LlamaIndexPromptMemory(memory)
             with recording_scope(enabled=False):
-                selection = await self.selector.select(ctx, session.device, prompt, registry)
+                selection = await self.selector.select(ctx, session.facts, prompt, registry)
             if selection.abstained:
                 abstention = selection.jev_abstention
                 if abstention is None:
@@ -212,7 +213,7 @@ class AgentWorkflow(Workflow):
         assert before is not None
         number = state.step_count + 1
         registry = self.registry if self.registry is not None else session.registry
-        rec = session.recorder
+        collect = session.collect_steps
         outcome = None
         output_rejections = sum(
             record.action.name == "complete" and not record.ok for record in state.actions
@@ -220,7 +221,7 @@ class AgentWorkflow(Workflow):
         try:
             for call in ev.calls:
                 steps: AbstractContextManager[list[int]] = (
-                    rec.collect_steps() if rec is not None else nullcontext([])
+                    collect() if collect is not None else nullcontext([])
                 )
                 step_ids: list[int] = []
                 try:

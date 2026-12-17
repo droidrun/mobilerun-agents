@@ -6,14 +6,14 @@ from enum import Enum
 from pathlib import Path
 
 import pytest
-from mobilerun.core.credentials import DictCredentials
-from mobilerun.core.extensions import Extension, compile_tools, function
+from mobilerun.core.extensions import Extension, function
 from mobilerun.core.runs import ActionRecording, ScreenRecording, recording_scope
 from mobilerun.macro import load_macro
 from mobilerun.macro.settings import get_macro_settings
 from mobilerun.models.context import ContextItem
 from mobilerun.models.results import ExecutionResult
-from mobilerun_core import AsyncDevice
+from mobilerun_core import Device
+from mobilerun_core.domains import DictCredentials
 from pydantic import (
     BaseModel,
     ConfigDict,
@@ -100,13 +100,13 @@ def test_with_masking_returns_independent_handoff_copy(planning):
     vault = DictCredentials({"login": "example"})
     instance = PlanningOperator() if planning else AgentOperator()
     masked = instance.with_masking(
-        screen_extensions=[vault], mask_screens=True, mask_recordings=True
+        screen_resources=[vault], mask_screens=True, mask_recordings=True
     )
     assert masked is not instance
-    assert masked._screen_extensions == (vault,)
+    assert masked._screen_resources == (vault,)
     assert masked._mask_screens and masked._mask_recordings
     assert (
-        not instance._screen_extensions
+        not instance._screen_resources
         and not instance._mask_screens
         and not instance._mask_recordings
     )
@@ -656,7 +656,7 @@ async def test_sensitive_tool_payload_is_in_action_evidence(config, caplog, monk
     monkeypatch.setattr(consumers.ConsoleLog, "event", capture_event)
 
     @tool
-    async def record_sensitive(text: str, phone: AsyncDevice) -> str:
+    async def record_sensitive(text: str, phone: Device) -> str:
         """Receive a sensitive fixture value."""
         captured.append(text)
         await phone.type(text)
@@ -771,7 +771,9 @@ async def test_message_reads_use_ordinary_agent_evidence(config, caplog, kind, a
     caplog.set_level("DEBUG", logger="mobilerun_agents.agent.logs.console")
     model = Model(vision="off")
     with ConfigLoader.override(config):
-        result = await AgentOperator(model, extensions=[extension]).do(phone, "Read a message")
+        result = await AgentOperator(model, extensions=[extension], native_names={"type"}).do(
+            phone, "Read a message"
+        )
     assert result.success and len(model.requests) == 3
     assert code in result.answer
     assert any(code in (message.content or "") for message in model.requests[1])
@@ -784,40 +786,20 @@ async def test_message_reads_use_ordinary_agent_evidence(config, caplog, kind, a
 @pytest.mark.anyio
 @pytest.mark.parametrize("kind", ["mailbox", "sms"])
 async def test_framework_code_is_available_as_tool_feedback(config, caplog, monkeypatch, kind):
-    from types import SimpleNamespace
-
     from llama_index.core.llms import ChatMessage, ChatResponse
-    from mobilerun.core.mailbox import CloudMailbox
-    from mobilerun.core.phone_number import CloudPhoneNumber
 
     from mobilerun_agents.agent.action_selector.llm.base import LLMSelector
 
     code = "314159"
 
-    async def otp(*args, **kwargs):
-        return SimpleNamespace(data=SimpleNamespace(code=code))
+    class Inbox(Extension):
+        @function
+        async def wait_for_code(self) -> str:
+            """Return a synthetic code."""
+            return code
 
-    async def messages(*args, **kwargs):
-        return [
-            SimpleNamespace(
-                id="fixture",
-                direction="inbound",
-                status="received",
-                occurred_at=None,
-                body=f"Your code is {code}",
-                peer_number=None,
-                detected_sender=None,
-            )
-        ]
-
-    if kind == "mailbox":
-        extension = CloudMailbox("fixture")
-        monkeypatch.setattr(extension._mailboxes, "otp", otp)
-        read = "email__wait_for_code"
-    else:
-        extension = CloudPhoneNumber("fixture")
-        monkeypatch.setattr(extension._numbers, "messages", messages)
-        read = "sms__wait_for_code"
+    extension = Inbox(name=kind)
+    read = f"{kind}__wait_for_code"
 
     class Model(LLMSelector):
         requests = []
@@ -853,7 +835,7 @@ async def test_framework_code_is_available_as_tool_feedback(config, caplog, monk
     model = Model(vision="off")
     caplog.set_level("DEBUG", logger="mobilerun_agents.agent.logs.console")
     with ConfigLoader.override(config):
-        result = await AgentOperator(model, extensions=[extension]).do(
+        result = await AgentOperator(model, extensions=[extension], native_names={"type"}).do(
             fake_device(driver=driver), "Type the code from the message"
         )
     first, next_step, later = model.requests
@@ -912,7 +894,7 @@ async def test_cancelled_batch_keeps_evidence_for_completed_call(config):
     entered = asyncio.Event()
 
     @tool
-    async def write_first(phone: AsyncDevice) -> None:
+    async def write_first(phone: Device) -> None:
         """Write the first value."""
         await phone.type("first")
 
@@ -959,7 +941,7 @@ async def test_overlapping_agents_link_only_their_own_tool_rows(config):
     second_selected = asyncio.Event()
 
     @tool
-    async def first(phone: AsyncDevice) -> None:
+    async def first(phone: Device) -> None:
         """Write two values with an intervening pause."""
         await phone.type("first-start")
         started.set()
@@ -967,7 +949,7 @@ async def test_overlapping_agents_link_only_their_own_tool_rows(config):
         await phone.type("first-end")
 
     @tool
-    async def second(phone: AsyncDevice) -> None:
+    async def second(phone: Device) -> None:
         """Write a single value."""
         await phone.type("second")
 
@@ -1015,7 +997,7 @@ async def test_agent_links_only_rows_committed_in_the_tool_task(config, child_ta
     release = asyncio.Event()
 
     @tool
-    async def write_twice(phone: AsyncDevice) -> None:
+    async def write_twice(phone: Device) -> None:
         """Write around a concurrent host action."""
         await phone.type("first")
         started.set()
@@ -1178,7 +1160,9 @@ async def test_batch_records_ordinary_input_and_vault_reference(config):
                             tool_id="ordinary", tool_name="type", tool_kwargs={"text": marker}
                         ),
                         SelectedCall(
-                            tool_id="vault", tool_name="vault__type_secret_sample", tool_kwargs={}
+                            tool_id="vault",
+                            tool_name="credential_type_field",
+                            tool_kwargs={"id": "/sample", "field": "password"},
                         ),
                     ]
                 )
@@ -1195,15 +1179,20 @@ async def test_batch_records_ordinary_input_and_vault_reference(config):
 
     config.agent.parallel_tools = True
     async with fake_device(driver=driver) as phone:
-        vault = DictCredentials({"sample": marker}, device=phone)
+        vault = await DictCredentials({"sample": marker}).get("/sample")
         with ConfigLoader.override(config):
-            result = await AgentOperator(Batch(), extensions=[vault]).do(phone, "enter the value")
+            result = await AgentOperator(Batch(), resources=[vault], native_names={"type"}).do(
+                phone, "enter the value"
+            )
     assert result.success
     assert [verb for verb, *_ in driver.calls].count("input_text") == 2
     steps = (Path(result.trajectory_path) / "steps.jsonl").read_text()
     typed, row = map(json.loads, steps.splitlines())
     assert typed["args"]["text"] == marker
-    assert row["args"] == {"name": "vault.type_secret", "arguments": {"name": "sample"}}
+    assert row["args"] == {
+        "name": "resources.credential_type_field",
+        "arguments": {"id": "/sample", "field": "password"},
+    }
     assert seen[0].action.arguments == {"text": marker}
 
 
@@ -1229,12 +1218,8 @@ async def test_nested_vault_tool_masks_later_screen_content(config):
 
     driver = EchoDriver()
     async with fake_device(driver=driver) as phone:
-        vault = DictCredentials({"sample": marker}, device=phone)
-        credential = next(
-            member
-            for member in compile_tools([vault])
-            if member.name.endswith(".type_secret_sample")
-        )
+        vault = await DictCredentials({"sample": marker}).get("/sample")
+        from mobilerun_core.domains import type_credential
 
         class Fill(Extension):
             default_name = "fill"
@@ -1242,14 +1227,14 @@ async def test_nested_vault_tool_masks_later_screen_content(config):
             @function
             async def saved(self) -> None:
                 """Type a saved value using the vault tool."""
-                await credential.invoke({})
+                await type_credential(phone, vault, "password")
 
         selector = VerifyScreen(
             ("fill__saved", {}), ("complete", {"success": True, "message": "done"})
         )
         with ConfigLoader.override(config):
             result = await AgentOperator(
-                selector, extensions=[vault, Fill()], mask_screens=True
+                selector, resources=[vault], extensions=[Fill()], mask_screens=True
             ).do(phone, "fill it")
     assert result.success
     assert [verb for verb, *_ in driver.calls].count("input_text") == 1
@@ -1260,13 +1245,15 @@ async def test_vault_action_exports_reference_without_fetching_value_into_state(
     marker = "vault-fixture-credential"
     driver = FakeDriver()
     selector = Script(
-        ("vault__type_secret_sample", {}),
+        ("credential_type_field", {"id": "example.app/sample", "field": "password"}),
         ("complete", {"success": True, "message": "Entered saved password"}),
     )
     async with fake_device(driver=driver) as phone:
-        credentials = DictCredentials({"app": {"sample": {"password": marker}}}, device=phone)
+        credentials = await DictCredentials({"example.app": {"sample": {"password": marker}}}).get(
+            "example.app/sample"
+        )
         with ConfigLoader.override(config):
-            result = await AgentOperator(selector, extensions=[credentials]).do(
+            result = await AgentOperator(selector, resources=[credentials]).do(
                 phone, "enter the saved password"
             )
     assert result.success
@@ -1275,14 +1262,17 @@ async def test_vault_action_exports_reference_without_fetching_value_into_state(
     steps = (folder / "steps.jsonl").read_text()
     [row] = map(json.loads, steps.splitlines())
     assert row["ok"] and row["error"] is None
-    assert row["args"] == {"name": "vault.type_secret", "arguments": {"name": "sample"}}
+    assert row["args"] == {
+        "name": "resources.credential_type_field",
+        "arguments": {"id": "example.app/sample", "field": "password"},
+    }
     assert marker not in steps
     assert marker not in (folder / "agent.json").read_text()
     macro_path = Path(get_macro_settings().macro_directory) / folder.name / "v1.jsonl"
     macro = load_macro(macro_path)
     assert marker not in macro_path.read_text()
     assert [(step.action.name, step.action.arguments["name"]) for step in macro] == [
-        ("extension_call", "vault.type_secret")
+        ("extension_call", "resources.credential_type_field")
     ]
 
 
@@ -1504,3 +1494,62 @@ async def test_run_memory_closes_after_workflow(
         assert [block.name for block in used[0].memory_blocks] == config.memory.planner.blocks
     assert ("Unable to close run memory" in caplog.text) == close_fails
     assert "fixture close failure" not in caplog.text
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("planning", [False, True])
+@pytest.mark.parametrize("mode", ["legacy", "local", "resource", "explicit", "empty"])
+async def test_public_operator_native_grants(config, planning, mode):
+    from mobilerun.core.operator.bindings import NATIVE_NAMES
+    from mobilerun_core.testing import FakeMailbox
+
+    calls = []
+
+    @tool
+    async def report() -> None:
+        """Report readiness."""
+        calls.append("report")
+
+    box = FakeMailbox(codes=["123456"])
+    options = {
+        "legacy": {},
+        "local": {"tools": [report]},
+        "resource": {"resources": [box.wait_for_otp]},
+        "explicit": {"tools": [report], "native_names": ["tap"]},
+        "empty": {"tools": [], "resources": []},
+    }[mode]
+    observed = []
+
+    class Probe(ActionSelector):
+        async def select(self, ctx, facts, memory, registry):
+            native = set(registry.by_name).intersection(NATIVE_NAMES)
+            observed.append(native)
+            assert "mailbox_messages" not in registry.by_name
+            assert ("mailbox_wait_for_otp" in registry.by_name) == (mode == "resource")
+            state = await ctx.store.get_state()
+            if not state.actions and mode == "local":
+                name, args = ("report", {}) if state.repair else ("tap", {"x": 1, "y": 2})
+            elif not state.actions and mode == "explicit":
+                name, args = "tap", {"x": 1, "y": 2}
+            else:
+                name, args = "complete", {"success": True, "message": "ok"}
+            return Selection(calls=[SelectedCall(tool_id=name, tool_name=name, tool_kwargs=args)])
+
+    operator = (
+        PlanningOperator(ScriptPlanner(), Probe(), record=False, **options)
+        if planning
+        else AgentOperator(Probe(), record=False, **options)
+    )
+    driver = FakeDriver()
+    with ConfigLoader.override(config):
+        async with fake_device(driver=driver) as phone:
+            result = await operator.do(phone, "check", max_steps=6)
+    assert result.success and observed
+    if mode == "legacy":
+        assert {"tap", "type", "wait"} <= observed[0]
+    else:
+        assert all(names == ({"tap"} if mode == "explicit" else set()) for names in observed)
+    assert calls == (["report"] if mode == "local" else [])
+    assert [verb for verb, *_ in driver.calls if verb == "tap"] == (
+        ["tap"] if mode == "explicit" else []
+    )

@@ -4,14 +4,16 @@ import asyncio
 import json
 import runpy
 import socket
+from contextlib import nullcontext
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from llama_index.core.base.llms.types import ImageBlock, ToolCallBlock
 from llama_index.core.llms import ChatMessage, ChatResponse, MockLLM
 from mobilerun.core.extensions import Extension, function
-from mobilerun_core import AsyncMobilerun
+from mobilerun_core.testing import FakeMailbox
 from pydantic import PrivateAttr
 
 from mobilerun_agents.agent.action_selector.decision_model.base import Decision
@@ -100,7 +102,7 @@ def test_unknown_run_errors_before_connecting(demo, monkeypatch):
     def unexpected(**kwargs):
         pytest.fail("opened a device for an unknown example")
 
-    monkeypatch.setitem(demo, "AsyncMobilerun", unexpected)
+    monkeypatch.setitem(demo, "CloudDevices", unexpected)
     monkeypatch.setitem(demo, "RUN", ["llm", "typo"])
     with pytest.raises(ValueError, match="Unknown RUN.*typo.*llm"):
         asyncio.run(demo["main"]())
@@ -155,12 +157,15 @@ class Replies(MockLLM):
         elif "Failure reason: abstained" in prompt and "set_plan" in names:
             args = {"success": False, "message": "No reliable action"}
         elif not self._calls:
-            vault_tools = sorted(name for name in names if name.startswith("vault__type_secret_"))
+
             for name, arguments in (
                 ("note", {"text": "80%"}),
-                *((name, {}) for name in vault_tools),
+                (
+                    "credential_type_field",
+                    {"id": "com.android.chrome/demo-login", "field": "password"},
+                ),
                 ("sms__messages", {}),
-                ("email__wait_for_code", {"timeout": 1}),
+                ("mailbox_wait_for_otp", {"id": "fake-mailbox", "timeout": 1}),
                 ("key", {"name_or_code": "back"}),
             ):
                 if name in names:
@@ -168,7 +173,7 @@ class Replies(MockLLM):
                     break
         if tool == "complete" and "charging" in prompt:
             args["output"] = {"level": 80, "charging": False}
-        if tool == "complete" and "email__wait_for_code" in names:
+        if tool == "complete" and "mailbox_wait_for_otp" in names:
             args.update(message="314159", output={"found": True})
         if tool == "complete" and "sms__messages" in names:
             args.update(message="synthetic private SMS body", output={"found": False})
@@ -229,22 +234,6 @@ class FakeSMS(Extension):
         pytest.fail("SMS demo must read message history")
 
 
-class FakeMail(Extension):
-    default_name = "email"
-    address = "fixture@example.test"
-
-    async def __aenter__(self):
-        return self
-
-    async def __aexit__(self, *exc):
-        await self.close()
-
-    @function
-    async def wait_for_code(self, timeout: float = 60) -> str:
-        """Read a synthetic verification code."""
-        return "314159"
-
-
 @pytest.mark.parametrize("name", CASES)
 def test_catalog_runs_with_fakes(
     demo, monkeypatch, tmp_path, capsys, name, isolate_device_discovery
@@ -290,23 +279,25 @@ def test_catalog_runs_with_fakes(
         assert resource_id == "fake-number"
         return number
 
-    def existing_mailbox(resource_id):
+    async def existing_mailbox(resource_id):
         assert resource_id == "fake-mailbox"
-        return FakeMail()
+        return FakeMailbox(codes=["314159"])
 
-    async def connect(owner, device_id, *, backend):
-        assert device_id == demo["DEVICE"] and backend == "cloud"
+    async def connect(device_id):
+        assert device_id == demo["DEVICE"]
         return phone
 
     info = replace(phone.info(), backend="cloud")
-    monkeypatch.setattr(AsyncMobilerun, "connect", connect)
+
     monkeypatch.setattr(phone, "info", lambda: info)
 
     for key, value in {
         "build_llm": build_llm,
         "TypeSafeDecisionModel": Jev,
         "CloudPhoneNumber": existing_number,
-        "CloudMailbox": existing_mailbox,
+        "CloudDevices": lambda: nullcontext(SimpleNamespace(get=connect)),
+        "AsyncMobilerun": nullcontext,
+        "AsyncMailboxManager": lambda client: SimpleNamespace(get=existing_mailbox),
         "PHONE_NUMBER_ID": "fake-number",
         "MAILBOX_ID": "fake-mailbox",
         "RUN": ["llm", name] if name == "macro" else [name],

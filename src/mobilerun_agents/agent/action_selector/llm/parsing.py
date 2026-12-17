@@ -10,10 +10,10 @@ from typing import Any, List, Optional, Tuple
 
 from llama_index.core.base.llms.types import ChatMessage, ToolCallBlock
 from mobilerun.models.context import JSONValue
-from mobilerun_core import Action
 from pydantic import FiniteFloat, TypeAdapter, ValidationError
 
 from mobilerun_agents.agent.action_selector.llm.calls import InvalidResponse
+from mobilerun_agents.agent.workflows.core.state import Action
 from mobilerun_agents.config.prompts import render_prompt
 
 

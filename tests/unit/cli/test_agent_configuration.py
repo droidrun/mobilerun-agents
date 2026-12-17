@@ -5,7 +5,7 @@ import yaml
 from click.testing import CliRunner
 from filelock import FileLock
 from mobilerun.cli.base import menu, prompts
-from mobilerun_core import AsyncMobilerun
+from mobilerun_core import LocalDevices
 from pydantic import ValidationError
 
 from mobilerun_agents.agent.auth import store
@@ -508,7 +508,7 @@ def test_run_on_old_config_has_one_actionable_error(monkeypatch):
     async def connect(*args, **kwargs):
         return fake_device()
 
-    monkeypatch.setattr(AsyncMobilerun, "connect", connect)
+    monkeypatch.setattr(LocalDevices, "get", connect)
     path = ConfigLoader.get_user_config_path()
     path.parent.mkdir(parents=True)
     path.write_text("agent: {selector: old-secret}\n")

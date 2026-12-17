@@ -1,7 +1,7 @@
 # Agent-assisted macro replay
 
 **Purpose:** Replay a macro using the base `MacroPlayer`. On a mismatch, an agent takes
-over on the same caller-owned core `AsyncDevice` to reach only that step's recorded after
+over on the same caller-owned core `Device` to reach only that step's recorded after
 screen. Replay checks the screen independently, then resumes at the next
 original step. Replay and the repair agent share any supplied step limit and
 deadline; a failed action that may have dispatched also uses a step.

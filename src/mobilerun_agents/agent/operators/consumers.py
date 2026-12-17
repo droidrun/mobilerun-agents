@@ -3,18 +3,28 @@
 import asyncio
 import json
 import logging
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
+from dataclasses import replace
+from functools import partial, update_wrapper
+from inspect import isfunction
 from pathlib import Path
 from typing import Protocol, TypeVar
 from uuid import uuid4
 
-from mobilerun.core.extensions import Extension
+from mobilerun.core.extensions import Extension, compile_tools, get_function_declaration
+from mobilerun.core.operator import Operator
+from mobilerun.core.operator.bindings import (
+    Device,
+    RunFacts,
+    bind_actions,
+    observation_callback,
+)
+from mobilerun.core.operator.recording import recording_session
+from mobilerun.core.phone_number import PhoneNumber
 from mobilerun.core.runs import ActionRecording, ScreenRecording
-from mobilerun.core.screen import ScreenProvider
 from mobilerun.macro import MacroError, build_macro
 from mobilerun.models.recording import RunStatus, RunStep
 from mobilerun.models.results import ExecutionResult
-from mobilerun_core import AsyncDevice
 from pydantic import BaseModel, ValidationError
 from workflows import Workflow
 from workflows.errors import WorkflowTimeoutError
@@ -32,6 +42,7 @@ from mobilerun_agents.agent.memory.memory import RunMemory
 from mobilerun_agents.agent.memory.utils.blocks.tools import block_tools
 from mobilerun_agents.agent.planner.llama_index import LlamaIndexPlanner
 from mobilerun_agents.agent.tools import Tool
+from mobilerun_agents.agent.tools.declarations.completion import complete
 from mobilerun_agents.agent.tools.registry import ToolRegistry
 from mobilerun_agents.agent.workflows.agent import AgentWorkflow
 from mobilerun_agents.agent.workflows.core.snapshot import StepScreen
@@ -44,10 +55,9 @@ from mobilerun_agents.agent.workflows.core.state import (
 from mobilerun_agents.agent.workflows.planning import PlanningWorkflow
 from mobilerun_agents.agent.workflows.resources import ContextSupplier, RunSession, run_resources
 from mobilerun_agents.config.prompts import render_prompt
-from mobilerun_agents.config.user_config import MobileConfig
+from mobilerun_agents.config.user_config import DecisionConfig, MobileConfig, ToolsConfig
 
 from .evidence import AgentEntry, AgentEntryKind, AgentEvidence
-from .recording import recording_session
 
 T = TypeVar("T", bound=BaseModel)
 _log = logging.getLogger(__name__)
@@ -57,10 +67,74 @@ class WorkflowFactory(Protocol):
     def __call__(self, timeout: float | None, resource_manager: ResourceManager) -> Workflow: ...
 
 
+def prepare_tools(
+    device: Device,
+    tools: Sequence[Tool],
+    tool_config: ToolsConfig,
+    output_model: type[BaseModel] | None = None,
+    decision_config: DecisionConfig | None = None,
+    *,
+    extensions: Sequence[Extension] = (),
+    operator: Operator | None = None,
+    screen: StepScreen | None = None,
+    native_names: Collection[str],
+) -> ToolRegistry:
+    """Keep the traditional operator catalog at the device-facing edge."""
+    if operator is not None:
+        operator.preflight(device)
+        extensions = operator.extensions
+    extensions = tuple(extensions)
+    owners = {extension.name: extension for extension in extensions}
+    if len(owners) != len(extensions):
+        raise ValueError("Duplicate registry extension namespace")
+    sends: set[str] = set()
+    for owner in extensions:
+        if not isinstance(owner, PhoneNumber) and not owner.cloud_native:
+            continue
+        sends.update(
+            f"{owner.name}.{name}" for name in ("send", "mailbox_send", "phone_number_send")
+        )
+        for base in type(owner).__mro__:
+            send = vars(base).get("send")
+            if isfunction(send) and (decl := get_function_declaration(send)) is not None:
+                sends.add(f"{owner.name}.{decl.name}")
+    actions = tuple(
+        bind_actions(
+            device,
+            native_names,
+            wait_duration=tool_config.wait_duration,
+        )
+    )
+    local = []
+    for member in tools:
+        params = {name: device for name, kind in member.injected.items() if kind == "device"}
+        if params:
+            bound = update_wrapper(partial(member.function, **params), member.function)
+            member = replace(
+                member,
+                function=bound,
+                injected={k: v for k, v in member.injected.items() if k not in params},
+            )
+        local.append(member)
+    if not any(member.function.__name__ == "complete" for member in local):
+        local.append(complete)
+    return ToolRegistry.from_tools(
+        local,
+        tool_config,
+        output_model,
+        decision_config,
+        facts=RunFacts.from_device(device),
+        actions=actions,
+        compiled=compile_tools(extensions) if operator is None else operator.tools(),
+        blocked_sends=frozenset(sends),
+        screen=screen,
+    )
+
+
 async def execute_workflow(
     factory: WorkflowFactory,
     config: MobileConfig,
-    device: AsyncDevice,
+    device: Device,
     goal: str,
     tools: Sequence[Tool],
     output: type[T] | None,
@@ -71,7 +145,9 @@ async def execute_workflow(
     record: bool | None = None,
     *,
     extensions: Sequence[Extension] = (),
-    screen_extensions: Sequence[Extension] = (),
+    resources: Sequence[object] = (),
+    operator: Operator | None = None,
+    native_names: Collection[str] = (),
     context_supplier: ContextSupplier | None = None,
     recorder: ActionRecording | None = None,
     full_evidence: bool = False,
@@ -80,17 +156,14 @@ async def execute_workflow(
 ) -> ExecutionResult[T]:
     status: RunStatus = "failed"
     folder = None
-    all_extensions = (
-        *extensions,
-        *(extra for extra in screen_extensions if not any(extra is tool for tool in extensions)),
-    )
     async with recording_session(
         device,
         record,
         config,
         recorder=recorder,
         full_evidence=full_evidence,
-        extensions=all_extensions,
+        extensions=extensions,
+        resources=resources,
         mask_recordings=mask_recordings,
     ) as (active, owned):
         try:
@@ -98,22 +171,32 @@ async def execute_workflow(
             memory = memory_factory()
             try:
                 screen = StepScreen(
-                    ScreenProvider(
+                    observation_callback(
                         device,
                         mask=mask_screens,
-                        extensions=active.extensions if active is not None else all_extensions,
+                        resources=(
+                            active.resources if isinstance(active, ScreenRecording) else resources
+                        ),
                     )
                 )
-                registry = ToolRegistry.from_tools(
+                registry = prepare_tools(
                     device,
                     tools if planning else [*tools, *block_tools(memory.memory_blocks)],
                     config.tools,
                     None if planning else output,
                     config.agent.decision,
                     extensions=extensions,
+                    operator=operator,
+                    native_names=native_names,
                     screen=screen,
                 )
-                session = RunSession(device, screen, registry, active, context_supplier)
+                session = RunSession(
+                    registry.facts,
+                    screen,
+                    registry,
+                    active.collect_steps if active else None,
+                    context_supplier,
+                )
                 manager = await run_resources(session, memory)
                 workflow = factory(timeout=timeout, resource_manager=manager)
                 result = await _consume(
@@ -307,7 +390,7 @@ async def _consume(
                 answer=answer,
                 output=public_output,
                 steps=steps,
-                device=session.device.device_id or session.platform,
+                device=session.facts.device_id or session.platform,
                 trajectory_path=str(folder) if folder else None,
             )
             console.finish(success, answer, finished, folder)

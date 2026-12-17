@@ -10,7 +10,6 @@ import httpx2
 import pytest
 from mobilerun.core.screen import ScreenProvider
 from mobilerun.models.screen import ScreenView
-from mobilerun_core import Action
 from PIL import Image
 
 import mobilerun_agents.agent.action_selector.decision_model.typesafe as typesafe_module
@@ -22,9 +21,10 @@ from mobilerun_agents.agent.action_selector.decision_model.base import (
 )
 from mobilerun_agents.agent.action_selector.decision_model.typesafe import TypeSafeDecisionModel
 from mobilerun_agents.agent.action_selector.llm.calls import InvalidResponse
+from mobilerun_agents.agent.operators.consumers import prepare_tools
 from mobilerun_agents.agent.tools.declarations.decorator import tool
-from mobilerun_agents.agent.tools.registry import ToolRegistry
 from mobilerun_agents.agent.workflows.core.snapshot import StepScreen, StepSnapshot
+from mobilerun_agents.agent.workflows.core.state import Action
 from mobilerun_agents.config.loader import ConfigLoader
 from mobilerun_agents.config.user_config import (
     AgentConfig,
@@ -38,7 +38,7 @@ from tests.unit.device_fixtures import FakeDriver, fake_device
 
 def _turn(goal="Test"):
     device = fake_device()
-    registry = ToolRegistry.from_tools(device, (), ToolsConfig(), native_names={"wait"})
+    registry = prepare_tools(device, (), ToolsConfig(), native_names={"wait"})
     return Turn(goal, device=device, registry=registry, snapshot=StepSnapshot(ui=ScreenView()))
 
 
@@ -95,7 +95,7 @@ def test_schema_candidate_sends_tool_description_as_context(sdk):
 
     client, _, _ = sdk
     turn = _turn("Scroll")
-    turn.registry = ToolRegistry.from_tools(turn.device, [scroll], ToolsConfig(), native_names=())
+    turn.registry = prepare_tools(turn.device, [scroll], ToolsConfig(), native_names=())
     asyncio.run(
         turn.select(DecisionSelector(TypeSafeDecisionModel(), "off", exclude={"complete", "wait"}))
     )
@@ -301,11 +301,9 @@ async def test_bad_located_point_is_repairable(point, confidence):
 
     selector = DecisionSelector(Model(answer, locates_points=True), "only", min_confidence=0.7)
     device = fake_device(driver=FakeDriver())
-    screen = StepScreen(ScreenProvider(device))
+    screen = StepScreen(ScreenProvider(device).observe)
     snapshot = await screen.observe(screenshot=True)
-    registry = ToolRegistry.from_tools(
-        device, (), ToolsConfig(), screen=screen, native_names={"tap"}
-    )
+    registry = prepare_tools(device, (), ToolsConfig(), screen=screen, native_names={"tap"})
     turn = Turn(device=device, registry=registry, snapshot=snapshot)
 
     with pytest.raises(InvalidResponse, match="Invalid arguments"):

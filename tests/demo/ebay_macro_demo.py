@@ -9,7 +9,7 @@ from pathlib import Path
 import click
 from mobilerun.cli.devices.base.device import device_command
 from mobilerun.macro import MacroPlayer, load_macro, resolve_macro_path
-from mobilerun_core import AsyncDevice
+from mobilerun_core import Device
 
 from mobilerun_agents import AgentOperator, LlamaIndexLLMSelector
 from mobilerun_agents.agent.action_selector.llm.factory import build_llm
@@ -23,7 +23,7 @@ PROVIDER, MODEL = "openai", "gpt-6-luna"
 MAX_STEPS = 30
 
 
-async def main(device: AsyncDevice) -> None:
+async def main(device: Device) -> None:
     # 1. The agent does the task. It records every device action and, when it
     #    succeeds, publishes those actions as a macro named after the run.
     agent = AgentOperator(LlamaIndexLLMSelector(await build_llm(PROVIDER, MODEL)))
@@ -50,7 +50,7 @@ async def main(device: AsyncDevice) -> None:
 
 @click.command()
 @device_command
-async def cli(device: AsyncDevice) -> None:
+async def cli(device: Device) -> None:
     """Let an agent check eBay, then replay what it did as a macro."""
     await main(device)
 

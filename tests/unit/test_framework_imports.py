@@ -15,7 +15,20 @@ PUBLIC = {
     "mobilerun.cli.base.run": {"coro"},
     "mobilerun.cli.devices.base.device": {"device_command"},
     "mobilerun.config.settings": {"get_settings"},
-    "mobilerun.core.credentials": {"CredentialProvider"},
+    "mobilerun.core.operator.bindings": {
+        "RunFacts",
+        "Device",
+        "ObservationUnavailable",
+        "observation_callback",
+        "requires_device",
+        "NATIVE_NAMES",
+        "DeviceDisconnectedError",
+        "BoundAction",
+        "bind_actions",
+        "InvalidOperation",
+    },
+    "mobilerun.core.operator.recording": {"check_recorder", "recording_session"},
+    "mobilerun.core.operator.approval": {"IndexedTapApproval"},
     "mobilerun.core.extensions": {
         "Extension",
         "Tool",
@@ -114,6 +127,7 @@ def test_addon_imports_only_allowed_framework_apis():
                 ):
                     targets = [arg.value]
             for target in targets:
+                assert not target.startswith("mobilerun_core.")
                 if target != "mobilerun" and not target.startswith("mobilerun."):
                     continue
                 if target not in allowed and target not in TEMPORARY.get(relative, set()):

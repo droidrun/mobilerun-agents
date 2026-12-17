@@ -7,7 +7,6 @@ import pytest
 from llama_index.core.tools import ToolSelection
 from mobilerun.core.screen import ScreenProvider
 from mobilerun.models.context import ContextItem
-from mobilerun_core import Action
 from workflows import Context, Workflow, step
 from workflows.context.serializers import JsonSerializer
 from workflows.events import StartEvent, StopEvent
@@ -16,9 +15,10 @@ from mobilerun_agents.agent.action_selector.llm.image import ModelImage
 from mobilerun_agents.agent.action_selector.llm.models import Capabilities
 from mobilerun_agents.agent.memory import read_memory
 from mobilerun_agents.agent.memory.memory import RunMemory
-from mobilerun_agents.agent.tools.registry import ToolRegistry
+from mobilerun_agents.agent.operators.consumers import prepare_tools
 from mobilerun_agents.agent.workflows.core.snapshot import StepScreen, StepSnapshot
 from mobilerun_agents.agent.workflows.core.state import (
+    Action,
     ActionRecord,
     AgentState,
     JevAbstention,
@@ -37,9 +37,7 @@ from tests.unit.device_fixtures import (
 
 
 async def _tap_index(device, screen, snapshot):
-    registry = ToolRegistry.from_tools(
-        device, (), ToolsConfig(), screen=screen, native_names={"tap_element"}
-    )
+    registry = prepare_tools(device, (), ToolsConfig(), screen=screen, native_names={"tap_element"})
     turn = device_turn(device, snapshot, registry)
     return await execute_tool(turn, "tap_element", index=1)
 
@@ -67,7 +65,7 @@ def test_live_observation_keeps_prefilled_password_field_targetable():
             return action == "device.tap_element"
 
         async with fake_device(driver=driver, hitl_gate=approve) as device:
-            screen = StepScreen(ScreenProvider(device, mask=True))
+            screen = StepScreen(ScreenProvider(device, mask=True).observe)
             snapshot = await screen.observe()
             assert (await _tap_index(device, screen, snapshot)).success
             assert [call for call in driver.calls if call[0] == "tap"] == [("tap", (40, 20), {})]
@@ -99,7 +97,7 @@ def test_native_context_round_trip():
             tool_kwargs={"index": 1, "nested": [None, {"value": True}]},
         )
         async with fake_device(driver=FakeDriver()) as device:
-            screen = StepScreen(ScreenProvider(device))
+            screen = StepScreen(ScreenProvider(device).observe)
             snapshot = await screen.observe(
                 screenshot=True,
                 device_context=(ContextItem(source="fixture", kind="status", data={"ok": True}),),
@@ -230,7 +228,7 @@ def test_restored_index_never_dispatches_saved_index():
             driver.calls.clear()
             provider = ScriptedStateProvider(observation, observation)
             device.state_provider = provider
-            screen = StepScreen(ScreenProvider(device))
+            screen = StepScreen(ScreenProvider(device).observe)
             snapshot = await screen.observe()
             restored = StepSnapshot.model_validate_json(snapshot.model_dump_json())
             result = await _tap_index(device, screen, restored)
@@ -249,7 +247,7 @@ def test_lazy_image_replaces_prompt_and_mapping_together():
             changed = replace(native, focused_text="after")
             provider = ScriptedStateProvider(native, changed)
             device.state_provider = provider
-            screen = StepScreen(ScreenProvider(device))
+            screen = StepScreen(ScreenProvider(device).observe)
             before = await screen.observe()
             after, live = await screen.with_image(before)
             assert before.ui.focused_text != "after"
@@ -274,7 +272,7 @@ def test_screen_comparison_ignores_image_formatting_but_detects_visible_text_cha
             assert native.elements
             renamed = replace(native, elements=(replace(native.elements[0], text="Renamed"),))
             device.state_provider = ScriptedStateProvider(native, native, renamed)
-            screen = StepScreen(ScreenProvider(device))
+            screen = StepScreen(ScreenProvider(device).observe)
             with_image = await screen.observe(screenshot=True)
             without_image = await screen.observe(screenshot=False)
             changed = await screen.observe(screenshot=False)
@@ -310,7 +308,7 @@ def test_index_revalidates_original_target_after_approval():
             )
             scripted = ScriptedStateProvider(native, moved)
             device.state_provider = scripted
-            screen = StepScreen(ScreenProvider(device))
+            screen = StepScreen(ScreenProvider(device).observe)
             snapshot = await screen.observe()
             result = await _tap_index(device, screen, snapshot.model_copy(deep=True))
             assert not result.success and "StaleElement" in result.summary

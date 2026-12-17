@@ -10,11 +10,11 @@ from llama_index.core.llms import ChatMessage
 from llama_index.core.memory import InsertMethod, Memory, StaticMemoryBlock
 from llama_index.core.tools import ToolSelection
 from mobilerun.addons.plugins import load_entry as framework_load_entry
+from mobilerun.core.operator.bindings import NATIVE_NAMES
 from mobilerun.errors import PluginAPIVersionError
 from mobilerun.models.context import ContextItem
 from mobilerun.models.recording import Fingerprint
 from mobilerun.models.screen import ProjectedElement, ScreenView
-from mobilerun_core import Action
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from mobilerun_agents.agent.memory import read_memory
@@ -25,10 +25,15 @@ from mobilerun_agents.agent.memory.blocks.last_step import LastStepBlock
 from mobilerun_agents.agent.memory.memory import RunMemory
 from mobilerun_agents.agent.memory.utils.rendering.template import BlockPrompt
 from mobilerun_agents.agent.memory.utils.storage import engine as storage
+from mobilerun_agents.agent.operators.consumers import prepare_tools
 from mobilerun_agents.agent.tools import tool
-from mobilerun_agents.agent.tools.registry import ToolRegistry
 from mobilerun_agents.agent.workflows.core.snapshot import StepSnapshot
-from mobilerun_agents.agent.workflows.core.state import ActionRecord, AgentState, PlanningState
+from mobilerun_agents.agent.workflows.core.state import (
+    Action,
+    ActionRecord,
+    AgentState,
+    PlanningState,
+)
 from mobilerun_agents.config.user_config import MobileConfig
 from tests.unit.agent.action_selector.fixtures import Store
 from tests.unit.device_fixtures import fake_device
@@ -671,8 +676,11 @@ async def test_only_configured_notes_block_adds_a_tool(role, enabled):
     )
     ctx = SimpleNamespace(store=Store(AsyncMock(return_value=state)))
     try:
-        registry = ToolRegistry.from_tools(
-            fake_device(), block_tools(memory.memory_blocks), config.tools
+        registry = prepare_tools(
+            fake_device(),
+            block_tools(memory.memory_blocks),
+            config.tools,
+            native_names=NATIVE_NAMES,
         )
         assert ("note" in registry.by_name) is enabled
         if enabled:
@@ -731,7 +739,9 @@ def test_configured_entry_point_block_contributes_tools(installed_blocks):
     )
     config = MobileConfig(memory={"executor": {"blocks": ["goal", "price_watch"]}})
     blocks = configured_blocks(BlockContext("executor", "android", {}, config), {})
-    registry = ToolRegistry.from_tools(fake_device(), block_tools(blocks), config.tools)
+    registry = prepare_tools(
+        fake_device(), block_tools(blocks), config.tools, native_names=NATIVE_NAMES
+    )
     assert registry.by_name["check_price"].metadata.description == "Read a price from the shop."
 
 
