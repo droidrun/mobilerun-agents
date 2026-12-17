@@ -1497,6 +1497,19 @@ async def test_run_memory_closes_after_workflow(
     assert "fixture close failure" not in caplog.text
 
 
+_DEFAULT_DRIVER_ACTIONS = {
+    "tap",
+    "tap_element",
+    "swipe",
+    "type",
+    "key",
+    "wait",
+    "start_app",
+    "list_apps",
+    "open_deep_link",
+}
+
+
 @pytest.mark.anyio
 @pytest.mark.parametrize("planning", [False, True])
 @pytest.mark.parametrize(
@@ -1578,7 +1591,7 @@ async def test_public_operator_native_grants(config, planning, mode):
             check.assert_called_once_with(phone)
     assert result.success and observed
     if mode in {"legacy", "extension"}:
-        assert {"tap", "type", "wait"} <= observed[0]
+        assert all(names == _DEFAULT_DRIVER_ACTIONS for names in observed)
     else:
         assert all(names == ({"tap"} if tap_selected else set()) for names in observed)
     assert calls == (["report"] if mode == "local" else [])
@@ -1589,7 +1602,6 @@ async def test_public_operator_native_grants(config, planning, mode):
 @pytest.mark.parametrize("planning", [False, True])
 @pytest.mark.parametrize("mode", ["whole", "method", "mixed"])
 async def test_device_resource_actions(config, planning, mode):
-    from mobilerun.core.operator.bindings import NATIVE_NAMES
     from mobilerun_core.testing import FakeMailbox
 
     driver = FakeDriver()
@@ -1603,7 +1615,7 @@ async def test_device_resource_actions(config, planning, mode):
             },
         }[mode]
         expected = {
-            "whole": {name for name in NATIVE_NAMES if phone.supports(name)},
+            "whole": _DEFAULT_DRIVER_ACTIONS,
             "method": {"tap"},
             "mixed": {"tap", "wait", "mailbox_wait_for_otp"},
         }[mode]
@@ -1631,15 +1643,15 @@ async def test_device_resource_actions(config, planning, mode):
 async def test_device_resource_rejects_foreign_handle_and_raw_reads(config):
     from mobilerun.errors.operators import ExtensionBindError
 
-    driver = FakeDriver()
-    async with fake_device(driver=driver) as phone, fake_device() as other:
+    driver, other_driver = FakeDriver(), FakeDriver()
+    async with fake_device(driver=driver) as phone, fake_device(driver=other_driver) as other:
         assert other.id == phone.id
         with pytest.raises(TypeError):
             AgentOperator(resources=[phone.screenshot_bytes])
         for foreign in (other, other.tap):
             with ConfigLoader.override(config), pytest.raises(ExtensionBindError):
                 await AgentOperator(Script(), resources=[foreign], record=False).do(phone, "tap")
-        assert not driver.calls
+        assert driver.calls == other_driver.calls == []
 
 
 @pytest.mark.anyio
