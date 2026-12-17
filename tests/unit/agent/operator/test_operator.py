@@ -1774,8 +1774,10 @@ async def test_public_operator_rejects_duplicate_extension_names(config):
 
 
 @pytest.mark.anyio
-async def test_sdk_number_and_proxy_share_only_explicit_grants(config, monkeypatch):
+@pytest.mark.parametrize("grant", ["status", "apply", "both", "mixed"])
+async def test_sdk_number_and_proxy_share_only_explicit_grants(config, monkeypatch, grant):
     import httpx
+    from mobilerun.core.proxy import apply_proxy
     from mobilerun.errors.operators import ExtensionBindError
     from mobilerun_core import ConnectProxyRef
     from mobilerun_sdk import AsyncMobilerun
@@ -1786,13 +1788,38 @@ async def test_sdk_number_and_proxy_share_only_explicit_grants(config, monkeypat
 
     class Probe(Script):
         async def select(self, ctx, facts, memory, registry):
-            assert set(registry.by_name) == {
-                "complete",
-                "phone_number_messages",
-                "phone_number_wait_for_code",
-                "proxy_status",
-                "proxy_apply",
-            }
+            expected = {"complete", "phone_number_messages", "phone_number_wait_for_code"}
+            if grant != "apply":
+                expected.add("proxy_status")
+            if grant != "status":
+                expected.add("proxy_apply")
+            assert set(registry.by_name) == expected
+            state = await ctx.store.get_state()
+            if state.actions:
+                assert state.actions[-1].ok
+                return await super().select(ctx, facts, memory, registry)
+            denied = SelectedCall(
+                tool_id="denied",
+                tool_name="proxy_apply",
+                tool_kwargs={"id": "existing" if grant == "status" else "read-only"},
+            )
+            if grant == "status":
+                with pytest.raises(ValueError, match="Unavailable tool"):
+                    await registry.execute(denied, ctx)
+            else:
+                assert registry.validate(denied) is not None
+                assert not (await registry.execute(denied, ctx)).success
+            if grant == "mixed":
+                assert (
+                    registry.validate(
+                        SelectedCall(
+                            tool_id="denied-status",
+                            tool_name="proxy_status",
+                            tool_kwargs={"id": "existing"},
+                        )
+                    )
+                    is not None
+                )
             return await super().select(ctx, facts, memory, registry)
 
     async with (
@@ -1807,16 +1834,27 @@ async def test_sdk_number_and_proxy_share_only_explicit_grants(config, monkeypat
             monkeypatch.setattr(device, "proxy_types", (ConnectProxyRef,))
             monkeypatch.setattr(device, "supports", lambda name: name == "set_proxy")
         number = AsyncPhoneNumberManager(client).from_id("fake-number")
-        proxy = AsyncConnectProxyManager(client).from_id("existing")
-        selector = Probe(
-            ("proxy_apply", {"id": "existing"}), ("complete", {"success": True, "message": "done"})
-        )
-        operator = AgentOperator(selector, resources=[number, proxy], record=False)
+        proxies = AsyncConnectProxyManager(client)
+        proxy = proxies.from_id("existing")
+        resources = [number]
+        calls = []
+        if grant != "apply":
+            readable = proxies.from_id("read-only") if grant == "mixed" else proxy
+            resources.append(readable)
+            calls.append(("proxy_status", {"id": readable.id}))
+        if grant != "status":
+            resources.append(apply_proxy(proxy))
+            calls.append(("proxy_apply", {"id": "existing"}))
+        selector = Probe(*calls, ("complete", {"success": True, "message": "done"}))
+        operator = AgentOperator(selector, resources=resources, record=False)
         with (
             ConfigLoader.override(config),
             patch.object(phone, "set_proxy", return_value=None) as apply,
         ):
-            assert (await operator.do(phone, "apply selected proxy", max_steps=3)).success
-            with pytest.raises(ExtensionBindError, match="different device"):
-                await operator.do(other, "apply selected proxy")
-            apply.assert_awaited_once_with(ConnectProxyRef("existing"))
+            assert (await operator.do(phone, "use selected proxy tool", max_steps=3)).success
+            if grant == "status":
+                apply.assert_not_called()
+            else:
+                with pytest.raises(ExtensionBindError, match="different device"):
+                    await operator.do(other, "apply selected proxy")
+                apply.assert_awaited_once_with(ConnectProxyRef("existing"))

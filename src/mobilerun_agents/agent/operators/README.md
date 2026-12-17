@@ -46,7 +46,17 @@ An operator with `tasks` or `tasks.run` stays bound to the first device handle i
 
 Pass SDK handles through `resources=` instead of legacy phone number or proxy extensions. A number from `await AsyncPhoneNumberManager(client).get(number_id)` offers `phone_number_messages` and `phone_number_wait_for_code` for inbound SMS. The agent cannot send SMS. Keep the SDK client open during the run.
 
-An existing account proxy from `await AsyncConnectProxyManager(client).get(proxy_id)` grants both `proxy_status` (cached account status) and `proxy_apply` (apply to the run device). To inspect the device's current routing, call `await device.proxy_status()` in the host. These SDK resource grants are for local operators, not hosted runs.
+An account proxy from `await AsyncConnectProxyManager(client).get(proxy_id)` grants only `proxy_status`, which reads cached account status. Import `apply_proxy` to grant permission to apply that proxy to the run device.
+
+```python
+from mobilerun.core.proxy import apply_proxy
+
+status_only = AgentOperator(resources=[proxy])
+apply_only = AgentOperator(resources=[apply_proxy(proxy)])
+both = AgentOperator(resources=[number, proxy, apply_proxy(proxy)])
+```
+
+The `proxy_apply` grant covers only the selected account ID on the device handle checked at preflight. With `resources=[first, apply_proxy(second)]`, the agent can read status for `first` and apply only `second`. To inspect the device's current routing, call `await device.proxy_status()` in the host. Phone number and proxy grants require a local operator and are unavailable in hosted runs.
 
 Pass an individual credential or a bound method such as `resources=[box.wait_for_otp]`. Only that method is exposed. To borrow a screen recorder, enter it with the operator's extensions and the same resources that contribute masking values. Mailbox resources need no masking entry. Legacy vault macro references are resolved by Framework. Custom selectors now receive immutable `RunFacts` in the second argument. Use `facts.platform` and `facts.tree_supported` for prompt choices.
 
