@@ -1198,6 +1198,34 @@ async def test_batch_records_ordinary_input_and_vault_reference(config):
 
 
 @pytest.mark.anyio
+async def test_with_masking_redacts_bound_credential_in_observation(config):
+    pytest.importorskip("mobilerun_functions")
+    from mobilerun_functions._internal.runtime.bindings import bind
+    from mobilerun_functions._internal.runtime.common import LoopOwner
+
+    marker = "fixture-visible-value"
+    driver = FakeDriver()
+    driver.ui_tree["a11y_tree"][0]["text"] = f"Account: {marker}"
+
+    class Probe(Script):
+        async def select(self, ctx, device, memory, registry):
+            ui = (await ctx.store.get_state()).current.ui
+            assert "***" in ui.formatted_text
+            assert marker not in ui.model_dump_json()
+            return await super().select(ctx, device, memory, registry)
+
+    async with fake_device(driver=driver) as phone:
+        credential = await DictCredentials({"sample": marker}).get("/sample")
+        bound = bind(credential, LoopOwner(), run_device=phone)
+        selector = Probe(("complete", {"success": True, "message": "done"}))
+        operator = AgentOperator(selector, record=False).with_masking(
+            screen_resources=[bound], mask_screens=True
+        )
+        with ConfigLoader.override(config):
+            assert (await operator.do(phone, "read account")).success
+
+
+@pytest.mark.anyio
 async def test_nested_vault_tool_masks_later_screen_content(config):
     marker = "fixture-visible-vault-value"
 
@@ -1774,8 +1802,18 @@ async def test_public_operator_rejects_duplicate_extension_names(config):
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("grant", ["status", "apply", "both", "mixed"])
-async def test_sdk_number_and_proxy_share_only_explicit_grants(config, monkeypatch, grant):
+@pytest.mark.parametrize(
+    ("grant", "mutate"),
+    [
+        ("status", None),
+        ("apply", None),
+        ("both", None),
+        ("mixed", None),
+        ("mixed", "number"),
+        ("mixed", "proxy"),
+    ],
+)
+async def test_sdk_number_and_proxy_share_only_explicit_grants(config, monkeypatch, grant, mutate):
     import httpx
     from mobilerun.core.proxy import apply_proxy
     from mobilerun.errors.operators import ExtensionBindError
@@ -1847,6 +1885,19 @@ async def test_sdk_number_and_proxy_share_only_explicit_grants(config, monkeypat
             calls.append(("proxy_apply", {"id": "existing"}))
         selector = Probe(*calls, ("complete", {"success": True, "message": "done"}))
         operator = AgentOperator(selector, resources=resources, record=False)
+        if grant == "mixed":
+            expected = {tool.name: tool.input_schema for tool in operator.tools()}
+            if mutate == "number":
+                number.id = "unselected"
+            elif mutate == "proxy":
+                readable.id = "unselected"
+            try:
+                operator = operator.with_masking(mask_screens=True)
+            except ExtensionBindError:
+                if mutate is None:
+                    raise
+                return  # Rejecting a changed grant before dispatch is also safe.
+            assert {tool.name: tool.input_schema for tool in operator.tools()} == expected
         with (
             ConfigLoader.override(config),
             patch.object(phone, "set_proxy", return_value=None) as apply,
