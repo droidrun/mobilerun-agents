@@ -328,6 +328,72 @@ async def test_stock_operator_keeps_extension_tool_order_and_exclusions(config, 
 
 
 @pytest.mark.anyio
+async def test_local_tasks_run_installed_agent_with_only_the_selected_action(config):
+    from mobilerun import Tasks
+    from mobilerun.core.operator import load_operator
+
+    class Probe(Script):
+        async def select(self, ctx, facts, memory, registry):
+            assert set(registry.by_name) == {"tap", "complete"}
+            return await super().select(ctx, facts, memory, registry)
+
+    selector = Probe(
+        ("tap", {"x": 1, "y": 2}),
+        ("complete", {"success": True, "message": "Tapped once"}),
+    )
+    plugin = load_operator("agent")
+    assert plugin is AgentOperator
+    driver = FakeDriver()
+    with ConfigLoader.override(config):
+        async with fake_device(driver=driver) as phone:
+            operator = plugin(selector=selector, extensions=[phone.tap], record=False)
+            tasks = Tasks(device=phone, operator=operator)
+            started = await tasks.run(task="Tap once")
+            status = await started.wait()
+
+    assert status.status == "completed" and status.succeeded
+    assert status.message == "Tapped once" and status.steps == 2
+    assert [args for name, args, _ in driver.calls if name == "tap"] == [(1, 2)]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("reason", ["cancelled", "execution_timeout", "agent_failed"])
+async def test_local_tasks_report_unsuccessful_agent_runs(config, reason):
+    from mobilerun import Tasks
+    from mobilerun_core.domains import wait_or_stop
+
+    selecting = asyncio.Event()
+
+    class Probe(Script):
+        async def select(self, ctx, facts, memory, registry):
+            if reason == "cancelled":
+                selecting.set()
+                await asyncio.Future()
+            return await super().select(ctx, facts, memory, registry)
+
+    selector = Probe(("complete", {"success": False, "message": "Blocked"}))
+    with ConfigLoader.override(config):
+        async with fake_device() as phone:
+            operator = AgentOperator(selector, extensions=[phone.tap], record=False)
+            tasks = Tasks(device=phone, operator=operator)
+            started = await tasks.run(
+                task="Tap once", execution_timeout=0 if reason == "execution_timeout" else None
+            )
+            if reason == "cancelled":
+                await asyncio.wait_for(selecting.wait(), 5)
+                assert (await started.stop()).cancelled
+            status = await wait_or_stop(started, timeout=5)
+
+    assert status.terminal and not status.succeeded
+    if reason == "cancelled":
+        assert status.status == "cancelled"
+    else:
+        assert status.status == "failed" and status.failure_code == reason
+    if reason == "agent_failed":
+        assert status.message == "Blocked" and status.steps == 1
+
+
+@pytest.mark.anyio
 @pytest.mark.parametrize("planning", [False, True])
 async def test_execute_maps_result_and_exports_recorded_actions(config, planning):
     selector = Script(

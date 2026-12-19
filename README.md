@@ -17,6 +17,26 @@ Set the provider API key in the environment or save it with `agent providers add
 
 Use the paired Framework and Core 3 sources for this branch. The caller owns the device and all selected extensions.
 
+### Local tasks
+
+With a default agent setup, bind a configured operator to an open phone. Keep the phone open until the task finishes. This example grants only the tap action on the device.
+
+```python
+from mobilerun import Tasks
+from mobilerun_agents import AgentOperator
+from mobilerun_core import LocalDevices
+
+async with await LocalDevices().get("emulator-5554", backend="local-android-adb") as phone:
+    tasks = Tasks(device=phone, operator=AgentOperator(extensions=[phone.tap]))
+    started = await tasks.run(task="Tap Settings and report what you see")
+    status = await started.wait()
+    print(status.message)
+```
+
+To choose an installed operator by name, import `load_operator` from `mobilerun.core.operator` and pass `operator=load_operator("agent")(extensions=[phone.tap])`. Replace `"agent"` with `"planning"` or a [third-party registration](#external-operators) that supports the selected tools. The same `run` and `wait` calls work with each operator. Local task IDs belong to the `Tasks` instance that started them.
+
+### Direct operator calls
+
 ```python
 from mobilerun_agents import AgentOperator, MacroAgentOperator, PlanningOperator
 from mobilerun_core import LocalDevices
