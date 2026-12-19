@@ -211,7 +211,7 @@ async def with_resource(
     *,
     native_names: Collection[str] = (),
 ) -> ExecutionResult[T]:
-    operator = AgentOperator(await llm_selector(), resources=[resource], native_names=native_names)
+    operator = AgentOperator(await llm_selector(), extensions=[resource], native_names=native_names)
     return await execute(operator, phone, goal, output)
 
 

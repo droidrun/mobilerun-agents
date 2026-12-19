@@ -312,7 +312,7 @@ async def test_vault_selection_preserves_other_calls_in_chat_history():
     extensions = (await DictCredentials({"work": "fake-vault-secret"}).get("/work"),)
     typed = f'<invoke name="type"><parameter name="{parameter}">{marker}</parameter></invoke>'
     calls = f'<invoke name="{name}"><parameter name="id">/work</parameter><parameter name="field">password</parameter></invoke>{typed}'
-    owner = Operator(resources=extensions)
+    owner = Operator(extensions=extensions)
     owner.preflight(device)
     registry = prepare_tools(device, (), ToolsConfig(), operator=owner, native_names={"type"})
     turn = Turn(device=device, registry=registry, snapshot=StepSnapshot(ui=ui))

@@ -1,7 +1,6 @@
 from collections.abc import Collection, Mapping, Sequence
 from functools import partial
 
-from mobilerun.core.extensions import Extension
 from mobilerun.core.operator.bindings import Device
 from mobilerun.core.runs import ActionRecording
 from mobilerun.models.results import ExecutionResult
@@ -29,17 +28,14 @@ class AgentOperator(RecordingOperator):
         memory_blocks: Mapping[str, BlockFactory] = NO_MEMORY_BLOCKS,
         record: bool | None = None,
         *,
-        extensions: Sequence[Extension] = (),
-        resources: Sequence[object] | None = None,
+        extensions: Sequence[object] | None = None,
         native_names: Collection[str] | None = None,
         recorder: ActionRecording | None = None,
         full_evidence: bool = False,
         mask_screens: bool = False,
         mask_recordings: bool = False,
     ) -> None:
-        super().__init__(
-            extensions=extensions, resources=resources, tools=tools, native_names=native_names
-        )
+        super().__init__(extensions=extensions, tools=tools, native_names=native_names)
         self._selector = selector
         self._memory_blocks = dict(memory_blocks)
         self._record = record
@@ -80,7 +76,7 @@ class AgentOperator(RecordingOperator):
             ),
             record=self._record,
             extensions=self.extensions,
-            resources=(*self.resources, *self._screen_resources),
+            resources=(*self._resources, *self._screen_resources),
             operator=self,
             native_names=self._native_names,
             context_supplier=self.context,

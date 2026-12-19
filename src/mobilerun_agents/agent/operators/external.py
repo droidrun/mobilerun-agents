@@ -4,7 +4,6 @@ from collections.abc import Sequence
 from functools import cached_property
 from typing import TypeVar
 
-from mobilerun.core.extensions import Extension
 from mobilerun.core.operator import Operator, load_operator
 from mobilerun.core.operator.bindings import Device
 from mobilerun.models.results import ExecutionResult
@@ -14,15 +13,19 @@ T = TypeVar("T", bound=BaseModel)
 
 
 class ExternalOperator(Operator):
-    """Borrow extensions and delegate to one lazily loaded operator instance."""
+    """Borrow extensions and delegate to one installed operator instance."""
 
-    def __init__(self, plugin: str, *, extensions: Sequence[Extension] = ()) -> None:
+    def __init__(self, plugin: str, *, extensions: Sequence[object] | None = None) -> None:
         super().__init__(extensions=extensions)
+        self._plugin_extensions = None if extensions is None else self._selection
         self._plugin = plugin
+        # Bind mutable domain handles now, before the caller can retarget them.
+        if len(self._selection) != len(self._extensions):
+            _ = self._operator
 
     @cached_property
     def _operator(self) -> Operator:
-        return load_operator(self._plugin)(extensions=self.extensions)
+        return load_operator(self._plugin)(extensions=self._plugin_extensions)
 
     async def _execute(
         self,

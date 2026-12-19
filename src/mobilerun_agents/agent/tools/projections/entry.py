@@ -63,7 +63,7 @@ class ToolEntry:
                 canonical,
                 *(
                     {"vault__type_secret", "vault.type_secret", "type_secret"}
-                    if canonical == "resources.credential_type_field"
+                    if canonical == "extensions.credential_type_field"
                     else ()
                 ),
                 model_name(canonical),

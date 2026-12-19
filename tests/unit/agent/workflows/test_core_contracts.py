@@ -118,7 +118,7 @@ async def test_credential_screen_remains_visible_and_later_taps_still_work(monke
 
     from mobilerun.core.operator import Operator
 
-    owner = Operator(resources=[vault])
+    owner = Operator(extensions=[vault])
     owner.preflight(phone)
     async with ScreenRecording(
         phone, runs_dir=tmp_path, resources=[vault], extensions=owner.extensions

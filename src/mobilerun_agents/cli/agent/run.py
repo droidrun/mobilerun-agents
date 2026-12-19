@@ -100,7 +100,7 @@ async def run(
                 if operator_name:
                     factory = load_operator(operator_name)
                     try:
-                        operator = factory(extensions=())
+                        operator = factory(extensions=None)
                     except TypeError as exc:
                         raise click.ClickException(
                             f"Operator '{operator_name}' could not be constructed: {exc}"

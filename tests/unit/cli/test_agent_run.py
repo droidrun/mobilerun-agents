@@ -76,7 +76,7 @@ def test_installed_operator_can_be_selected(monkeypatch, connection):
     result = CliRunner().invoke(run, ["goal", "serial", "--operator", "custom"])
     assert result.exit_code == 0, result.output
     loader.assert_called_once_with("custom")
-    factory.assert_called_once_with(extensions=())
+    factory.assert_called_once_with(extensions=None)
     plugin.do.assert_awaited_once_with(connection.device, "goal", max_steps=None)
 
 
@@ -242,7 +242,7 @@ def test_agent_run_flags_independently_mask_tree_and_image(
     monkeypatch.setattr(
         module,
         "AgentOperator",
-        lambda **kw: AgentOperator(resources=[vault], **kw),
+        lambda **kw: AgentOperator(extensions=[vault], **kw),
     )
 
     async def consume(config, workflow, folder, goal, output, max_steps, session, timeout, **_):

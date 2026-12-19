@@ -15,7 +15,7 @@ Set the provider API key in the environment or save it with `agent providers add
 
 ## Operators
 
-Use the paired Framework and Core 3 sources for this branch. The caller owns the device, extensions and resources.
+Use the paired Framework and Core 3 sources for this branch. The caller owns the device and all selected extensions.
 
 ```python
 from mobilerun_agents import AgentOperator, MacroAgentOperator, PlanningOperator
@@ -31,7 +31,7 @@ async with await LocalDevices().get("emulator-5554", backend="local-android-adb"
     result = await MacroAgentOperator("macros/my-task/v1.jsonl").do(device, "Finish the task")
 ```
 
-Device-only and standalone `extensions=` calls keep the standard supported actions. Use `native_names=()` for an extension without device actions. Supplying `tools=` or `resources=`, even an empty sequence, selects a custom catalog. Select native actions with `native_names=` or a bound method such as `resources=[device.tap]`. Passing the entire device selects all supported native actions. See [device and task tools](src/mobilerun_agents/agent/operators/README.md#tool-selection-and-compatibility). Completion and configured memory tools remain available. Framework extensions use `@function` and go in `extensions=[service]`.
+Omitting `extensions` or passing only standalone `Extension` instances keeps the standard supported actions. Use `native_names=()` for an extension without device actions. Passing `extensions=[]`, any domain handle or bound method, or an explicit `tools=` list disables implicit native actions. Select native actions with `native_names=` or a bound method such as `extensions=[device.tap]`. Passing the entire device selects all supported native actions. See [device and task tools](src/mobilerun_agents/agent/operators/README.md#tool-selection-and-compatibility). Completion and configured memory tools remain available. Framework extensions use `@function` and go in `extensions=[service]`.
 
 For a login screen already open in the target app, supply one credential and allow taps to focus the password field. Here `values` is a caller-provided mapping of package names to credential names and fields.
 
@@ -40,7 +40,7 @@ from mobilerun_core.domains import DictCredentials
 
 vault = DictCredentials(values)
 login = await vault.get("com.example.app/login")
-agent = AgentOperator(resources=[login], native_names={"tap_element"}, mask_screens=True)
+agent = AgentOperator(extensions=[login], native_names={"tap_element"}, mask_screens=True)
 result = await agent.do(device, "Tap the password field and enter the saved login password.")
 ```
 
@@ -97,7 +97,7 @@ Product telemetry sends `run_started` (including the raw task goal and settings)
 
 ### Secrets
 
-Both outputs are raw by default. Use `mask_screens=True` / `--mask` for model input and `mask_recordings=True` / `--mask-recording` for operator-owned full evidence (`--full-evidence` on `agent run`). Each replaces password and held vault values in its UI tree text, descriptions and hints with `***` and blacks out their screenshot areas. Borrowed recordings keep their own `ScreenRecording(mask=...)` setting. Pass individual credentials through `resources=`. A borrowed screen recorder must cover the same objects that supply masking values. Mailboxes and their bound methods need no masking entry. Matching uses exact strings, so transformed or partial values may remain visible. Masking only uses values already held locally.
+Both outputs are raw by default. Use `mask_screens=True` / `--mask` for model input and `mask_recordings=True` / `--mask-recording` for operator-owned full evidence (`--full-evidence` on `agent run`). Each replaces password and held vault values in its UI tree text, descriptions and hints with `***` and blacks out their screenshot areas. Borrowed recordings keep their own `ScreenRecording(mask=...)` setting. Pass individual credentials through `extensions=`. A borrowed screen recorder must cover the same objects that supply masking values. Mailboxes and their bound methods need no masking entry. Matching uses exact strings, so transformed or partial values may remain visible. Masking only uses values already held locally.
 
 When masking is enabled, screenshots are withheld if the tree is unavailable or a sensitive region has unusable bounds. The tree and screenshot are separate device reads, so other sensitive content can still appear. Raw tap targets (for example `snapshot.element(i).text`) are not masked. Treat screen data and recordings as sensitive.
 

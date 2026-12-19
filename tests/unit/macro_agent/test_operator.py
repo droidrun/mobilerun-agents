@@ -191,7 +191,7 @@ async def test_supplied_agent_records_repair_in_macro_run(write_macro, restricte
     phone, driver = await screen_phone()
     standalone_run = False
     agent = (
-        AgentOperator(selector=Selector(), resources=[credential], native_names={"tap"})
+        AgentOperator(selector=Selector(), extensions=[credential], native_names={"tap"})
         if restricted
         else AgentOperator(selector=Selector())
     )
@@ -296,13 +296,13 @@ async def test_replay_owned_recording_receives_credentials_without_changing_borr
     async with phone:
         if borrowed:
             async with ScreenRecording(phone, resources=[other_vault, vault]) as recorder:
-                result = await operator(source, Repair(), resources=[vault], recorder=recorder).do(
+                result = await operator(source, Repair(), extensions=[vault], recorder=recorder).do(
                     phone, "goal"
                 )
                 assert recorder.resources == (other_vault, vault)
             assert created == []
         else:
-            result = await operator(source, Repair(), resources=[vault]).do(phone, "goal")
+            result = await operator(source, Repair(), extensions=[vault]).do(phone, "goal")
             assert len(created) == 1 and list(created[0]) == [vault]
     assert result.success
 
@@ -328,7 +328,7 @@ async def test_replay_masks_password_and_handoff_vault_in_owned_evidence(write_m
     source = write_macro([tap(1, 50, expected, expected)])
     async with fake_device(driver=driver) as phone:
         vault = await DictCredentials({"login": "handoff-secret"}).get("/login")
-        result = await operator(source, AgentOperator(resources=[vault]), mask_recordings=True).do(
+        result = await operator(source, AgentOperator(extensions=[vault]), mask_recordings=True).do(
             phone, "replay"
         )
     assert result.success
@@ -429,7 +429,9 @@ async def test_macro_borrowed_recorder_requires_replay_vault(write_macro, tmp_pa
     vault = await DictCredentials({"login": "synthetic-value"}).get("/login")
     async with phone, ScreenRecording(phone, runs_dir=tmp_path) as recorder:
         with pytest.raises(ValueError, match="credential"):
-            await operator(source, Repair(), resources=[vault], recorder=recorder).do(phone, "goal")
+            await operator(source, Repair(), extensions=[vault], recorder=recorder).do(
+                phone, "goal"
+            )
         assert recorder.step_index == 0
 
 
@@ -480,7 +482,7 @@ async def test_refused_handoff_finalizes_owned_recording_as_failed(write_macro):
     repair = Repair()
     async with phone:
         vault = await DictCredentials({"login": "synthetic-value"}).get("/login")
-        result = await operator(source, repair, resources=(vault,)).do(phone, "goal")
+        result = await operator(source, repair, extensions=(vault,)).do(phone, "goal")
         async with ActionRecording(phone):
             pass
 
@@ -498,7 +500,7 @@ async def test_whole_file_credential_preflight_still_raises(write_macro):
     async with phone:
         vault = await DictCredentials({"different": "fixture"}).get("/different")
         with pytest.raises(MacroSecretError, match="step 2"):
-            await operator(source, repair, resources=[vault]).do(phone, "goal", max_steps=1)
+            await operator(source, repair, extensions=[vault]).do(phone, "goal", max_steps=1)
     assert not repair.calls and not taps(driver)
 
 
@@ -670,7 +672,7 @@ async def test_custom_handoff_is_refused_when_replay_has_vault(write_macro):
     vault = await DictCredentials({"login": "synthetic-value"}).get("/login")
     repair = Repair()
     async with phone:
-        result = await operator(source, repair, resources=[vault]).do(phone, "read", output=Output)
+        result = await operator(source, repair, extensions=[vault]).do(phone, "read", output=Output)
     assert not result.success and not repair.calls
 
 
@@ -715,8 +717,7 @@ async def test_extraction_masks_replay_vault_without_offering_vault_tools(write_
         result = await operator(
             source,
             AgentOperator(CheckPrompt()),
-            resources=[vault],
-            extensions=[Fill(name="fill")],
+            extensions=[Fill(name="fill"), vault],
             mask_screens=True,
         ).do(phone, "read", output=Output)
     assert result.success
@@ -729,7 +730,9 @@ async def test_credential_replay_blocks_extraction(write_macro):
     async with fake_device(driver=driver) as phone:
         vault = await DictCredentials({"login": "synthetic-value"}).get("/login")
         repair = Repair()
-        result = await operator(source, repair, resources=(vault,)).do(phone, "goal", output=Output)
+        result = await operator(source, repair, extensions=(vault,)).do(
+            phone, "goal", output=Output
+        )
     assert not result.success and "credential" in result.answer
     assert not repair.calls
     assert [name for name, _, _ in driver.calls if name != "get_ui_tree"] == ["input_text"]

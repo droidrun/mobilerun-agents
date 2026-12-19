@@ -33,7 +33,7 @@ when the repair selector is configured to offer them. Ordinary replay does not
 get that grant. Agent repair and output extraction cannot dispatch
 decorated extension tools, including aliases and nested calls: tools do not yet
 declare whether they can charge. The default model is not offered these tools.
-Supply extensions for authored replay. A supplied repair agent keeps its native selection. For example, `agent=AgentOperator(resources=[login], native_names={"tap"})` allows taps during repair while credential calls remain blocked.
+Supply extensions for authored replay. A supplied repair agent keeps its native selection. For example, `agent=AgentOperator(extensions=[login], native_names={"tap"})` allows taps during repair while credential calls remain blocked.
 Assisted replay checks the entire file for credential and argument safety before
 dispatching any action, even when a subset is requested. Macros recorded with an
 older Mobilerun must be re-recorded; there is no conversion. Handoff refuses after

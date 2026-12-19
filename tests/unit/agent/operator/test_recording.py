@@ -215,7 +215,7 @@ async def test_direct_vault_failure_is_a_tool_invocation_error():
     from mobilerun.core.operator import Operator
 
     vault = await DictCredentials({"login": "fixture"}).get("/login")
-    owner = Operator(resources=[vault])
+    owner = Operator(extensions=[vault])
     owner.preflight(phone)
     with pytest.raises(ToolInvocationError):
         await owner.tools()[0].invoke({"id": vault.id, "field": "missing"})
@@ -234,7 +234,7 @@ async def test_recording_operator_rejects_vault_bound_to_another_device():
                 pytest.fail("Unexpected dispatch")
                 return ExecutionResult(success=True, device=device.device_id)
 
-        operator = VaultOperator(resources=[vault])
+        operator = VaultOperator(extensions=[vault])
         operator.preflight(phone_a)
         with pytest.raises(ExtensionBindError, match="bound to a different device"):
             await operator.do(phone_b, "Enter a saved credential")
@@ -478,7 +478,7 @@ async def test_borrowed_screen_requires_only_masking_resources(tmp_path, bound):
 
     operator = AgentOperator(
         Finish(),
-        resources=[credential, mailbox.wait_for_otp if bound else mailbox],
+        extensions=[credential, mailbox.wait_for_otp if bound else mailbox],
         mask_screens=True,
     )
     async with fake_device(driver=driver) as phone:

@@ -71,7 +71,7 @@ def prepare_tools(
     output_model: type[BaseModel] | None = None,
     decision_config: DecisionConfig | None = None,
     *,
-    extensions: Sequence[Extension] = (),
+    extensions: Sequence[Extension] | None = None,
     operator: Operator | None = None,
     screen: StepScreen | None = None,
     native_names: Collection[str] | None,

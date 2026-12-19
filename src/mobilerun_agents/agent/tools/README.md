@@ -32,8 +32,8 @@ here. The registry receives prepared callables and immutable facts. It never bin
   them in the schema. Framework tools use their own public schemas and `Tool.invoke()`.
   Mailbox and phone-number outbound `send` methods are reserved for the host, not
   the model. Unrelated extensions can expose a `send` tool.
-  The operator compiles tools from its checked extensions and explicit resources.
-  Pass individual credentials through `resources=` to type by reference.
+  The operator compiles tools from the selected extensions.
+  Pass individual credentials through `extensions=` to type by reference.
 - A borrowed recorder must use the same phone. Replayable extension calls group
   their core actions and keep validated input keys (including wire aliases).
   Vault input records its credential reference. Opaque extension aliases have

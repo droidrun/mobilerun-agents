@@ -5,7 +5,6 @@ from collections.abc import Collection, Sequence
 from copy import copy
 from typing import Self, TypeVar
 
-from mobilerun.core.extensions import Extension
 from mobilerun.core.operator import Operator
 from mobilerun.core.operator.bindings import Device
 from mobilerun.core.runs import ActionRecording
@@ -27,12 +26,11 @@ class RecordingOperator(Operator):
     def __init__(
         self,
         *,
-        extensions: Sequence[Extension] = (),
-        resources: Sequence[object] | None = None,
+        extensions: Sequence[object] | None = None,
         tools: Sequence[Tool] | None = None,
         native_names: Collection[str] | None = None,
     ) -> None:
-        super().__init__(extensions=extensions, resources=resources)
+        super().__init__(extensions=extensions)
         self._local_tools = None if tools is None else tuple(tools)
         self._native_names = None if native_names is None else tuple(native_names)
 
