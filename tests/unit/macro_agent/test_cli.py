@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 from click.testing import CliRunner
 from llama_index.core.llms import MockLLM
+from mobilerun.cli.base import menu
 from mobilerun.core.extensions import Extension, function
 from mobilerun.core.runs import observation_fingerprint
 from mobilerun.models.results import ExecutionResult
@@ -41,6 +42,16 @@ def wait(seconds, *, schema_version=3):
         "action": "wait",
         "args": {"seconds": seconds},
     }
+
+
+def test_replay_prompts_for_missing_macro(monkeypatch):
+    prompt = Mock(return_value="")
+    monkeypatch.setattr(menu, "is_interactive", lambda: True)
+    monkeypatch.setattr(menu, "text_prompt", prompt)
+    result = CliRunner().invoke(macro_agent, ["replay"])
+    assert result.exit_code == 0, result.output
+    prompt.assert_called_once_with("Path")
+    assert "Cancelled." in result.output
 
 
 @pytest.mark.parametrize("folder", [True, False])
@@ -271,7 +282,10 @@ def test_direct_agent_replay_preflights_commerce_before_opening(
         raise RuntimeError("not authorized")
 
     monkeypatch.setattr(module, "confirm_paid_action", reject)
-    result = CliRunner().invoke(macro_agent, ["replay", str(path), "emulator-5554"])
+    result = CliRunner().invoke(
+        macro_agent, ["replay", str(path), "emulator-5554"], standalone_mode=False
+    )
+    assert isinstance(result.exception, RuntimeError)
     assert str(result.exception) == "not authorized"
     assert confirmations == [("Send 1 SMS", False, module.SMS_BILLING)]
 

@@ -403,6 +403,14 @@ def test_configure_default_picker_can_clear_default(monkeypatch):
     assert "default_setup" not in yaml.safe_load(ConfigLoader.get_user_config_path().read_text())
 
 
+def test_configure_remove_prompts_for_missing_name(monkeypatch):
+    add_llm("luna")
+    ok("configure", "fast", "--selector", "luna")
+    monkeypatch.setattr(menu, "is_interactive", lambda: True)
+    monkeypatch.setattr(menu, "text_prompt", lambda label: "fast")
+    assert "Setup removed: fast" in ok("configure", "remove")
+
+
 def test_configure_remove_current_default_reports_clearing():
     add_llm("luna")
     ok("configure", "fast", "--selector", "luna")
