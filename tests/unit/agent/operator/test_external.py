@@ -1,3 +1,4 @@
+from copy import copy
 from importlib.metadata import EntryPoint
 
 import pytest
@@ -76,6 +77,7 @@ async def test_external_operator_passes_extensions_and_checks_once_per_invocatio
     install_plugin(Plugin)
     extension = Extension()
     operator = ExternalOperator("inventory", extensions=[extension])
+    copy(operator)
     assert not instances
     async with fake_device() as device:
         first = await operator.do(device, "Count items", output=Count, max_steps=4, timeout=2.5)
@@ -142,6 +144,36 @@ async def test_external_operator_preserves_native_defaults(install_plugin, selec
 
 
 @pytest.mark.anyio
+async def test_external_copy_binds_plugin_to_its_own_device(install_plugin):
+    from mobilerun_core.testing import FakeTasks
+
+    from tests.unit.device_fixtures import FakeDriver
+
+    class Plugin(InventoryOperator):
+        async def _execute(self, device, instruction, **kwargs):
+            [run] = self.tools()
+            await run.invoke({"task": instruction})
+            return self.result
+
+    install_plugin(Plugin)
+    tasks = FakeTasks()
+    original = ExternalOperator("inventory", extensions=[tasks.run])
+    async with (
+        fake_device(driver=FakeDriver(device_id="first")) as first,
+        fake_device(driver=FakeDriver(device_id="second")) as second,
+    ):
+        first.cloud_resolvable = second.cloud_resolvable = True
+        await original.do(first, "one")
+        await copy(original).do(second, "two")
+        await original.do(first, "three")
+    assert tasks.calls == [
+        {"device_id": "first", "task": "one"},
+        {"device_id": "second", "task": "two"},
+        {"device_id": "first", "task": "three"},
+    ]
+
+
+@pytest.mark.anyio
 async def test_external_operator_snapshots_mixed_grants_before_dispatch(install_plugin):
     import httpx
     from mobilerun_sdk import AsyncMobilerun
@@ -165,6 +197,7 @@ async def test_external_operator_snapshots_mixed_grants_before_dispatch(install_
         number = AsyncPhoneNumberManager(client).from_id("selected")
         operator = ExternalOperator("inventory", extensions=[Extension(name="bench"), number])
         number.id = "unselected"
+        await copy(operator).do(device, "Count copy")
         await operator.do(device, "Count items")
         [plugin] = instances
         assert [extension.name for extension in plugin.extensions] == ["bench", "extensions"]

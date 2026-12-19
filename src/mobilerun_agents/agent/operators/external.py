@@ -1,8 +1,9 @@
 """Run an operator registered by an installed package."""
 
 from collections.abc import Sequence
+from copy import copy
 from functools import cached_property
-from typing import TypeVar
+from typing import Self, TypeVar
 
 from mobilerun.core.operator import Operator, load_operator
 from mobilerun.core.operator.bindings import Device
@@ -20,8 +21,14 @@ class ExternalOperator(Operator):
         self._plugin_extensions = None if extensions is None else self._selection
         self._plugin = plugin
         # Bind mutable domain handles now, before the caller can retarget them.
-        if len(self._selection) != len(self._extensions):
+        if self._resources:
             _ = self._operator
+
+    def __copy__(self) -> Self:
+        clone = super().__copy__()
+        if "_operator" in self.__dict__:
+            clone._operator = copy(self._operator)
+        return clone
 
     @cached_property
     def _operator(self) -> Operator:
