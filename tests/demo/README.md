@@ -17,7 +17,7 @@ These examples can change the phone's screen and send screen contents to model p
 | `planner_jev` | Use Jev alone to execute subgoals. When Jev cannot take a next action, it hands the unfinished subgoal back to the planner. |
 | `planner_delegation` | Use the delegating executor on the harder `GOAL`. |
 | `vault_login` | Bind the local fake or an existing cloud vault and type a password reference into Chrome. |
-| `phone_number` | Set `PHONE_NUMBER_ID` to an existing test number. The demo reads inbound SMS through the SDK without attaching, detaching, buying or sending anything. |
+| `phone_number` | Set `PHONE_NUMBER_ID` to an existing test number. The demo reads inbound SMS through Core without attaching, detaching, buying or sending anything. |
 | `mailbox` | Bind an existing cloud mailbox (`MAILBOX_ID`) and wait for a verification email. Send the fixture during the wait; the base API searches for new mail by default. |
 | `structured` | Validate battery level and charging status with a Pydantic model. |
 | `custom_tool` | Register `note`, whose workflow context is injected by type. |
@@ -26,7 +26,7 @@ These examples can change the phone's screen and send screen contents to model p
 | `compare_models` | Run `COMPARE_GOAL` once per provider in `COMPARE`. |
 | `compare_setups` | Run `COMPARE_GOAL` with LLM, Jev, delegation, and planner + delegation. |
 
-The vault example requires the backend to report an editable focused field after Chrome's address bar is tapped. If the phone reports the keyboard instead, base can reject the action. Use fake credentials and **synthetic SMS/email only**. The SMS and mailbox demos report only whether a code was found and the step count, even with `DEBUG` enabled. The model can see message contents. The number demo passes the handle from `await AsyncPhoneNumberManager(client).get(PHONE_NUMBER_ID)` directly to `AgentOperator(extensions=[number])`. See [`demo_extension.py`](demo_extension.py) for standalone extension wiring.
+The vault example requires the backend to report an editable focused field after Chrome's address bar is tapped. If the phone reports the keyboard instead, base can reject the action. Use fake credentials and **synthetic SMS/email only**. The SMS and mailbox demos report only whether a code was found and the step count, even with `DEBUG` enabled. The model can see message contents. Both demos open a Core `CloudClient` for the duration of the run. The number demo passes the handle from `await CloudPhoneNumbers(client).get(PHONE_NUMBER_ID)` directly to `AgentOperator(extensions=[number])`. The mailbox demo uses `await CloudMailboxes(client).get(MAILBOX_ID)` and grants only `box.wait_for_otp`. See [`demo_extension.py`](demo_extension.py) for standalone extension wiring.
 
 Agents record by default unless stealth or recording opt-out is active (`record=False`, `--no-record`, `recording.enabled: false`, or `MOBILERUN_AGENT_RECORDING_ENABLED=false`). Core writes `runs/<id>/run.json` and `steps.jsonl`; the agent adds only `agent.json`. A device recorder with full capture writes the before/after PNGs. Core run storage defaults to `runs` under the Mobilerun user config directory, configurable with `MOBILERUN_RUNS_DIR`. Versioned macros are stored under the Mobilerun `macros` directory. Replay requires the recording's starting screen; set `RESET = False` and prepare that screen yourself if Home is not the right starting point. Macros don't recreate temporary extension bindings; use a prior plain device-action run for replay.
 

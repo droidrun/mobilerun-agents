@@ -17,9 +17,14 @@ from mobilerun.core.operator import Operator
 from mobilerun.macro import MacroError, MacroPlayer, OlderMacroError, load_macro, resolve_macro_path
 from mobilerun.models.results import ExecutionResult
 from mobilerun_core import Device, LocalDevices, PortalError, UnsupportedOperation
-from mobilerun_core.domains import CloudDevices, DictCredentials, list_credentials
-from mobilerun_sdk import AsyncMobilerun
-from mobilerun_sdk.sdk import AsyncMailboxManager, AsyncPhoneNumberManager
+from mobilerun_core.domains import (
+    CloudDevices,
+    CloudMailboxes,
+    CloudPhoneNumbers,
+    DictCredentials,
+    list_credentials,
+)
+from mobilerun_core.domains.cloud import CloudClient
 from pydantic import BaseModel, Field
 from workflows import Context, Workflow, step
 from workflows.events import StartEvent, StopEvent
@@ -224,7 +229,7 @@ async def vault_login(phone: Device) -> str:
             )
             rows = vault.list(package_name=CREDENTIAL_PACKAGE)
         elif CREDENTIAL_SOURCE == "cloud":
-            client = await stack.enter_async_context(AsyncMobilerun())
+            client = await stack.enter_async_context(CloudClient())
             rows = list_credentials(client, package_name=CREDENTIAL_PACKAGE)
         else:
             return 'skipped: set CREDENTIAL_SOURCE to "local" or "cloud"'
@@ -263,8 +268,8 @@ async def phone_number(phone: Device) -> str:
         return "skipped: set PHONE_NUMBER_ID"
     if phone.info().backend != "cloud":
         return "skipped: use a cloud phone"
-    async with AsyncMobilerun() as client:
-        number = await AsyncPhoneNumberManager(client).get(PHONE_NUMBER_ID)
+    async with CloudClient() as client:
+        number = await CloudPhoneNumbers(client).get(PHONE_NUMBER_ID)
         return await verification_status(phone, number, PHONE_NUMBER_GOAL)
 
 
@@ -272,8 +277,8 @@ async def phone_number(phone: Device) -> str:
 async def mailbox(phone: Device) -> str:
     if not MAILBOX_ID:
         return "skipped: set MAILBOX_ID"
-    async with AsyncMobilerun() as client:
-        box = await AsyncMailboxManager(client).get(MAILBOX_ID)
+    async with CloudClient() as client:
+        box = await CloudMailboxes(client).get(MAILBOX_ID)
         return await verification_status(phone, box.wait_for_otp, MAILBOX_GOAL)
 
 

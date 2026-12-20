@@ -13,8 +13,8 @@ import httpx
 import pytest
 from llama_index.core.base.llms.types import ImageBlock, ToolCallBlock
 from llama_index.core.llms import ChatMessage, ChatResponse, MockLLM
+from mobilerun_core.domains.cloud import CloudClient
 from mobilerun_core.testing import FakeMailbox
-from mobilerun_sdk import AsyncMobilerun
 from pydantic import PrivateAttr
 
 from mobilerun_agents.agent.action_selector.decision_model.base import Decision
@@ -284,10 +284,10 @@ def test_catalog_runs_with_fakes(
                     },
                 },
             )
-        pytest.fail("Unexpected SDK request")
+        pytest.fail("Unexpected cloud request")
 
     def client():
-        return AsyncMobilerun(
+        return CloudClient(
             api_key="offline",
             base_url="https://example.test/v1",
             http_client=httpx.AsyncClient(transport=httpx.MockTransport(respond)),
@@ -309,8 +309,8 @@ def test_catalog_runs_with_fakes(
         "build_llm": build_llm,
         "TypeSafeDecisionModel": Jev,
         "CloudDevices": lambda: nullcontext(SimpleNamespace(get=connect)),
-        "AsyncMobilerun": client,
-        "AsyncMailboxManager": lambda client: SimpleNamespace(get=existing_mailbox),
+        "CloudClient": client,
+        "CloudMailboxes": lambda client: SimpleNamespace(get=existing_mailbox),
         "PHONE_NUMBER_ID": "fake-number",
         "MAILBOX_ID": "fake-mailbox",
         "RUN": ["llm", name] if name == "macro" else [name],
