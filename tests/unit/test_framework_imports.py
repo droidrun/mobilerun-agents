@@ -132,3 +132,23 @@ def test_addon_imports_only_allowed_framework_apis():
                 if target not in allowed and target not in TEMPORARY.get(relative, set()):
                     violations.append(f"{relative}:{node.lineno}: {target}")
     assert not violations, "Non-public framework imports:\n" + "\n".join(violations)
+
+
+def test_operator_subclasses_use_public_framework_state():
+    from mobilerun.core.operator import Operator
+
+    private = {name for name in vars(Operator()) if name.startswith("_")}
+    violations = []
+    for path in sorted(ROOT.rglob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        for cls in ast.walk(tree):
+            if not isinstance(cls, ast.ClassDef):
+                continue
+            if not any(ast.unparse(base).endswith("Operator") for base in cls.bases):
+                continue
+            for node in ast.walk(cls):
+                if isinstance(node, ast.Attribute) and node.attr in private:
+                    violations.append(
+                        f"{path.relative_to(ROOT)}:{node.lineno}: {ast.unparse(node)}"
+                    )
+    assert not violations, "Private framework operator state:\n" + "\n".join(violations)

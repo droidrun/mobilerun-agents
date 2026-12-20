@@ -18,10 +18,9 @@ class ExternalOperator(Operator):
 
     def __init__(self, plugin: str, *, extensions: Sequence[object] | None = None) -> None:
         super().__init__(extensions=extensions)
-        self._plugin_extensions = None if extensions is None else self._selection
         self._plugin = plugin
         # Bind mutable domain handles now, before the caller can retarget them.
-        if self._resources:
+        if self.resources:
             _ = self._operator
 
     def __copy__(self) -> Self:
@@ -32,7 +31,7 @@ class ExternalOperator(Operator):
 
     @cached_property
     def _operator(self) -> Operator:
-        return load_operator(self._plugin)(extensions=self._plugin_extensions)
+        return load_operator(self._plugin)(extensions=self.selection)
 
     async def _execute(
         self,

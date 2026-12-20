@@ -128,8 +128,7 @@ async def test_external_operator_uses_framework_entry_validation(install_plugin,
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize(("selection", "expected"), [(None, None), ([], ())])
-async def test_external_operator_preserves_native_defaults(install_plugin, selection, expected):
+async def test_external_operator_forwards_original_selection(install_plugin):
     supplied = []
 
     class Plugin(InventoryOperator):
@@ -139,8 +138,18 @@ async def test_external_operator_preserves_native_defaults(install_plugin, selec
 
     install_plugin(Plugin)
     async with fake_device() as device:
-        await ExternalOperator("inventory", extensions=selection).do(device, "Count items")
-    assert supplied == [expected]
+        for selection in (None, [], ()):
+            await ExternalOperator("inventory", extensions=selection).do(device, "Count items")
+        assert supplied == [None, (), ()]
+
+        tap = device.tap
+        grants = [tap]
+        selected = ExternalOperator("inventory", extensions=grants)
+        grants.clear()
+        await copy(selected).do(device, "Tap")
+        assert supplied[-1] is selected.selection
+        [action] = supplied[-1]
+        assert action is tap
 
 
 @pytest.mark.anyio

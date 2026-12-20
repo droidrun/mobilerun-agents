@@ -86,13 +86,22 @@ async def test_python_operators_honor_config_mask_settings(monkeypatch, planning
         captured.append(kwargs)
         return ExecutionResult(success=True, device="fake")
 
+    credential = await DictCredentials({"login": "fixture-marker"}).get("/login")
+    vault = DictCredentials({"extra": "screen-only"})
     module = planning_module if planning else agent
     monkeypatch.setattr(module, "execute_workflow", execute)
     with ConfigLoader.override(config):
         instance = (
-            PlanningOperator(ScriptPlanner(), Script()) if planning else AgentOperator(Script())
+            PlanningOperator(ScriptPlanner(), Script(), extensions=[credential])
+            if planning
+            else AgentOperator(Script(), extensions=[credential])
         )
-        await instance.do(fake_device(), "goal")
+        masked = instance.with_masking(screen_resources=[vault])
+        await masked.do(fake_device(), "goal")
+    granted, screen_only = captured[0]["resources"]
+    assert granted is credential
+    assert screen_only is vault
+    assert masked.resources == instance.resources == (credential,)
     assert captured[0]["mask_screens"] is True
     assert captured[0]["mask_recordings"] is True
 

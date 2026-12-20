@@ -94,7 +94,7 @@ class PlanningOperator(RecordingOperator):
             planning=True,
             record=self._record,
             extensions=self.extensions,
-            resources=(*self._resources, *self._screen_resources),
+            resources=(*self.resources, *self._screen_resources),
             operator=self,
             native_names=self._native_names,
             context_supplier=self.context,
