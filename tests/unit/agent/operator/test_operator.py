@@ -96,7 +96,7 @@ async def test_python_operators_honor_config_mask_settings(monkeypatch, planning
             if planning
             else AgentOperator(Script(), extensions=[credential])
         )
-        masked = instance.with_masking(screen_resources=[vault])
+        masked = instance.with_masking(screen_extensions=[vault])
         await masked.do(fake_device(), "goal")
     granted, screen_only = captured[0]["resources"]
     assert granted is credential
@@ -111,7 +111,7 @@ def test_with_masking_returns_independent_handoff_copy(planning):
     vault = DictCredentials({"login": "example"})
     instance = PlanningOperator() if planning else AgentOperator()
     masked = instance.with_masking(
-        screen_resources=[vault], mask_screens=True, mask_recordings=True
+        screen_extensions=[vault], mask_screens=True, mask_recordings=True
     )
     assert masked is not instance
     assert masked._screen_resources == (vault,)
@@ -1296,7 +1296,7 @@ async def test_with_masking_redacts_bound_credential_in_observation(config):
         bound = bind(credential, LoopOwner(), run_device=phone)
         selector = Probe(("complete", {"success": True, "message": "done"}))
         operator = AgentOperator(selector, record=False).with_masking(
-            screen_resources=[bound], mask_screens=True
+            screen_extensions=[bound], mask_screens=True
         )
         with ConfigLoader.override(config):
             assert (await operator.do(phone, "read account")).success
@@ -1994,3 +1994,38 @@ async def test_sdk_number_and_proxy_share_only_explicit_grants(config, monkeypat
                 with pytest.raises(ExtensionBindError, match="different device"):
                     await operator.do(other, "apply selected proxy")
                 apply.assert_awaited_once_with(ConnectProxyRef("existing"))
+
+
+@pytest.mark.anyio
+async def test_screen_extensions_mask_without_granting_tools(config, tmp_path):
+    from mobilerun.core.credentials import DictCredentials as FrameworkVault
+
+    marker = "screen-only-marker"
+    driver = FakeDriver()
+    driver.ui_tree["a11y_tree"][0]["text"] = marker
+    vault = FrameworkVault({"login": marker})
+    seen = []
+
+    class Probe(Script):
+        async def select(self, ctx, facts, memory, registry):
+            ui = (await ctx.store.get_state()).current.ui
+            seen.append((ui.formatted_text, set(registry.by_name)))
+            return await super().select(ctx, facts, memory, registry)
+
+    finish = ("complete", {"success": True, "message": "done"})
+    operator = AgentOperator(Probe(finish, finish), tools=[], record=True).with_masking(
+        screen_extensions=[vault], mask_screens=True
+    )
+    with ConfigLoader.override(config):
+        async with fake_device(driver=driver) as phone:
+            assert (await operator.do(phone, "read account")).success
+            async with ScreenRecording(phone, runs_dir=tmp_path, extensions=[vault]) as covered:
+                assert (await operator.do(phone, "read account", recorder=covered)).success
+            async with ScreenRecording(phone, runs_dir=tmp_path) as uncovered:
+                with pytest.raises(ValueError, match="credential"):
+                    await operator.do(phone, "read account", recorder=uncovered)
+    assert len(seen) == 2
+    for text, names in seen:
+        assert "***" in text
+        assert marker not in text
+        assert names == {"complete"}

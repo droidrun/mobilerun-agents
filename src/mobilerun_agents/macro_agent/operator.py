@@ -215,7 +215,7 @@ class MacroAgentOperator(MacroOperator):
                         device=type(device).__name__,
                     )
                 agent = cast(AgentOperator | PlanningOperator, agent).with_masking(
-                    screen_resources=credentials,
+                    screen_extensions=credentials,
                     mask_screens=mask_screens,
                     mask_recordings=mask_recordings,
                 )

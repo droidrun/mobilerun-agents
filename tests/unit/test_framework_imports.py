@@ -15,6 +15,7 @@ PUBLIC = {
     "mobilerun.cli.base.run": {"coro"},
     "mobilerun.cli.devices.base.device": {"device_command"},
     "mobilerun.config.settings": {"get_settings"},
+    "mobilerun.core.credentials": {"CredentialProvider"},
     "mobilerun.core.operator.bindings": {
         "RunFacts",
         "Device",

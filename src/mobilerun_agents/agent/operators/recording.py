@@ -37,13 +37,13 @@ class RecordingOperator(Operator):
     def with_masking(
         self,
         *,
-        screen_resources: Sequence[object] = (),
+        screen_extensions: Sequence[object] = (),
         mask_screens: bool = False,
         mask_recordings: bool = False,
     ) -> Self:
         """Copy the operator with extra screen-only credentials and masking enabled."""
         cloned = copy(self)
-        cloned._screen_resources = (*self._screen_resources, *screen_resources)
+        cloned._screen_resources = (*self._screen_resources, *screen_extensions)
         cloned._mask_screens = self._mask_screens or mask_screens
         cloned._mask_recordings = self._mask_recordings or mask_recordings
         return cloned

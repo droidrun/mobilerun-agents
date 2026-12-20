@@ -60,7 +60,24 @@ both = AgentOperator(extensions=[number, proxy, apply_proxy(proxy)])
 
 The `proxy_apply` grant covers only the selected account ID on the device handle checked at preflight. With `extensions=[first, apply_proxy(second)]`, the agent can read status for `first` and apply only `second`. To inspect the device's current routing, call `await device.proxy_status()` in the host. Phone number and proxy grants require a local operator and are unavailable in hosted runs.
 
-Pass an individual credential or a bound method such as `extensions=[box.wait_for_otp]`. Only that method is exposed. To borrow a screen recorder, enter it with the operator's extensions and the same resources that contribute masking values. Mailbox resources need no masking entry. Legacy vault macro references are resolved by Framework. Custom selectors now receive immutable `RunFacts` in the second argument. Use `facts.platform` and `facts.tree_supported` for prompt choices.
+Pass an individual credential or a bound method such as `extensions=[box.wait_for_otp]`. Only that method is exposed. To borrow a screen recorder, enter it with the operator's extensions and the same resources that contribute masking values. Mailbox resources need no masking entry. Legacy vault macro references are resolved by Framework.
+
+### Migrating plugins from 0.1.0
+
+- Implement `select(ctx, facts, memory, registry)`. The second argument is immutable
+  `RunFacts`. Replace `device.info().platform` with `facts.platform` and use
+  `facts.tree_supported` for prompt choices. Use `registry.facts` in place of
+  `registry.device`. Keep device actions in explicitly selected tools.
+- For custom registries, pass `facts=` to `ToolRegistry.from_tools(tools, tool_config, ...)`.
+  Supply the operator's bound actions, compiled tools and blocked sends through
+  `actions=`, `compiled=` and `blocked_sends=`. Include completion explicitly when
+  constructing a registry yourself. For device injection, pass decorated tools to the
+  operator. Direct calls on a bound tool use `await tool.invoke(ctx, arguments)`.
+- Omit `tools` and `extensions` to keep default device actions. Explicit empty lists
+  disable those defaults. To add back individual actions, pass `native_names=`.
+- Keep using `with_masking(screen_extensions=[vault], mask_screens=True)` for extra
+  screen-only values. This grants no tools. A borrowed screen recorder must cover
+  the same vault instance. Legacy cloud vaults cannot supply local values for masking.
 
 Direct and planning operators borrow the caller's `Device` and explicit `extensions=`. Use `do()` for instructions and `expect()` for typed verification. Framework tools are compiled once per run; add-on `@tool` declarations still go in `tools=`. The caller keeps ownership of the device and extensions.
 
