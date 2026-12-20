@@ -4,8 +4,8 @@ import asyncio
 from typing import TypeVar
 
 from mobilerun.core.operator import Operator
+from mobilerun.core.operator.bindings import Device
 from mobilerun.models import ExecutionResult
-from mobilerun_core import Device
 from pydantic import BaseModel
 
 PLUGIN_API_VERSION = 1

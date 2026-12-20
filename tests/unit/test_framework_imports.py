@@ -73,7 +73,7 @@ PUBLIC = {
     "mobilerun.macro.operator": {"MacroOperator", "PlayerOptions"},
     "mobilerun.macro.player": {"MacroPlayer"},
     "mobilerun.macro.utils": {"compare_states"},
-    "mobilerun.models": {"Fingerprint"},
+    "mobilerun.models": {"ExecutionResult", "Fingerprint"},
     "mobilerun.models.context": {"ContextItem", "JSONValue"},
     "mobilerun.models.recording": {
         "Fingerprint",
@@ -99,8 +99,9 @@ TEMPORARY = {
 def test_addon_imports_only_allowed_framework_apis():
     allowed = {f"{module}.{name}" for module, names in PUBLIC.items() for name in names}
     violations = []
-    for path in sorted(ROOT.rglob("*.py")):
-        relative = path.relative_to(ROOT).as_posix()
+    demo = Path(__file__).resolve().parents[1] / "demo" / "foreground_operator.py"
+    for path in [*sorted(ROOT.rglob("*.py")), demo]:
+        relative = path.relative_to(ROOT.parents[1]).as_posix()
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"), filename=str(path))):
             targets = []
             if isinstance(node, ast.Import):
