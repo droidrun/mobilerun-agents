@@ -68,7 +68,12 @@ The credential tool types a field by reference. The model does not need the pass
 
 ### External operators
 
-To plug in your own operator, register it in your package's `pyproject.toml`:
+See the [model-free operator](tests/demo/foreground_operator.py) and its
+[offline Tasks tests](tests/unit/test_public_operator_example.py). The operator takes an app ID,
+checks foreground focus before each launch and verifies the result. Passing `extensions=[]`
+allows observation alone.
+
+Declare `PLUGIN_API_VERSION = 1` in the entry module and register the class in `pyproject.toml`.
 
 ```toml
 [project.entry-points."mobilerun.operators"]

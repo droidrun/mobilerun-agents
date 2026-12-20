@@ -10,8 +10,10 @@ inventory = "my_agent.operator:InventoryOperator"
 ```
 
 The entry module must declare `PLUGIN_API_VERSION = 1`. The class must accept
-`extensions=` without other required arguments and implement `_execute`;
-`do()` handles preflight. Then run:
+`extensions=` without other required arguments. If you override public `do()`,
+call `self.preflight(device)` on every run before binding actions. See the
+[standalone example](../../../../tests/demo/foreground_operator.py).
+After installing the plugin, run
 
 ```bash
 mobilerun plugins list
