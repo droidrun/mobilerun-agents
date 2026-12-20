@@ -43,6 +43,10 @@ async def test_context_tool_injects_resources_and_rejects_forged_arguments():
         assert set(registry.by_name["label"].metadata.get_parameters_dict()["properties"]) == {
             "text"
         }
+        arguments = label.arguments(text="direct")
+        assert await label.invoke(turn.ctx, phone, arguments) == "direct: bench"
+        with pytest.raises(TypeError, match="requires a device"):
+            await label.invoke(turn.ctx, None, arguments)
         assert await execute_tool(turn, "label", text="sample") == "sample: bench"
         with pytest.raises(ValidationError):
             await execute_tool(turn, "label", text="sample", device="pretender")

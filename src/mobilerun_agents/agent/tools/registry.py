@@ -198,7 +198,7 @@ class ToolRegistry:
                 return await self._invoke_extension(entry, call)
             parsed = entry.validate(call.tool_kwargs)
             if entry.local is not None:
-                return await entry.local.invoke(ctx, parsed)
+                return await entry.local.invoke(ctx, device=None, arguments=parsed)
             assert entry.action is not None
             return await self._invoke_native(entry.action, ctx, dict(parsed))
 

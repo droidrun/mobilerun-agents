@@ -72,7 +72,8 @@ Pass an individual credential or a bound method such as `extensions=[box.wait_fo
   Supply the operator's bound actions, compiled tools and blocked sends through
   `actions=`, `compiled=` and `blocked_sends=`. Include completion explicitly when
   constructing a registry yourself. For device injection, pass decorated tools to the
-  operator. Direct calls on a bound tool use `await tool.invoke(ctx, arguments)`.
+  operator. Direct calls keep `await tool.invoke(ctx, device, arguments)`. Use
+  `device=None` only when the tool needs no device injection.
 - Omit `tools` and `extensions` to keep default device actions. Explicit empty lists
   disable those defaults. To add back individual actions, pass `native_names=`.
 - Keep using `with_masking(screen_extensions=[vault], mask_screens=True)` for extra

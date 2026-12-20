@@ -5,7 +5,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any, get_origin, get_type_hints
 
-from mobilerun.core.operator.bindings import requires_device
+from mobilerun.core.operator.bindings import Device, requires_device
 from pydantic import BaseModel
 from workflows import Context
 
@@ -22,8 +22,10 @@ class Tool:
     arguments: type[BaseModel]
     injected: dict[str, str]
 
-    async def invoke(self, ctx: RunContext, arguments: BaseModel) -> object:
-        resources = {"context": ctx}
+    async def invoke(self, ctx: RunContext, device: Device | None, arguments: BaseModel) -> object:
+        if device is None and "device" in self.injected.values():
+            raise TypeError("This tool requires a device")
+        resources = {"context": ctx, "device": device}
         return await self.function(
             **dict(arguments), **{name: resources[kind] for name, kind in self.injected.items()}
         )
