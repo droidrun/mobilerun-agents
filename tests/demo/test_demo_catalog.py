@@ -4,7 +4,7 @@ import asyncio
 import json
 import runpy
 import socket
-from contextlib import nullcontext
+from contextlib import AsyncExitStack, nullcontext
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -13,6 +13,7 @@ import httpx
 import pytest
 from llama_index.core.base.llms.types import ImageBlock, ToolCallBlock
 from llama_index.core.llms import ChatMessage, ChatResponse, MockLLM
+from mobilerun_core import PhoneNumbers
 from mobilerun_core.domains.cloud import CloudClient
 from mobilerun_core.testing import FakeMailbox
 from pydantic import PrivateAttr
@@ -103,7 +104,7 @@ def test_unknown_run_errors_before_connecting(demo, monkeypatch):
     def unexpected(**kwargs):
         pytest.fail("opened a device for an unknown example")
 
-    monkeypatch.setitem(demo, "CloudDevices", unexpected)
+    monkeypatch.setitem(demo, "Devices", unexpected)
     monkeypatch.setitem(demo, "RUN", ["llm", "typo"])
     with pytest.raises(ValueError, match="Unknown RUN.*typo.*llm"):
         asyncio.run(demo["main"]())
@@ -286,13 +287,6 @@ def test_catalog_runs_with_fakes(
             )
         pytest.fail("Unexpected cloud request")
 
-    def client():
-        return CloudClient(
-            api_key="offline",
-            base_url="https://example.test/v1",
-            http_client=httpx.AsyncClient(transport=httpx.MockTransport(respond)),
-        )
-
     async def existing_mailbox(resource_id):
         assert resource_id == "fake-mailbox"
         return FakeMailbox(codes=["314159"])
@@ -308,9 +302,8 @@ def test_catalog_runs_with_fakes(
     for key, value in {
         "build_llm": build_llm,
         "TypeSafeDecisionModel": Jev,
-        "CloudDevices": lambda: nullcontext(SimpleNamespace(get=connect)),
-        "CloudClient": client,
-        "CloudMailboxes": lambda client: SimpleNamespace(get=existing_mailbox),
+        "Devices": lambda: nullcontext(SimpleNamespace(get=connect)),
+        "Mailboxes": lambda: nullcontext(SimpleNamespace(get=existing_mailbox)),
         "PHONE_NUMBER_ID": "fake-number",
         "MAILBOX_ID": "fake-mailbox",
         "RUN": ["llm", name] if name == "macro" else [name],
@@ -333,7 +326,15 @@ def test_catalog_runs_with_fakes(
     with ConfigLoader.override(config):
 
         async def run():
-            async with phone:
+            async with phone, AsyncExitStack() as stack:
+                if name == "phone_number":
+                    client = CloudClient(
+                        api_key="offline",
+                        base_url="https://example.test/v1",
+                        http_client=httpx.AsyncClient(transport=httpx.MockTransport(respond)),
+                    )
+                    await stack.enter_async_context(client)
+                    monkeypatch.setitem(demo, "PhoneNumbers", lambda: PhoneNumbers(client=client))
                 await demo["main"]()
 
         asyncio.run(run())

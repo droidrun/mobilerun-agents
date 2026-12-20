@@ -26,7 +26,13 @@ These examples can change the phone's screen and send screen contents to model p
 | `compare_models` | Run `COMPARE_GOAL` once per provider in `COMPARE`. |
 | `compare_setups` | Run `COMPARE_GOAL` with LLM, Jev, delegation, and planner + delegation. |
 
-The vault example requires the backend to report an editable focused field after Chrome's address bar is tapped. If the phone reports the keyboard instead, base can reject the action. Use fake credentials and **synthetic SMS/email only**. The SMS and mailbox demos report only whether a code was found and the step count, even with `DEBUG` enabled. The model can see message contents. Both demos open a Core `CloudClient` for the duration of the run. The number demo passes the handle from `await CloudPhoneNumbers(client).get(PHONE_NUMBER_ID)` directly to `AgentOperator(extensions=[number])`. The mailbox demo uses `await CloudMailboxes(client).get(MAILBOX_ID)` and grants only `box.wait_for_otp`. See [`demo_extension.py`](demo_extension.py) for standalone extension wiring.
+The vault example requires the backend to report an editable focused field after Chrome's address bar is tapped. If the phone reports the keyboard instead, base can reject the action. Use fake credentials and **synthetic SMS/email only**. The SMS and mailbox demos report only whether a code was found and the step count, even with `DEBUG` enabled. The model can see message contents.
+
+The demo imports `Devices`, `Credentials`, `PhoneNumbers` and `Mailboxes` from `mobilerun_core`.
+It keeps each collection open until the agent finishes using its handle.
+The cloud vault lookup lists credentials for `CREDENTIAL_PACKAGE` and requires one match by name.
+The SMS demo grants the selected number to the agent. The email demo grants only `box.wait_for_otp`.
+See [`demo_extension.py`](demo_extension.py) for standalone extension wiring.
 
 Agents record by default unless stealth or recording opt-out is active (`record=False`, `--no-record`, `recording.enabled: false`, or `MOBILERUN_AGENT_RECORDING_ENABLED=false`). Core writes `runs/<id>/run.json` and `steps.jsonl`; the agent adds only `agent.json`. A device recorder with full capture writes the before/after PNGs. Core run storage defaults to `runs` under the Mobilerun user config directory, configurable with `MOBILERUN_RUNS_DIR`. Versioned macros are stored under the Mobilerun `macros` directory. Replay requires the recording's starting screen; set `RESET = False` and prepare that screen yourself if Home is not the right starting point. Macros don't recreate temporary extension bindings; use a prior plain device-action run for replay.
 
