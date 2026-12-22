@@ -2,27 +2,22 @@
 
 import json
 import os
-import re
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
 from mobilerun.config.settings import get_settings
 from mobilerun.errors import CredentialFormatError
-from pydantic import BaseModel, ConfigDict, Field, SecretStr, ValidationError
+from pydantic import SecretStr, ValidationError
 
-_PROVIDER = re.compile(r"[a-z][a-z0-9_]{0,63}")
+from mobilerun_agents.config.settings import PROVIDER_NAME_PATTERN
+from mobilerun_agents.models.auth.saved import Saved
 
 
 def provider_name(provider: str) -> str:
     name = provider.lower()
-    if not _PROVIDER.fullmatch(name):
+    if not PROVIDER_NAME_PATTERN.fullmatch(name):
         raise ValueError("Invalid credential provider name.")
     return name
-
-
-class Saved(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True, hide_input_in_errors=True)
-    api_key: SecretStr = Field(min_length=1, repr=False)
 
 
 def _folder() -> Path:
@@ -35,7 +30,9 @@ def _path(provider: str) -> Path:
 
 def list_providers() -> list[str]:
     return sorted(
-        p.stem for p in _folder().glob("*.json") if _PROVIDER.fullmatch(p.stem) and p.is_file()
+        p.stem
+        for p in _folder().glob("*.json")
+        if PROVIDER_NAME_PATTERN.fullmatch(p.stem) and p.is_file()
     )
 
 

@@ -6,7 +6,7 @@
 
 **Contents:**
 
-- `entry.py` — Builds and validates registry entries.
+- [Tool models](../../../models/tools/README.md) — projected registry entries and argument contracts.
 - `registry_tool.py` — LlamaIndex tool metadata adapter.
 
 

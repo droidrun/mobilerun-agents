@@ -1,9 +1,9 @@
 from pydantic import Field
 
-from mobilerun_agents.agent.workflows.core.state import AgentState
-from mobilerun_agents.config.user_config import AgentConfig
+from mobilerun_agents.models.config import AgentConfig
+from mobilerun_agents.models.workflows.state import AgentState
+from mobilerun_agents.utils.progress.rendering import render_progress
 
-from ..utils.rendering.progress import render_progress
 from . import StateBlock
 
 

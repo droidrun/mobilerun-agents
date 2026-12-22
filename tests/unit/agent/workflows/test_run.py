@@ -1,33 +1,31 @@
 import asyncio
 import logging
-from contextlib import AsyncExitStack
 from dataclasses import asdict
+from functools import wraps
 from io import BytesIO
 from pathlib import Path
 
 import pytest
 from llama_index.core.base.llms.types import ChatMessage, ChatResponse, ImageBlock
 from llama_index.core.memory import Memory
-from mobilerun.core.extensions import Extension, function
-from mobilerun.core.runs import ActionRecording, recording_scope
 from mobilerun.core.screen import ScreenProvider
-from mobilerun_core import AsyncDevice, NoFocusedInput
+from mobilerun_core import AsyncDevice, NoFocusedInput, Resource
 from PIL import Image
 from pydantic import BaseModel, field_validator
 
-from mobilerun_agents.agent.models.selection import SelectedCall, Selection
-from mobilerun_agents.agent.models.turn import PromptImage
+from mobilerun_agents.models.agent.selection import SelectedCall, Selection
+from mobilerun_agents.models.agent.turn import PromptImage
 from tests.unit.device_fixtures import FakeDriver, fake_device
+from tests.unit.resource_fixtures import register_resource
 
 
 class Output(BaseModel):
     count: int
 
 
-class Bench(Extension):
-    default_name = "bench"
+class Bench(Resource):
+    id = None
 
-    @function
     async def ping(self, text: str) -> str:
         """Report the bench status."""
         return text
@@ -83,8 +81,6 @@ class Selector:
 
 
 async def run(
-    tmp_path,
-    monkeypatch,
     choices,
     screens,
     on_select=lambda state: None,
@@ -92,22 +88,22 @@ async def run(
     max_steps=None,
     selector=None,
     has_tree=False,
-    record=False,
-    veto=False,
-    extensions=(),
+    resources=(),
     **settings,
 ):
     from mobilerun_agents.agent.memory.memory import RunMemory
     from mobilerun_agents.agent.tools.declarations.decorator import tool
-    from mobilerun_agents.agent.tools.registry import ToolRegistry
+    from mobilerun_agents.agent.tools.dispatcher import RunToolDispatcher
     from mobilerun_agents.agent.workflows.agent import AgentWorkflow
-    from mobilerun_agents.agent.workflows.core.snapshot import StepScreen
-    from mobilerun_agents.agent.workflows.resources import RunSession, run_resources
-    from mobilerun_agents.config.user_config import MobileConfig, ToolsConfig
+    from mobilerun_agents.agent.workflows.core.snapshot.screen import StepScreen
+    from mobilerun_agents.models.config import MobileConfig, ToolsConfig
+    from mobilerun_agents.models.workflows.session import RunSession
+    from mobilerun_agents.utils.workflows.resources import run_resources
 
     driver = Phone(screens, has_tree)
     device = fake_device(driver=driver)
-    extensions = (Bench(name="bench"), *extensions)
+    bench = Bench()
+    resource_tools = register_resource(Bench, "bench").toolset([bench, *resources])
     if selector is None:
         selector = Selector(choices, on_select)
     if hasattr(selector, "captures_at_entry"):
@@ -133,40 +129,31 @@ async def run(
 
     memory = RunMemory.for_executor(MobileConfig(), driver.platform)
     try:
-        async with AsyncExitStack() as stack:
-
-            rec = None
-            if record:
-                rec = await stack.enter_async_context(
-                    ActionRecording(device, runs_dir=tmp_path / "runs", extensions=extensions)
-                )
-            stack.enter_context(recording_scope(enabled=not veto))
-
-            screen = StepScreen(ScreenProvider(device))
-            registry = ToolRegistry.from_tools(
-                device,
-                [write, write_sensitive, tap_twice],
-                ToolsConfig(),
-                settings.get("output"),
-                extensions=extensions,
-                screen=screen,
-            )
-            session = RunSession(device, screen, registry, rec)
-            workflow = AgentWorkflow(
-                selector, resource_manager=await run_resources(session, memory), **settings
-            )
-            handler = workflow.run(goal="Test", max_steps=max_steps)
-            events = [event async for event in handler.stream_events()]
-            result = await handler
-            return result, await handler.ctx.store.get_state(), events, driver, selector
+        screen = StepScreen(ScreenProvider(device))
+        registry = RunToolDispatcher.from_tools(
+            device,
+            [write, write_sensitive, tap_twice],
+            ToolsConfig(),
+            settings.get("output"),
+            resource_tools=resource_tools,
+            screen=screen,
+        )
+        session = RunSession(device, screen, registry)
+        workflow = AgentWorkflow(
+            selector, resource_manager=await run_resources(session, memory), **settings
+        )
+        handler = workflow.run(goal="Test", max_steps=max_steps)
+        events = [event async for event in handler.stream_events()]
+        result = await handler
+        return result, await handler.ctx.store.get_state(), events, driver, selector
     finally:
         await memory.aclose()
 
 
 @pytest.mark.parametrize("delay", [None, 0], ids=["default", "disabled"])
-def test_observe_settles_after_action_without_charging_a_step(tmp_path, monkeypatch, delay):
-    from mobilerun_agents.agent.events import Finished, Observed
-    from mobilerun_agents.config.user_config import AgentConfig
+def test_observe_settles_after_action_without_charging_a_step(monkeypatch, delay):
+    from mobilerun_agents.models.config import AgentConfig
+    from mobilerun_agents.models.events import Finished, Observed
 
     packages = iter(["loading.app", "loaded.app"])
     calls = []
@@ -176,6 +163,7 @@ def test_observe_settles_after_action_without_charging_a_step(tmp_path, monkeypa
         self.ui_tree["phone_state"]["packageName"] = next(packages)
         return await FakeDriver.get_ui_tree(self, **options)
 
+    @wraps(AsyncDevice.wait)
     async def wait(self, seconds):
         calls.append(("wait", seconds))
 
@@ -184,8 +172,6 @@ def test_observe_settles_after_action_without_charging_a_step(tmp_path, monkeypa
     config = AgentConfig() if delay is None else AgentConfig(settle_delay=delay)
     result, state, events, phone, _ = asyncio.run(
         run(
-            tmp_path,
-            monkeypatch,
             [call("write", text="open"), complete()],
             [b"A", b"B"],
             has_tree=True,
@@ -205,9 +191,9 @@ def test_observe_settles_after_action_without_charging_a_step(tmp_path, monkeypa
 
 
 @pytest.mark.parametrize("delegated", [False, True])
-def test_jev_abstention_stops_without_repair_or_fallback(tmp_path, monkeypatch, delegated):
+def test_jev_abstention_stops_without_repair_or_fallback(delegated):
     from mobilerun_agents.agent.action_selector import DecisionSelector, DelegatingSelector
-    from mobilerun_agents.agent.events import Repaired
+    from mobilerun_agents.models.events import Repaired
     from tests.unit.agent.action_selector.test_delegating_selector import Model, Stub
 
     decision = Model(*[("wait", 0.2)] * 4)
@@ -216,9 +202,7 @@ def test_jev_abstention_stops_without_repair_or_fallback(tmp_path, monkeypatch, 
     selector = DelegatingSelector(primary, delegate) if delegated else primary
 
     async def check():
-        result, state, events, _, _ = await run(
-            tmp_path, monkeypatch, [], [b"A"], selector=selector
-        )
+        result, state, events, _, _ = await run([], [b"A"], selector=selector)
         assert not result.status.success and result.status.reason == "abstained"
         assert not state.actions and state.repairs == 0
         assert not any(isinstance(event, Repaired) for event in events)
@@ -256,10 +240,10 @@ def test_jev_abstention_stops_without_repair_or_fallback(tmp_path, monkeypatch, 
     ids=["below-cutoff", "target-below-cutoff", "explicit"],
 )
 def test_jev_abstention_outcome_keeps_raw_decision_and_choices(
-    tmp_path, monkeypatch, explicit, confidence, target_confidence, message
+    explicit, confidence, target_confidence, message
 ):
     from mobilerun_agents.agent.action_selector import DecisionSelector
-    from mobilerun_agents.agent.action_selector.decision_model.base import Decision
+    from mobilerun_agents.models.selection.decision import Decision
     from tests.unit.agent.action_selector.test_typesafe_decision_model import Model
 
     def answer(request):
@@ -273,8 +257,6 @@ def test_jev_abstention_outcome_keeps_raw_decision_and_choices(
 
     result, _, _, _, _ = asyncio.run(
         run(
-            tmp_path,
-            monkeypatch,
             [],
             [b"A"],
             selector=DecisionSelector(Model(answer), "off", min_confidence=0.7),
@@ -291,7 +273,7 @@ def test_jev_abstention_outcome_keeps_raw_decision_and_choices(
     assert "input_text" not in details.choices
 
 
-def test_abstention_does_not_store_model_images(tmp_path, monkeypatch):
+def test_abstention_does_not_store_model_images(tmp_path):
 
     class AbstainAfterActions(Selector):
         async def select(self, ctx, device, memory, registry):
@@ -304,9 +286,7 @@ def test_abstention_does_not_store_model_images(tmp_path, monkeypatch):
         [call("write", text="first"), call("write", text="next")],
         lambda _: None,
     )
-    result, state, *_ = asyncio.run(
-        run(tmp_path, monkeypatch, [], [b"A", b"B", b"C"], selector=selector)
-    )
+    result, state, *_ = asyncio.run(run([], [b"A", b"B", b"C"], selector=selector))
 
     assert result.status.reason == "abstained"
     assert result.status.message == "Unfinished: the selector took no action."
@@ -314,21 +294,16 @@ def test_abstention_does_not_store_model_images(tmp_path, monkeypatch):
     assert '"screenshot":' not in state.model_dump_json()
 
 
-@pytest.mark.parametrize("record,veto", [(False, False), (True, True)])
-def test_happy_path_renders_last_step_without_persisting_model_image(
-    tmp_path, monkeypatch, record, veto
-):
-    from mobilerun_agents.agent.events import Acted, Finished, Observed, Selected
+def test_happy_path_renders_last_step_without_persisting_model_image(tmp_path):
+    from mobilerun_agents.models.events import Acted, Finished, Observed, Selected
 
+    selected = []
     result, state, events, phone, selector = asyncio.run(
         run(
-            tmp_path,
-            monkeypatch,
             [call("tap", x=1, y=2), complete()],
             [b"A", b"B"],
-            record=record,
-            veto=veto,
             has_tree=True,
+            on_select=lambda state: selected.append(state.current),
         )
     )
     assert result.status.success and result.status.message == "done"
@@ -336,6 +311,8 @@ def test_happy_path_renders_last_step_without_persisting_model_image(
         type(event) for event in events if type(event) in {Observed, Selected, Acted, Finished}
     ] == [Observed, Selected, Acted, Observed, Selected, Acted, Finished]
     action = state.actions[0]
+    assert action.before == selected[0]
+    assert "screenshot" not in action.before.model_dump()
     assert action.action.arguments == {"x": 1, "y": 2}
     assert action.screen_changed is False
     assert phone.captures == 0
@@ -346,32 +323,15 @@ def test_happy_path_renders_last_step_without_persisting_model_image(
     assert not any(path.is_file() for path in tmp_path.rglob("*"))
 
 
-def test_action_retains_projection_not_selected_screenshot(tmp_path, monkeypatch):
-    selected = []
-    _, state, *_ = asyncio.run(
-        run(
-            tmp_path,
-            monkeypatch,
-            [complete()],
-            [b"A"],
-            on_select=lambda s: selected.append(s.current),
-        )
-    )
-    assert state.actions[0].before == selected[0]
-    assert "screenshot" not in state.actions[0].before.model_dump()
-
-
-def test_record_and_memory_use_the_base_action_name(tmp_path, monkeypatch):
+def test_record_and_memory_use_the_base_action_name():
     selected = call("bench__ping", text="ready")
-    result, state, _, _, selector = asyncio.run(
-        run(tmp_path, monkeypatch, [selected, complete()], [b"A", b"B"])
-    )
+    result, state, _, _, selector = asyncio.run(run([selected, complete()], [b"A", b"B"]))
     assert result.status.success
     record = state.actions[0]
     assert record.ok
     assert record.action.name == "bench.ping"
     assert record.action.arguments == {"text": "ready"}
-    assert record.action.scope == "extension"
+    assert record.action.scope == "tool"
 
     assert record.call_id == selected.tool_id
     (message,) = selector.history[-1]
@@ -390,35 +350,38 @@ def test_workflows_do_not_render_prompts():
     assert offenders == []
 
 
-def test_repair_keeps_same_observation_and_records_only_valid_calls(tmp_path, monkeypatch):
-    from mobilerun_agents.agent.events import Repaired
+@pytest.mark.parametrize("failure", ["tool-validation", "reply-parsing"])
+def test_repair_keeps_same_observation_and_records_only_valid_calls(failure):
+    from mobilerun_agents.errors.invalid_response import InvalidResponse
+    from mobilerun_agents.models.events import Repaired
 
-    result, state, events, phone, selector = asyncio.run(
-        run(tmp_path, monkeypatch, [call("unknown"), call("write", text=12), complete()], [b"A"])
+    rejected = (
+        [call("unknown"), call("write", text=12)]
+        if failure == "tool-validation"
+        else [InvalidResponse("Malformed model reply")]
     )
+    result, state, events, phone, selector = asyncio.run(run([*rejected, complete()], [b"A"]))
     assert result.status.success
     assert [record.action.name for record in state.actions] == ["complete"]
     assert phone.captures == 1
-    assert sum(1 for event in events if isinstance(event, Repaired)) == 2
-    assert [event.reason for event in events if isinstance(event, Repaired)] == selector.repairs[1:]
+    reasons = [event.reason for event in events if isinstance(event, Repaired)]
+    assert len(reasons) == len(rejected) and reasons == selector.repairs[1:]
+    if failure == "reply-parsing":
+        assert reasons == ["Malformed model reply"]
     assert selector.repairs[0] is None and state.repair is None
     assert all("Invalid arguments" not in message.content for message in selector.history[-1])
 
 
-def test_repair_budget_ends_without_saving_an_image(tmp_path, monkeypatch):
-    result, state, _, phone, selector = asyncio.run(
-        run(tmp_path, monkeypatch, [call("unknown")] * 4, [b"A"])
-    )
+def test_repair_budget_ends_without_saving_an_image(tmp_path):
+    result, state, _, phone, selector = asyncio.run(run([call("unknown")] * 4, [b"A"]))
     assert not result.status.success and result.status.reason == "repair_attempts"
     assert not state.actions and not list(tmp_path.rglob("*.png"))
     assert phone.captures == 1 and len(selector.history) == 4
 
 
 @pytest.mark.parametrize("exhausted", [False, True])
-def test_rejected_sensitive_selection_reuses_projection_during_repair(
-    tmp_path, monkeypatch, exhausted
-):
-    from mobilerun_agents.config.user_config import AgentConfig
+def test_rejected_sensitive_selection_reuses_projection_during_repair(tmp_path, exhausted):
+    from mobilerun_agents.models.config import AgentConfig
 
     marker = "FAKE_REPAIR_VALUE"
     cfg = AgentConfig()
@@ -429,8 +392,6 @@ def test_rejected_sensitive_selection_reuses_projection_during_repair(
     present = []
     result, state, *_ = asyncio.run(
         run(
-            tmp_path,
-            monkeypatch,
             choices,
             [b"A", b"B"],
             config=cfg,
@@ -443,112 +404,63 @@ def test_rejected_sensitive_selection_reuses_projection_during_repair(
     assert '"screenshot":' not in state.model_dump_json()
 
 
-def test_selector_parse_error_becomes_a_repair(tmp_path, monkeypatch):
-    from mobilerun_agents.agent.action_selector.llm.calls import InvalidResponse
-    from mobilerun_agents.agent.events import Repaired
-
-    result, _, events, phone, selector = asyncio.run(
-        run(tmp_path, monkeypatch, [InvalidResponse("Malformed model reply"), complete()], [b"A"])
-    )
-    assert result.status.success and phone.captures == 1
-    assert any(isinstance(event, Repaired) for event in events)
-    assert selector.repairs == [None, "Malformed model reply"]
-
-
-@pytest.mark.parametrize("record", [False, True])
-def test_acted_links_each_tool_to_its_committed_primitives(tmp_path, monkeypatch, record):
-    from mobilerun_agents.agent.events import Acted
-    from mobilerun_agents.config.user_config import AgentConfig
-
-    choices = [call("tap", x=1, y=2), call("tap_twice"), complete()]
-    result, _, events, *_ = asyncio.run(
-        run(
-            tmp_path,
-            monkeypatch,
-            choices,
-            [],
-            has_tree=True,
-            record=record,
-            config=AgentConfig(settle_delay=0),
-        )
-    )
-    assert result.status.success
-    assert [event.step_ids for event in events if isinstance(event, Acted)] == (
-        [[1], [2, 3], []] if record else [[], [], []]
-    )
-
-
-@pytest.mark.parametrize("record", [False, True])
-def test_sensitive_action_keeps_selection_payload(tmp_path, monkeypatch, record):
-    from mobilerun_agents.agent.events import Acted, Selected
+def test_sensitive_action_keeps_selection_payload(tmp_path):
+    from mobilerun_agents.models.events import Acted, Selected
 
     value = "fixture-sensitive-input"
     choices = [call("write_sensitive", text=value), complete()]
-    result, state, events, phone, selector = asyncio.run(
-        run(tmp_path, monkeypatch, choices, [b"before", b"live after"], record=record)
-    )
+    result, state, events, phone, selector = asyncio.run(run(choices, [b"before", b"live after"]))
     assert result.status.success and [name for name, *_ in phone.calls].count("input_text") == 1
     event = next(event for event in events if isinstance(event, Acted))
-    assert event.step_ids == ([1] if record else [])
     assert event.action.action.arguments == {"text": value}
     assert any(value in event.model_dump_json() for event in events if isinstance(event, Selected))
     assert value in state.model_dump_json()
-    if record:
-        [steps] = (tmp_path / "runs").glob("*/steps.jsonl")
-        assert value in steps.read_text()
     assert phone.captures == 2
     assert not list(tmp_path.rglob("*.png"))
     assert '"screenshot":' not in state.model_dump_json()
 
 
-def test_mailbox_output_is_ordinary_action_feedback(tmp_path, monkeypatch):
-    from mobilerun.core.extensions import Extension
+def test_mailbox_output_is_ordinary_action_feedback():
+    from mobilerun_core import Mailbox
 
-    from mobilerun_agents.agent.events import Acted
+    from mobilerun_agents.models.events import Acted
 
     code = "314159"
 
-    class Mail(Extension):
-        default_name = "email"
+    class Mail(Mailbox):
+        id = None
         address = None
 
-        @function
-        async def wait_for_code(self) -> str:
+        async def wait_for_otp(self, **kwargs) -> str:
             """Read the test code."""
             return code
 
     choices = [
-        call("email__wait_for_code"),
+        call("email__wait_for_otp"),
         call("type", text=code),
         call("complete", success=True, message=code),
     ]
     result, state, events, phone, selector = asyncio.run(
         run(
-            tmp_path,
-            monkeypatch,
             choices,
             [b"initial", b"before typing", b"live after typing"],
-            record=True,
             has_tree=True,
-            extensions=(Mail(),),
+            resources=(Mail(),),
         )
     )
 
     assert result.status.success and [name for name, *_ in phone.calls].count("input_text") == 1
     actions = [event for event in events if isinstance(event, Acted)]
-    assert [event.step_ids for event in actions] == [[1], [2], []]
     assert code in actions[0].action.model_dump_json()
     assert code in state.model_dump_json()
     assert code in repr([asdict(message) for message in selector.history[1]])
 
 
-def test_output_schema_is_validated_before_completing(tmp_path, monkeypatch):
-    from mobilerun_agents.agent.events import Finished
+def test_output_schema_is_validated_before_completing():
+    from mobilerun_agents.models.events import Finished
 
     result, state, events, *_ = asyncio.run(
         run(
-            tmp_path,
-            monkeypatch,
             [complete(output={"count": "1"}), complete(output={"count": 2})],
             [b"A", b"A"],
             output=Output,
@@ -562,20 +474,16 @@ def test_output_schema_is_validated_before_completing(tmp_path, monkeypatch):
     assert "outcome" not in finished.model_dump()
 
 
-def test_invalid_outputs_stop_at_the_validation_budget(tmp_path, monkeypatch):
+def test_invalid_outputs_stop_at_the_validation_budget():
     invalid = complete(output={"count": "FAKE_INVALID_OUTPUT_SECRET"})
-    result, state, *_ = asyncio.run(
-        run(tmp_path, monkeypatch, [invalid, invalid], [b"A", b"A"], output=Output)
-    )
+    result, state, *_ = asyncio.run(run([invalid, invalid], [b"A", b"A"], output=Output))
     assert not result.status.success and result.status.reason == "output_attempts"
     assert result.status.message == "count: Input should be a valid integer"
     assert [record.ok for record in state.actions] == [False, False]
 
 
-def test_completion_without_a_message_records_empty_feedback(tmp_path, monkeypatch):
-    result, state, *_ = asyncio.run(
-        run(tmp_path, monkeypatch, [call("complete", success=True, message=None)], [b"A"])
-    )
+def test_completion_without_a_message_records_empty_feedback():
+    result, state, *_ = asyncio.run(run([call("complete", success=True, message=None)], [b"A"]))
     assert result.status.success and result.status.message is None
     assert state.actions[0].summary == ""
 
@@ -621,8 +529,8 @@ def chat_selector(vision):
     return Chat()
 
 
-def test_empty_llm_response_repairs_on_same_observation(tmp_path, monkeypatch):
-    from mobilerun_agents.agent.events import Repaired
+def test_empty_llm_response_repairs_on_same_observation():
+    from mobilerun_agents.models.events import Repaired
 
     selector = chat_selector("off")
     selector.replies = iter(
@@ -632,9 +540,7 @@ def test_empty_llm_response_repairs_on_same_observation(tmp_path, monkeypatch):
             '<parameter name="message">done</parameter></invoke>',
         ]
     )
-    result, state, events, phone, _ = asyncio.run(
-        run(tmp_path, monkeypatch, [], [b"A"], selector=selector)
-    )
+    result, state, events, phone, _ = asyncio.run(run([], [b"A"], selector=selector))
     reason = "No tool selected; choose an available tool."
     assert result.status.success and phone.captures == 1 and len(selector.requests) == 2
     assert [event.reason for event in events if isinstance(event, Repaired)] == [reason]
@@ -644,9 +550,9 @@ def test_empty_llm_response_repairs_on_same_observation(tmp_path, monkeypatch):
     assert f"<repair>{reason}</repair>" in selector.requests[1][-1].content
 
 
-def test_workflow_commits_only_accepted_llm_turns(tmp_path, monkeypatch):
+def test_workflow_commits_only_accepted_llm_turns():
     from mobilerun_agents.agent.action_selector.llm.base import LLMSelector
-    from mobilerun_agents.config.user_config import AgentConfig
+    from mobilerun_agents.models.config import AgentConfig
 
     class Chat(LLMSelector):
         stored = []
@@ -672,8 +578,6 @@ def test_workflow_commits_only_accepted_llm_turns(tmp_path, monkeypatch):
     selector = Chat("off", AgentConfig(parallel_tools=True))
     result, _, _, _, _ = asyncio.run(
         run(
-            tmp_path,
-            monkeypatch,
             [],
             [],
             selector=selector,
@@ -687,10 +591,10 @@ def test_workflow_commits_only_accepted_llm_turns(tmp_path, monkeypatch):
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("oversize", [False, True])
-async def test_ollama_default_window_caps_accepted_chat_history(tmp_path, monkeypatch, oversize):
+async def test_ollama_default_window_caps_accepted_chat_history(oversize):
     from mobilerun_agents.agent.action_selector.llm.factory import build_llm
     from mobilerun_agents.agent.action_selector.llm.llama_index import LlamaIndexLLMSelector
-    from mobilerun_agents.config.user_config import MemoryConfig
+    from mobilerun_agents.models.config import MemoryConfig
 
     llm = await build_llm("ollama", "offline-fixture")
     assert llm.context_window == 32_768
@@ -721,7 +625,7 @@ async def test_ollama_default_window_caps_accepted_chat_history(tmp_path, monkey
             )
 
     selector = Chat(llm, vision="off")
-    result, _, _, _, _ = await run(tmp_path, monkeypatch, [], [], selector=selector)
+    result, _, _, _, _ = await run([], [], selector=selector)
     assert result.status.success
     assert selector.budgets == [0.7 * 24_576] * 3
     assert selector.history_sizes == [0, 0, 0 if oversize else 2]
@@ -731,9 +635,7 @@ async def test_ollama_default_window_caps_accepted_chat_history(tmp_path, monkey
 @pytest.mark.anyio
 @pytest.mark.parametrize("provider", ["openai_like", "openrouter", "grok", "gemini"])
 @pytest.mark.parametrize("explicit_window", [False, True])
-async def test_context_cap_distinguishes_explicit_window_from_fallback(
-    tmp_path, monkeypatch, provider, explicit_window
-):
+async def test_context_cap_distinguishes_explicit_window_from_fallback(provider, explicit_window):
     from mobilerun_agents.agent.action_selector.llm.factory import build_llm
     from mobilerun_agents.agent.action_selector.llm.llama_index import LlamaIndexLLMSelector
 
@@ -763,7 +665,7 @@ async def test_context_cap_distinguishes_explicit_window_from_fallback(
             )
 
     selector = Chat(llm, vision="off", supports_native=False)
-    result, _, _, _, _ = await run(tmp_path, monkeypatch, [], [], selector=selector)
+    result, _, _, _, _ = await run([], [], selector=selector)
     assert result.status.success
     expected = 2925 if explicit_window else 50_000
     assert selector.budgets[-1] == expected
@@ -771,14 +673,10 @@ async def test_context_cap_distinguishes_explicit_window_from_fallback(
 
 
 @pytest.mark.parametrize("vision,captures", [("off", 0), ("on", 2), ("only", 2)])
-def test_tree_screenshot_is_only_fetched_by_vision_selector(
-    tmp_path, monkeypatch, vision, captures
-):
+def test_tree_screenshot_is_only_fetched_by_vision_selector(vision, captures):
     images = [png("red"), png("blue")]
     selector = chat_selector(vision)
-    result, state, _, phone, _ = asyncio.run(
-        run(tmp_path, monkeypatch, [], images, selector=selector, has_tree=True)
-    )
+    result, state, _, phone, _ = asyncio.run(run([], images, selector=selector, has_tree=True))
     assert result.status.success
     assert phone.captures == captures
     assert selector.captures_at_entry == ([0, 1] if captures else [0, 0])
@@ -794,9 +692,7 @@ def test_tree_screenshot_is_only_fetched_by_vision_selector(
         ("first", False, "Previous action did not change the screen"),
     ],
 )
-def test_structural_screen_change_is_live_model_context(
-    tmp_path, monkeypatch, resource_id, changed, line
-):
+def test_structural_screen_change_is_live_model_context(monkeypatch, resource_id, changed, line):
     ids = iter(["first", resource_id])
 
     async def refresh(self, **options):
@@ -805,9 +701,7 @@ def test_structural_screen_change_is_live_model_context(
 
     monkeypatch.setattr(Phone, "get_ui_tree", refresh)
     selector = chat_selector("off")
-    result, state, _, phone, _ = asyncio.run(
-        run(tmp_path, monkeypatch, [], [], selector=selector, has_tree=True)
-    )
+    result, state, _, phone, _ = asyncio.run(run([], [], selector=selector, has_tree=True))
     assert result.status.success and state.actions[0].screen_changed is changed
     assert phone.captures == 0 and selector.captures_at_entry == [0, 0]
     assert not selector.requests[0][-1].content.startswith("Previous action")
@@ -824,14 +718,12 @@ def test_structural_screen_change_is_live_model_context(
         (NoFocusedInput("Focus an editable field"), "NoFocusedInput"),
     ],
 )
-def test_run_tool_feedback_only_exposes_value_safe_messages(tmp_path, monkeypatch, error, expected):
+def test_run_tool_feedback_only_exposes_value_safe_messages(error, expected):
     def fail():
         raise error
 
     _, state, _, _, selector = asyncio.run(
         run(
-            tmp_path,
-            monkeypatch,
             [call("write", text="hello"), complete()],
             [b"A", b"B"],
             on_write=fail,
@@ -842,10 +734,10 @@ def test_run_tool_feedback_only_exposes_value_safe_messages(tmp_path, monkeypatc
     assert f"ok=false: {expected}\n" in message.content
 
 
-def test_untracked_tool_exception_text_is_not_in_public_artifacts(tmp_path, monkeypatch, caplog):
-    from mobilerun_agents import AgentOperator, tool
-    from mobilerun_agents.config.loader import ConfigLoader
-    from mobilerun_agents.config.user_config import MobileConfig
+def test_untracked_tool_exception_text_is_not_logged(caplog):
+    from mobilerun_agents import LocalAgentOperator, tool
+    from mobilerun_agents.models.config import MobileConfig
+    from mobilerun_agents.storage.config_file import ConfigLoader
 
     marker = "FAKE_UNKNOWN_SDK_SECRET"
 
@@ -856,24 +748,19 @@ def test_untracked_tool_exception_text_is_not_in_public_artifacts(tmp_path, monk
 
     cfg = MobileConfig()
     cfg.tracing.enabled = False
-    monkeypatch.setenv("MOBILERUN_RUNS_DIR", str(tmp_path / "runs"))
-    monkeypatch.setenv("MOBILERUN_RUN_SCREEN_MODE", "none")
-    monkeypatch.setenv("MOBILERUN_MACRO_DIRECTORY", str(tmp_path / "macros"))
     caplog.set_level(logging.DEBUG, logger="mobilerun_agents.agent.logs.console")
     selector = Selector([call("lookup"), complete()], lambda state: None)
     with ConfigLoader.override(cfg):
-        result = asyncio.run(AgentOperator(selector, [lookup]).do(fake_device(), "fake"))
+        result = asyncio.run(LocalAgentOperator(selector, [lookup]).do(fake_device(), "fake"))
 
     assert result.success
-    [evidence] = (tmp_path / "runs").glob("*/agent.json")
-    assert "RuntimeError" in caplog.text and "lookup" in evidence.read_text()
-    assert marker not in caplog.text and marker not in evidence.read_text()
+    assert "RuntimeError" in caplog.text and marker not in caplog.text
 
 
-def test_rejected_output_is_not_echoed_in_public_answer(tmp_path, monkeypatch):
-    from mobilerun_agents import AgentOperator
-    from mobilerun_agents.config.loader import ConfigLoader
-    from mobilerun_agents.config.user_config import MobileConfig
+def test_rejected_output_is_not_echoed_in_public_answer():
+    from mobilerun_agents import LocalAgentOperator
+    from mobilerun_agents.models.config import MobileConfig
+    from mobilerun_agents.storage.config_file import ConfigLoader
 
     cfg = MobileConfig()
     cfg.agent.max_output_validation_attempts = 1
@@ -882,17 +769,15 @@ def test_rejected_output_is_not_echoed_in_public_answer(tmp_path, monkeypatch):
         [complete(output={"count": "FAKE_INVALID_OUTPUT_SECRET"})], lambda state: None
     )
     with ConfigLoader.override(cfg):
-        result = asyncio.run(
-            AgentOperator(selector, record=False).do(fake_device(), "fake", output=Output)
-        )
+        result = asyncio.run(LocalAgentOperator(selector).do(fake_device(), "fake", output=Output))
 
     assert not result.success and result.answer == "count: Input should be a valid integer"
 
 
 def test_rejected_output_mapping_key_is_kept_in_live_memory_but_not_feedback():
-    from mobilerun_agents import AgentOperator
-    from mobilerun_agents.config.loader import ConfigLoader
-    from mobilerun_agents.config.user_config import MobileConfig
+    from mobilerun_agents import LocalAgentOperator
+    from mobilerun_agents.models.config import MobileConfig
+    from mobilerun_agents.storage.config_file import ConfigLoader
 
     class Counts(BaseModel):
         counts: dict[str, int]
@@ -908,7 +793,7 @@ def test_rejected_output_mapping_key_is_kept_in_live_memory_but_not_feedback():
     selector = Selector([rejected, rejected], lambda _: None)
     with ConfigLoader.override(cfg):
         result = asyncio.run(
-            AgentOperator(selector, record=False).do(fake_device(), "fake", output=TypedOutput)
+            LocalAgentOperator(selector).do(fake_device(), "fake", output=TypedOutput)
         )
 
     assert not result.success
@@ -917,7 +802,7 @@ def test_rejected_output_mapping_key_is_kept_in_live_memory_but_not_feedback():
     assert marker in "\n".join(history)
 
 
-def test_rejected_custom_validator_exception_text_is_not_echoed(tmp_path, monkeypatch):
+def test_rejected_custom_validator_exception_text_is_not_echoed():
     class CustomOutput(BaseModel):
         count: str
 
@@ -928,18 +813,16 @@ def test_rejected_custom_validator_exception_text_is_not_echoed(tmp_path, monkey
 
     selected = complete(output={"count": "FAKE_CUSTOM_VALIDATOR_SECRET"})
     result, _, _, _, selector = asyncio.run(
-        run(tmp_path, monkeypatch, [selected, selected], [b"A", b"B"], output=CustomOutput)
+        run([selected, selected], [b"A", b"B"], output=CustomOutput)
     )
     assert not result.status.success
     (message,) = selector.history[-1]
     assert "ok=false: count: Value error\n" in message.content
 
 
-def test_decision_selector_captures_tree_and_reports_change_as_live_context(tmp_path, monkeypatch):
-    from mobilerun_agents.agent.action_selector.decision_model.base import (
-        Decision,
-        DecisionSelector,
-    )
+def test_decision_selector_captures_tree_and_reports_change_as_live_context():
+    from mobilerun_agents.agent.action_selector.decision_model.base import DecisionSelector
+    from mobilerun_agents.models.selection.decision import Decision
 
     class Model:
         max_options = None
@@ -961,7 +844,7 @@ def test_decision_selector_captures_tree_and_reports_change_as_live_context(tmp_
     model = Model()
     images = [png("red"), png("blue")]
     result, state, _, phone, _ = asyncio.run(
-        run(tmp_path, monkeypatch, [], images, selector=DecisionSelector(model), has_tree=True)
+        run([], images, selector=DecisionSelector(model), has_tree=True)
     )
     assert result.status.success and phone.captures == 2
     assert all(request.screenshot for request in model.requests)
@@ -975,11 +858,12 @@ def test_decision_selector_captures_tree_and_reports_change_as_live_context(tmp_
 async def test_reused_workflow_passes_the_current_registry():
     from mobilerun_agents.agent.action_selector.base import ActionSelector
     from mobilerun_agents.agent.tools.declarations.decorator import tool
-    from mobilerun_agents.agent.tools.registry import ToolRegistry
+    from mobilerun_agents.agent.tools.dispatcher import RunToolDispatcher
     from mobilerun_agents.agent.workflows.agent import AgentWorkflow
-    from mobilerun_agents.agent.workflows.core.snapshot import StepScreen
-    from mobilerun_agents.agent.workflows.resources import RunSession, run_resources
-    from mobilerun_agents.config.user_config import ToolsConfig
+    from mobilerun_agents.agent.workflows.core.snapshot.screen import StepScreen
+    from mobilerun_agents.models.config import ToolsConfig
+    from mobilerun_agents.models.workflows.session import RunSession
+    from mobilerun_agents.utils.workflows.resources import run_resources
 
     class Choose(ActionSelector):
         async def select(self, ctx, device, memory, registry):
@@ -1001,10 +885,8 @@ async def test_reused_workflow_passes_the_current_registry():
     async def resources(member):
 
         screen = StepScreen(ScreenProvider(phone))
-        registry = ToolRegistry.from_tools(phone, [member], ToolsConfig(), screen=screen)
-        return await run_resources(
-            RunSession(phone, screen, registry, None), Memory.from_defaults()
-        )
+        registry = RunToolDispatcher.from_tools(phone, [member], ToolsConfig(), screen=screen)
+        return await run_resources(RunSession(phone, screen, registry), Memory.from_defaults())
 
     manager = await resources(first)
     workflow = AgentWorkflow(Choose(), resource_manager=manager)
@@ -1018,16 +900,12 @@ async def test_reused_workflow_passes_the_current_registry():
     assert [record.action.name for record in state.actions] == ["second"]
 
 
-def test_image_is_not_persisted_during_dispatch_and_terminal_guard_does_not_save(
-    tmp_path, monkeypatch
-):
-    from mobilerun_agents.agent.events import Observed
+def test_image_is_not_persisted_during_dispatch_and_terminal_guard_does_not_save(tmp_path):
+    from mobilerun_agents.models.events import Observed
 
     files_during_write = []
     result, state, events, phone, _ = asyncio.run(
         run(
-            tmp_path,
-            monkeypatch,
             [call("write", text="hello")],
             [b"A", b"B"],
             on_write=lambda: files_during_write.append(list(tmp_path.rglob("*.png"))),
@@ -1044,11 +922,9 @@ def test_image_is_not_persisted_during_dispatch_and_terminal_guard_does_not_save
     assert [event.step for event in events if isinstance(event, Observed)] == [1]
 
 
-def test_unchanged_screen_warning_reaches_selector_before_terminal_message(tmp_path, monkeypatch):
+def test_unchanged_screen_warning_reaches_selector_before_terminal_message():
     result, _, _, _, selector = asyncio.run(
         run(
-            tmp_path,
-            monkeypatch,
             [call("write", text=str(step)) for step in range(5)],
             [],
             has_tree=True,
@@ -1060,13 +936,11 @@ def test_unchanged_screen_warning_reaches_selector_before_terminal_message(tmp_p
     assert result.status.message == "Stopped: screen unchanged for 5 steps."
 
 
-def test_parallel_taps_can_reach_stop_before_next_selector_turn(tmp_path, monkeypatch):
-    from mobilerun_agents.config.user_config import AgentConfig
+def test_parallel_taps_can_reach_stop_before_next_selector_turn():
+    from mobilerun_agents.models.config import AgentConfig
 
     result, state, _, _, selector = asyncio.run(
         run(
-            tmp_path,
-            monkeypatch,
             [[call("tap", x=1, y=2) for _ in range(5)]],
             [],
             has_tree=True,

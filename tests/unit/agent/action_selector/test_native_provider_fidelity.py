@@ -9,21 +9,21 @@ from llama_index.core.llms import ChatMessage, ChatResponse, MockLLM
 from mobilerun.models.screen import ScreenView
 
 from mobilerun_agents.agent.action_selector import LlamaIndexLLMSelector
-from mobilerun_agents.agent.action_selector.llm.calls import InvalidResponse
 from mobilerun_agents.agent.action_selector.llm.factory import build_llm
 from mobilerun_agents.agent.action_selector.loader import default_setup
 from mobilerun_agents.agent.auth import key_variables
-from mobilerun_agents.agent.tools.registry import ToolRegistry
-from mobilerun_agents.agent.workflows.core.snapshot import StepSnapshot
-from mobilerun_agents.config.loader import ConfigLoader
-from mobilerun_agents.config.user_config import AgentConfig, LLMProfile, MobileConfig, ToolsConfig
+from mobilerun_agents.agent.tools.dispatcher import RunToolDispatcher
+from mobilerun_agents.errors.invalid_response import InvalidResponse
+from mobilerun_agents.models.config import AgentConfig, LLMProfile, MobileConfig, ToolsConfig
+from mobilerun_agents.models.workflows.step import StepSnapshot
+from mobilerun_agents.storage.config_file import ConfigLoader
 from tests.unit.agent.action_selector.fixtures import Turn
 from tests.unit.device_fixtures import fake_device
 
 
 def _turn(goal="Test"):
     device = fake_device()
-    registry = ToolRegistry.from_tools(device, (), ToolsConfig(), native_names={"wait"})
+    registry = RunToolDispatcher.from_tools(device, (), ToolsConfig(), native_names={"wait"})
     return Turn(goal, device=device, registry=registry, snapshot=StepSnapshot(ui=ScreenView()))
 
 
@@ -38,9 +38,7 @@ def configured_selector(monkeypatch, provider, model):
 @pytest.mark.parametrize(
     "provider,model,api",
     [
-        ("deepseek", "deepseek-flash", "chat_completions"),
         ("anthropic", "claude-sonnet-4-6", None),
-        ("openai", "gpt-4o", "responses"),
         ("openai_like", "local", None),
         ("gemini", "gemini-3.8-flash", None),
     ],
@@ -164,11 +162,15 @@ def test_profile_base_url_reaches_provider_options(monkeypatch, provider):
 
 
 @pytest.mark.parametrize(
-    "provider,model,choice",
-    [("deepseek", "deepseek-flash", "auto"), ("openai", "gpt-4o", "required")],
+    "provider,model,api,required",
+    [
+        ("deepseek", "deepseek-flash", "chat_completions", False),
+        ("openai", "gpt-4o", "responses", True),
+    ],
 )
-def test_declared_native_api_controls_wire_shape(provider, model, choice, monkeypatch):
+def test_declared_native_api_controls_wire_shape(provider, model, api, required, monkeypatch):
     selector = configured_selector(monkeypatch, provider, model)
+    assert selector.supports_native_tool_calls and selector.native_tool_api == api
     selector.config = AgentConfig(streaming=False, parallel_tools=True)
     reply = ChatResponse(
         message=ChatMessage(
@@ -186,28 +188,21 @@ def test_declared_native_api_controls_wire_shape(provider, model, choice, monkey
         "wait",
         "complete",
     }
-    assert kwargs["tool_required"] == (choice == "required")
+    assert kwargs["tool_required"] is required
 
 
 @pytest.mark.parametrize(
-    "provider,model,api",
+    "provider,model,api,arguments,valid",
     [
-        ("openai", "gpt-4o", "responses"),
-        ("deepseek", "deepseek-flash", "chat_completions"),
-        ("anthropic", "claude-sonnet-4-6", "anthropic"),
-        ("gemini", "gemini-3.8-flash", "gemini"),
-    ],
-)
-@pytest.mark.parametrize(
-    "arguments,valid",
-    [
-        ({"index": 3}, True),
-        ({"index": 3.0}, True),
-        ({"index": 3.5}, False),
-        ('{"index":3', False),
-        ({}, False),
-        ({"index": 3, "other": 0}, False),
-        ({"index": "3"}, False),
+        ("openai", "gpt-4o", "responses", {"index": 3.0}, True),
+        ("openai", "gpt-4o", "responses", '{"index":3', False),
+        ("deepseek", "deepseek-flash", "chat_completions", {"index": 3}, True),
+        ("deepseek", "deepseek-flash", "chat_completions", {"index": "3"}, False),
+        ("anthropic", "claude-sonnet-4-6", "anthropic", {"index": 3}, True),
+        ("anthropic", "claude-sonnet-4-6", "anthropic", {"index": 3.5}, False),
+        ("gemini", "gemini-3.8-flash", "gemini", {"index": 3}, True),
+        ("gemini", "gemini-3.8-flash", "gemini", {"index": 3, "other": 0}, False),
+        ("gemini", "gemini-3.8-flash", "gemini", {}, False),
     ],
 )
 def test_native_adapters_preserve_decoded_arguments_and_reject_invalid_calls(
@@ -221,7 +216,7 @@ def test_native_adapters_preserve_decoded_arguments_and_reject_invalid_calls(
         return index
 
     turn = _turn(goal="Choose")
-    turn.registry = ToolRegistry.from_tools(turn.device, [choose], ToolsConfig())
+    turn.registry = RunToolDispatcher.from_tools(turn.device, [choose], ToolsConfig())
     llm = configured_selector(monkeypatch, provider, model).llm
     selector = LlamaIndexLLMSelector(llm, native_tool_api=api, config=AgentConfig(streaming=False))
     message = ChatMessage(

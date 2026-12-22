@@ -8,12 +8,12 @@ import pytest
 from mobilerun.core.screen import ScreenOptions, ScreenProvider
 from PIL import Image
 
-from mobilerun_agents.agent.action_selector.llm.image import ModelImage
-from mobilerun_agents.agent.action_selector.llm.models import Capabilities
 from mobilerun_agents.agent.action_selector.llm.resize import ModelResizePolicy
-from mobilerun_agents.agent.tools.registry import ToolRegistry
-from mobilerun_agents.agent.workflows.core.snapshot import StepScreen
-from mobilerun_agents.config.user_config import ToolsConfig
+from mobilerun_agents.agent.tools.dispatcher import RunToolDispatcher
+from mobilerun_agents.agent.workflows.core.snapshot.screen import StepScreen
+from mobilerun_agents.models.config import ToolsConfig
+from mobilerun_agents.models.selection.image import ModelImage
+from mobilerun_agents.models.selection.provider import Capabilities
 from tests.unit.device_fixtures import (
     FakeDriver,
     ScriptedStateProvider,
@@ -55,7 +55,7 @@ def test_ios_projects_pixels_but_dispatches_points():
             image = ModelImage.from_screen(live, limits)
             assert live.ui.geometry.from_device(220, 478) == (330, 717)
             x, y = image.geometry.to_device(330, 717)
-            registry = ToolRegistry.from_tools(
+            registry = RunToolDispatcher.from_tools(
                 device, (), ToolsConfig(), screen=screen, native_names={"tap"}
             )
             result = await execute_tool(device_turn(device, snapshot, registry), "tap", x=x, y=y)

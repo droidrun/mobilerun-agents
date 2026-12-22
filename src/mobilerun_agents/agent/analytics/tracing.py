@@ -7,7 +7,7 @@ from contextlib import AsyncExitStack, asynccontextmanager
 from opentelemetry.context import Context, attach, detach
 from opentelemetry.trace import get_current_span
 
-from mobilerun_agents.config.user_config import TracingConfig
+from mobilerun_agents.models.config import TracingConfig
 
 from .traces.pipeline import TracePipeline
 from .traces.run import RunTrace

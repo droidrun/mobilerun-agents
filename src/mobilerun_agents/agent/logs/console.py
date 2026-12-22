@@ -1,21 +1,19 @@
 """Render workflow events at the console boundary."""
 
 import logging
-from pathlib import Path
 
 from workflows.events import Event
 
-from mobilerun_agents.agent.events import (
+from mobilerun_agents.models.events import (
     Acted,
     Detail,
     Finished,
+    MemoryDetail,
     Observed,
     Repaired,
     Selected,
     Subgoal,
 )
-
-from .memory import MemoryDetail
 
 _log = logging.getLogger(__name__)
 
@@ -97,9 +95,7 @@ class ConsoleLog:
     def subgoal_finished(self, success: bool, message: str) -> None:
         _log.info("%s subgoal: %s", "✓" if success else "✗", self._line(message))
 
-    def finish(
-        self, success: bool, message: str, steps: int | Finished, folder: Path | None = None
-    ) -> None:
+    def finish(self, success: bool, message: str, steps: int | Finished) -> None:
         breakdown = ""
         match steps:
             case Finished(steps=count, budget=budget, planner_turns=turn) if (
@@ -112,12 +108,11 @@ class ConsoleLog:
                 step_count = str(count)
                 unit = "step" if count == 1 else "steps"
         _log.info(
-            "%s %s (%s %s%s%s)",
+            "%s %s (%s %s%s)",
             "✓" if success else "✗",
             self._line(message),
             step_count,
             unit,
             breakdown,
-            f" · {self._line(str(folder))}" if folder else "",
             extra={"agent_result": True},
         )

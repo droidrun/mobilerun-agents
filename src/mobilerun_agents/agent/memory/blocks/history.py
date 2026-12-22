@@ -3,12 +3,13 @@ import json
 from llama_index.core.utils import get_tokenizer
 from pydantic import Field
 
-from mobilerun_agents.agent.workflows.core.state import ActionRecord, AgentState
-from mobilerun_agents.agent.workflows.core.utils.targets.labels import target
-from mobilerun_agents.config.prompts import render_prompt
-from mobilerun_agents.config.user_config import AgentConfig
+from mobilerun_agents.config.settings import SCREEN_CHANGE
+from mobilerun_agents.models.config import AgentConfig
+from mobilerun_agents.models.workflows.state import ActionRecord, AgentState
+from mobilerun_agents.utils.progress.rendering import render_progress
+from mobilerun_agents.utils.prompts.rendering import render_prompt
+from mobilerun_agents.utils.screen.targets import target
 
-from ..utils.rendering.progress import SCREEN_CHANGE, render_progress
 from . import StateBlock
 
 

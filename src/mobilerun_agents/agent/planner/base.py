@@ -4,13 +4,13 @@ from abc import ABC, abstractmethod
 from collections.abc import Collection
 
 from mobilerun.core.screen import ScreenSnapshot
-from mobilerun.models.context import JSONValue
+from pydantic import JsonValue
 
-from mobilerun_agents.agent.models.plan import Finish, Plan
-from mobilerun_agents.agent.models.selection import SelectedCall
-from mobilerun_agents.agent.models.turn import PromptMemory, TurnContext
-from mobilerun_agents.agent.tools.registry import ToolRegistry
-from mobilerun_agents.agent.workflows.core.state import PlanningState
+from mobilerun_agents.agent.tools.dispatcher import RunToolDispatcher
+from mobilerun_agents.models.agent.plan import Finish, Plan
+from mobilerun_agents.models.agent.selection import SelectedCall
+from mobilerun_agents.models.agent.turn import PromptMemory, TurnContext
+from mobilerun_agents.models.workflows.state import PlanningState
 
 
 def remaining_steps(state: PlanningState) -> int:
@@ -32,14 +32,14 @@ class Planner(ABC):
         return self
 
     def with_tools(
-        self, registry: ToolRegistry, *, exclude: Collection[str], feedback: str | None
+        self, registry: RunToolDispatcher, *, exclude: Collection[str], feedback: str | None
     ) -> "Planner":
         """Bind optional memory tools and the previous tool result for one turn."""
         return self
 
     def bind(
         self,
-        output_schema: dict[str, JSONValue] | None,
+        output_schema: dict[str, JsonValue] | None,
         repair: str | None,
     ) -> "Planner":
         """Bind optional prompt inputs for a turn; custom planners can just read the context."""

@@ -9,7 +9,7 @@ from opentelemetry.trace import StatusCode
 
 from mobilerun_agents.agent.analytics import tracing
 from mobilerun_agents.agent.analytics.traces.pipeline import TracePipeline
-from mobilerun_agents.config.user_config import TracingConfig
+from mobilerun_agents.models.config import TracingConfig
 
 
 @pytest.mark.parametrize("interruption", [asyncio.CancelledError, KeyboardInterrupt])

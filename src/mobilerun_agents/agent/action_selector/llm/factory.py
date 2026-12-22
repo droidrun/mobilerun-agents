@@ -15,10 +15,9 @@ from pydantic import PositiveFloat, SecretStr, TypeAdapter
 
 from mobilerun_agents.agent.auth import key_variables, resolve
 from mobilerun_agents.errors import UnknownModel
+from mobilerun_agents.models.selection.provider import Capabilities
 
-from .models import MODELS as MODELS
-from .models import Capabilities as Capabilities
-from .models import ModelEntry as ModelEntry
+from .models import MODELS
 
 
 def capabilities(provider: str | None, model: str) -> Capabilities:

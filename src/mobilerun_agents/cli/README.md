@@ -7,16 +7,15 @@
 **Contents:**
 
 - `__init__.py` — Package marker.
-- [`agent/`](agent/README.md) — Provider credentials, named model profiles and setups, runs and cloud tasks.
-- [`macro_agent/`](macro_agent/README.md) — Macro replay with agent handoff.
+- [`agent/`](agent/README.md) — Hosted runs and task history, local runs and setup, and plugin checks.
 
 **Examples:**
 
 ```sh
 mobilerun agent profiles add local --provider ollama --model llama3.2:3b
-mobilerun agent run "Open Settings" emulator-5554 --steps 10
-mobilerun macro list
-mobilerun macro-agent replay my-macro emulator-5554
+mobilerun agent run "Open Settings" emulator-5554 --local --steps 10
+mobilerun agent run "Open Settings" --device PHONE_ID --yes  # cloud task credits
+mobilerun agent status TASK_ID
 ```
 
 Agent runs may incur LLM charges. Cloud tasks and devices cost money.

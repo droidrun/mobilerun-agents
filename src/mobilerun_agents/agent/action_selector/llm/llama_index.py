@@ -12,12 +12,16 @@ from llama_index.llms.openai_like import OpenAILike, OpenAILikeResponses
 from mobilerun_core import Action
 
 from mobilerun_agents.agent.action_selector.llm.base import LLMSelector
-from mobilerun_agents.config.user_config import AgentConfig, Vision
+from mobilerun_agents.models.config import AgentConfig, Vision
+from mobilerun_agents.models.selection.provider import Capabilities, NativeToolAPI
+from mobilerun_agents.models.selection.tool_calls import (
+    ToolCall,
+    ToolCallParseResult,
+    ToolCallParseStatus,
+)
 
 from .calls import achat
 from .factory import adapter_capabilities
-from .models import Capabilities, NativeToolAPI
-from .parsing import ToolCall, ToolCallParseResult, ToolCallParseStatus
 
 
 class LlamaIndexLLMSelector(LLMSelector):

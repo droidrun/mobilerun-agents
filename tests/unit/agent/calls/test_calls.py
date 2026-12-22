@@ -9,10 +9,10 @@ from openai.types import CompletionUsage
 from openai.types.completion_usage import CompletionTokensDetails
 
 from mobilerun_agents.agent.action_selector.llm.calls import (
-    InvalidResponse,
     achat,
     usage_from_response,
 )
+from mobilerun_agents.errors.invalid_response import InvalidResponse
 
 
 @pytest.fixture(autouse=True)
@@ -122,7 +122,7 @@ def test_deadline_cancels_stalled_call(stage):
         llm.astream_chat.side_effect = None
         llm.astream_chat.return_value = chunks()
     with pytest.raises(TimeoutError):
-        asyncio.run(achat(llm, [], timeout=0.01, stream=stage != "chat"))
+        asyncio.run(achat(llm, [], timeout=0, stream=stage != "chat"))
 
 
 def test_textless_tool_requires_offered_tools():

@@ -1,20 +1,11 @@
 import os
-from dataclasses import dataclass, field
 
-from mobilerun.errors import CredentialNotFoundError
 from pydantic import SecretStr
 
+from mobilerun_agents.errors.credential_missing import CredentialMissing
+from mobilerun_agents.models.auth.credential import Credential
+
 from . import store
-
-
-class CredentialMissing(CredentialNotFoundError):
-    """No usable agent credential was supplied or saved."""
-
-
-@dataclass(frozen=True)
-class Credential:
-    provider: str
-    api_key: SecretStr = field(repr=False)
 
 
 def key_variables(provider: str) -> tuple[str, ...]:

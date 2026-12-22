@@ -4,10 +4,10 @@ from collections.abc import Sequence
 from uuid import UUID, uuid4
 
 from mobilerun.core.screen import ScreenProvider, ScreenSnapshot
-from mobilerun.models.context import ContextItem
 from mobilerun_core import UnsupportedOperation
 
-from .step import StepSnapshot
+from mobilerun_agents.models.agent.context import ContextItem
+from mobilerun_agents.models.workflows.step import StepSnapshot
 
 
 class StepScreen:

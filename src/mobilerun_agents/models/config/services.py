@@ -1,0 +1,13 @@
+from pydantic import Field, SecretStr
+
+from .section import Section
+
+
+class TracingConfig(Section):
+    enabled: bool = False
+    provider: str = "phoenix"
+    langfuse_secret_key: SecretStr | None = Field(default=None, repr=False, exclude=True)
+    langfuse_public_key: SecretStr | None = Field(default=None, repr=False, exclude=True)
+    langfuse_host: str = ""
+    langfuse_user_id: str = "anonymous"
+    langfuse_session_id: str = ""

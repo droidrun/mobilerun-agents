@@ -1,4 +1,4 @@
-from mobilerun_agents.agent.tools.helpers import element_targets
+from mobilerun_agents.agent.tools.helpers.elements import element_targets
 from tests.unit.screen_fixtures import screen_view
 
 

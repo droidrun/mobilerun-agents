@@ -2,8 +2,8 @@ import inspect
 from typing import get_type_hints
 
 from mobilerun_agents.agent.action_selector import base
-from mobilerun_agents.agent.models.selection import SelectedCall, Selection
 from mobilerun_agents.agent.planner import Planner
+from mobilerun_agents.models.agent.selection import SelectedCall, Selection
 
 
 def test_selector_accepts_context_device_memory_and_registry():

@@ -7,16 +7,17 @@
 **Contents:**
 
 - `__init__.py` — package entry.
+- `adapters/` — Provider wrappers disable nested SDK retries.
 - `base.py` — `LLMSelector` chat and selection pipeline. If the model image uses a different size or coordinate space, the selector keeps the tree and its indices but omits the mismatched bounds.
 - `calls.py` — bounded calls, response validation and usage.
 - `factory.py` — build an LLM and resolve its capabilities.
-- `image.py` — prepare the model’s image and its `ModelGeometry` without modifying the observation.
+- [Selection models](../../../models/selection/README.md) — model image and geometry, capability records, and parsed calls.
 - `llama_index.py` — `LlamaIndexLLMSelector` transport adapter.
 - `memory.py` — adapt run memory and commit accepted text-only chat turns.
-- `models.py` — supported adapter and grounding metadata.
+- `models.py` — supported adapter catalog.
 - `parsing.py` — parse XML/native calls and coerce wire arguments against the selected action’s schema. Parsing alone leaves argument values unchanged.
 - `resize.py` — size images to the configured chat model’s limits.
-- Prompt-message conversion for the LlamaIndex transport is shared with the planner in [`agent/utils/llama_index/messages.py`](../../utils/llama_index/messages.py).
+- Prompt-message conversion for the LlamaIndex transport is shared with the planner in [`utils/llama_index/messages.py`](../../../utils/llama_index/messages.py).
 
 **Examples:** `llm = await build_llm("openai", "gpt-4.1-mini")` (from `.factory`); `LlamaIndexLLMSelector(llm)` uses it for selection. Native chat passes LlamaIndex tools to the provider adapter. For an explicitly native Anthropic or Gemini adapter, use `supports_native=True`. Their adapters extract tool calls; OpenAI paths keep the strict parser because partial JSON is not an executable action. XML models read the same tool metadata.
 

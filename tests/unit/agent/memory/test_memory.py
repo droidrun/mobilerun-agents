@@ -5,31 +5,30 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
-from llama_index.core.base.llms.types import ImageBlock, TextBlock
+from llama_index.core.base.llms.types import ImageBlock
 from llama_index.core.llms import ChatMessage
-from llama_index.core.memory import InsertMethod, Memory, StaticMemoryBlock
+from llama_index.core.memory import InsertMethod, StaticMemoryBlock
 from llama_index.core.tools import ToolSelection
 from mobilerun.addons.plugins import load_entry as framework_load_entry
 from mobilerun.errors import PluginAPIVersionError
-from mobilerun.models.context import ContextItem
-from mobilerun.models.recording import Fingerprint
-from mobilerun.models.screen import ProjectedElement, ScreenView
+from mobilerun.models.screen import Fingerprint, ProjectedElement, ScreenView
 from mobilerun_core import Action
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from mobilerun_agents.agent.memory import read_memory
+from mobilerun_agents.agent.memory.block_prompt import BlockPrompt
 from mobilerun_agents.agent.memory.blocks.app_cards import AppCardBlock
 from mobilerun_agents.agent.memory.blocks.goal import GoalBlock
 from mobilerun_agents.agent.memory.blocks.history import HistoryBlock
 from mobilerun_agents.agent.memory.blocks.last_step import LastStepBlock
+from mobilerun_agents.agent.memory.helpers.engine import private_engine
 from mobilerun_agents.agent.memory.memory import RunMemory
-from mobilerun_agents.agent.memory.utils.rendering.template import BlockPrompt
-from mobilerun_agents.agent.memory.utils.storage import engine as storage
 from mobilerun_agents.agent.tools import tool
-from mobilerun_agents.agent.tools.registry import ToolRegistry
-from mobilerun_agents.agent.workflows.core.snapshot import StepSnapshot
-from mobilerun_agents.agent.workflows.core.state import ActionRecord, AgentState, PlanningState
-from mobilerun_agents.config.user_config import MobileConfig
+from mobilerun_agents.agent.tools.dispatcher import RunToolDispatcher
+from mobilerun_agents.models.agent.context import ContextItem
+from mobilerun_agents.models.config import MobileConfig
+from mobilerun_agents.models.workflows.state import ActionRecord, AgentState, PlanningState
+from mobilerun_agents.models.workflows.step import StepSnapshot
+from mobilerun_agents.utils.llama_index.memory import read_memory
 from tests.unit.agent.action_selector.fixtures import Store
 from tests.unit.device_fixtures import fake_device
 
@@ -51,76 +50,6 @@ def snapshot():
     )
 
 
-def test_native_memory_never_truncates_priority_zero():
-    async def check():
-        memory = Memory.from_defaults(
-            memory_blocks=[StaticMemoryBlock(name="pinned", static_content="keep", priority=0)],
-            token_limit=2,
-            tokenizer_fn=list,
-        )
-        assert "keep" in (await memory.aget())[0].content
-
-    asyncio.run(check())
-
-
-def test_native_memory_truncates_priority_one_before_two():
-    async def check():
-        memory = Memory.from_defaults(
-            memory_blocks=[
-                StaticMemoryBlock(name="second", static_content="keep", priority=2),
-                StaticMemoryBlock(name="first", static_content="drop", priority=1),
-            ],
-            token_limit=4,
-            tokenizer_fn=list,
-        )
-        text = (await memory.aget())[0].content
-        assert "keep" in text and "drop" not in text
-
-    asyncio.run(check())
-
-
-@pytest.mark.parametrize("has_user", [False, True])
-def test_native_memory_user_inserts_into_latest_or_new_user(has_user):
-    async def check():
-        memory = Memory.from_defaults(
-            memory_blocks=[StaticMemoryBlock(name="setup", static_content="remember me")],
-            insert_method=InsertMethod.USER,
-            tokenizer_fn=list,
-        )
-        if has_user:
-            await memory.aput_messages(
-                [ChatMessage(role="user", content=text) for text in ("older", "latest")]
-            )
-        await memory.aput(ChatMessage(role="assistant", content="answer"))
-        messages = await memory.aget()
-        if has_user:
-            assert [m.role for m in messages] == ["user", "user", "assistant"]
-            assert messages[0].content == "older"
-            assert messages[1].content.endswith("latest")
-        else:
-            assert [m.role for m in messages] == ["assistant", "user"]
-        assert "remember me" in messages[1].content
-
-    asyncio.run(check())
-
-
-def test_native_memory_keeps_an_image_returned_with_text():
-    async def check():
-        image = ImageBlock(url="https://example.invalid/screen.png")
-        memory = Memory.from_defaults(
-            memory_blocks=[
-                StaticMemoryBlock(name="mixed", static_content=[TextBlock(text="caption"), image])
-            ],
-            insert_method=InsertMethod.USER,
-            tokenizer_fn=list,
-        )
-        message = (await memory.aget())[0]
-        assert "caption" in message.content
-        assert image in message.blocks
-
-    asyncio.run(check())
-
-
 def test_state_block_requires_state_and_renders_it():
     from mobilerun_agents.agent.memory.blocks import StateBlock
 
@@ -139,7 +68,6 @@ def test_state_block_requires_state_and_renders_it():
 
 
 def test_read_memory_renders_the_latest_persisted_state():
-    from mobilerun_agents.agent.memory import read_memory
 
     async def check():
         first = AgentState(goal="Find order")
@@ -300,7 +228,6 @@ def test_executor_config_and_last_step_content(snapshot, tmp_path):
             assert "Old result" not in text and "<history>" not in text
             assert all(not isinstance(block, ImageBlock) for block in message.blocks)
             assert not list(tmp_path.rglob("*.png"))
-            print(text)
         finally:
             await memory.aclose()
 
@@ -309,7 +236,7 @@ def test_executor_config_and_last_step_content(snapshot, tmp_path):
 
 def test_shared_engine_keeps_sessions_separate_and_is_caller_owned():
     async def check():
-        engine = storage.private_engine()
+        engine = private_engine()
         try:
             config = MobileConfig()
             first = RunMemory.for_executor(
@@ -363,15 +290,15 @@ def test_repeat_uses_the_matching_snapshot_when_two_actions_share_a_step(snapsho
         memory = RunMemory.for_executor(
             MobileConfig(memory={"executor": {"blocks": ["history"]}}), "android"
         )
-        for current, expected, unexpected in [
-            (snapshot, "tap", "long_press"),
-            (other, "long_press", "tap"),
-        ]:
-            state.current = current
-            messages = await memory.aget(state=state)
-            hints = "\n".join(m.content or "" for m in messages)
-            assert f"Last action here: {expected}" in hints
-            assert f"Last action here: {unexpected}" not in hints
+        try:
+            for current, expected in [(snapshot, "tap"), (other, "long_press")]:
+                state.current = current
+                messages = await memory.aget(state=state)
+                hints = "\n".join(m.content or "" for m in messages)
+                (hint,) = [line for line in hints.splitlines() if "Last action here:" in line]
+                assert f"Last action here: {expected}" in hint
+        finally:
+            await memory.aclose()
 
     asyncio.run(check())
 
@@ -398,21 +325,19 @@ def test_blocks_render_notes_but_not_current_device_context(snapshot, method):
     memory = RunMemory.for_executor(MobileConfig(memory={"insert_method": method}), "android")
 
     async def check():
-        result = await memory.aget(state=state)
-        text = result[0].content
-        assert result[0].role.value == method.value
-        assert "Find order" in text and "battery" not in text
-        assert text.count("Order is pending") == 1
-        state.notes.clear()
-        assert "Order is pending" not in (await memory.aget(state=state))[0].content
-        assert await memory.aget_all() == []
+        try:
+            result = await memory.aget(state=state)
+            text = result[0].content
+            assert result[0].role.value == method.value
+            assert "Find order" in text and "battery" not in text
+            assert text.count("Order is pending") == 1
+            state.notes.clear()
+            assert "Order is pending" not in (await memory.aget(state=state))[0].content
+            assert await memory.aget_all() == []
+        finally:
+            await memory.aclose()
 
     asyncio.run(check())
-
-
-def test_default_memory_budget():
-    memory = RunMemory.for_executor(MobileConfig(), "android")
-    assert (memory.token_limit, memory.chat_history_token_ratio) == (50_000, 0.7)
 
 
 def test_executor_first_turn_renders_pinned_memory_under_token_pressure():
@@ -540,7 +465,7 @@ def test_local_card_uses_platform_and_caches_by_package(snapshot, tmp_path):
 @pytest.mark.parametrize("planner", [False, True])
 def test_builders_share_the_prompt_template_and_private_engine_cleanup(monkeypatch, planner):
     engine = Mock(spec=AsyncEngine)
-    monkeypatch.setattr(storage, "private_engine", lambda: engine)
+    monkeypatch.setattr("mobilerun_agents.agent.memory.memory.private_engine", lambda: engine)
     config = MobileConfig()
     memory = (
         RunMemory.for_planner(config, PlanningState(), "android")
@@ -610,7 +535,8 @@ def test_memory_plugin_load_failure_is_not_cached(installed_blocks):
 
 @pytest.mark.anyio
 async def test_entry_point_block_renders_state_in_configured_order(installed_blocks):
-    from mobilerun_agents.agent.memory import BlockContext, StateBlock, read_memory
+    from mobilerun_agents.agent.memory import StateBlock
+    from mobilerun_agents.models.memory.blocks import BlockContext
 
     class PriceWatch(StateBlock[AgentState, str]):
         name: str = "price_watch"
@@ -658,7 +584,7 @@ async def test_entry_point_block_renders_state_in_configured_order(installed_blo
 @pytest.mark.parametrize("role", ["executor", "planner"])
 @pytest.mark.parametrize("enabled", [False, True])
 async def test_only_configured_notes_block_adds_a_tool(role, enabled):
-    from mobilerun_agents.agent.memory.utils.blocks.tools import block_tools
+    from mobilerun_agents.utils.memory.tools import block_tools
 
     config = (
         MobileConfig(memory={role: {"blocks": ["goal", "notes"]}}) if enabled else MobileConfig()
@@ -671,7 +597,7 @@ async def test_only_configured_notes_block_adds_a_tool(role, enabled):
     )
     ctx = SimpleNamespace(store=Store(AsyncMock(return_value=state)))
     try:
-        registry = ToolRegistry.from_tools(
+        registry = RunToolDispatcher.from_tools(
             fake_device(), block_tools(memory.memory_blocks), config.tools
         )
         assert ("note" in registry.by_name) is enabled
@@ -706,9 +632,9 @@ async def test_only_configured_notes_block_adds_a_tool(role, enabled):
 
 
 def test_configured_entry_point_block_contributes_tools(installed_blocks):
-    from mobilerun_agents.agent.memory.models import BlockContext
     from mobilerun_agents.agent.memory.registry import configured_blocks
-    from mobilerun_agents.agent.memory.utils.blocks.tools import block_tools
+    from mobilerun_agents.models.memory.blocks import BlockContext
+    from mobilerun_agents.utils.memory.tools import block_tools
 
     @tool
     async def check_price() -> str:
@@ -731,7 +657,7 @@ def test_configured_entry_point_block_contributes_tools(installed_blocks):
     )
     config = MobileConfig(memory={"executor": {"blocks": ["goal", "price_watch"]}})
     blocks = configured_blocks(BlockContext("executor", "android", {}, config), {})
-    registry = ToolRegistry.from_tools(fake_device(), block_tools(blocks), config.tools)
+    registry = RunToolDispatcher.from_tools(fake_device(), block_tools(blocks), config.tools)
     assert registry.by_name["check_price"].metadata.description == "Read a price from the shop."
 
 

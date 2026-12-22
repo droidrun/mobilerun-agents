@@ -13,13 +13,15 @@ The planner and decision selector do not store chat history.
 
 **Contents:**
 
-- `__init__.py` — exports `StateBlock`, `BlockContext`, `BlockFactory`, and `read_memory`.
+- `__init__.py` — exports `StateBlock`.
+- `block_prompt.py` — formats blocks and retains supported media.
+- `connection.py` — marks the memory connection worker for log filtering.
+- [Memory models](../../models/memory/README.md) — extension contracts and built-in block options.
 - `memory.py` — `RunMemory` owns memory construction and cleanup for both roles.
-- `models.py` — the memory plugin input and factory contract.
-- `options.py` — typed options for built-in blocks.
 - `registry.py` — builds named blocks from built-in, installed, and operator-supplied factories.
 - `blocks/` — run-state block base and context blocks.
-- [`utils/`](utils/README.md) — block construction, rendering, and private SQLite storage.
+- [`helpers/`](helpers/README.md) — built-in block construction and private SQLite storage.
+- [Shared memory reads](../../utils/llama_index/README.md) and [memory utilities](../../utils/memory/README.md).
 
 **Examples:** Read workflow memory with `await read_memory(memory, ctx)`. It loads the latest
 `AgentState` or `PlanningState` with `await ctx.store.get_state()` and passes it to
@@ -100,7 +102,7 @@ memory:
 ```
 
 For code-only registration, pass `memory_blocks={"price_watch": price_watch}`
-to `AgentOperator` or `PlanningOperator`, and enable it using the same config.
+to `LocalAgentOperator` or `PlanningOperator`, and enable it using the same config.
 The mapping applies only to that operator's runs, including planning children.
 Names cannot shadow built-ins or installed entry points.
 

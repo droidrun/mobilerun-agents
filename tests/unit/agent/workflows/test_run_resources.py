@@ -5,16 +5,18 @@ from workflows import Workflow, step
 from workflows.events import Event, StartEvent, StopEvent
 
 from mobilerun_agents.agent.memory.memory import RunMemory
-from mobilerun_agents.agent.tools.registry import ToolRegistry
-from mobilerun_agents.agent.workflows.core.snapshot import StepScreen
-from mobilerun_agents.agent.workflows.resources import (
+from mobilerun_agents.agent.tools.dispatcher import RunToolDispatcher
+from mobilerun_agents.agent.workflows.core.snapshot.screen import StepScreen
+from mobilerun_agents.models.config import MobileConfig
+from mobilerun_agents.models.workflows.resources import (
     DeviceResource,
     MemoryResource,
-    RunSession,
     SessionResource,
+)
+from mobilerun_agents.models.workflows.session import RunSession
+from mobilerun_agents.utils.workflows.resources import (
     run_resources,
 )
-from mobilerun_agents.config.user_config import MobileConfig
 from tests.unit.device_fixtures import fake_device
 
 
@@ -52,8 +54,8 @@ def test_prebuilt_resources_are_injected_per_workflow_and_child():
         child = RunMemory.for_executor(MobileConfig(), "android")
 
         screen = StepScreen(ScreenProvider(device))
-        registry = ToolRegistry.from_tools(device, (), MobileConfig().tools, screen=screen)
-        session = RunSession(device, screen, registry, None)
+        registry = RunToolDispatcher.from_tools(device, (), MobileConfig().tools, screen=screen)
+        session = RunSession(device, screen, registry)
         parent_flow = Probe(resource_manager=await run_resources(session, first))
         child_flow = Probe(resource_manager=await run_resources(session, child))
         assert await asyncio.gather(parent_flow.run(), child_flow.run()) == [

@@ -2,11 +2,12 @@ import pytest
 from mobilerun_core import Action
 
 from mobilerun_agents.agent.progress.guard import check
-from mobilerun_agents.agent.workflows.core.snapshot import StepSnapshot
-from mobilerun_agents.agent.workflows.core.state import ActionRecord, AgentState
-from mobilerun_agents.agent.workflows.core.utils.targets.elements import element_at, element_label
-from mobilerun_agents.agent.workflows.core.utils.targets.labels import target
-from mobilerun_agents.config.user_config import AgentConfig
+from mobilerun_agents.models.config import AgentConfig
+from mobilerun_agents.models.workflows.action_target import ActionTarget
+from mobilerun_agents.models.workflows.state import ActionRecord, AgentState
+from mobilerun_agents.models.workflows.step import StepSnapshot
+from mobilerun_agents.utils.screen.elements import element_label
+from mobilerun_agents.utils.screen.targets import target
 from tests.unit.screen_fixtures import projected_element, screen_view
 
 
@@ -96,7 +97,9 @@ def test_point_targets_unique_visible_control(hidden):
     else:
         elements = [small, foreground]
     ui = screen_view(elements=tuple(elements), input_size=(100, 100))
-    assert element_at(ui, (15, 15)) == (projected_element(foreground) if hidden else None)
+    hit = ActionTarget.resolve("tap", {"x": 15, "y": 15}, ui)
+    assert hit is not None
+    assert hit.node == (projected_element(foreground) if hidden else None)
 
 
 def record(ui, step, name, **args):
@@ -128,12 +131,12 @@ def test_ios_projected_siblings_without_draw_order_use_grid_but_children_take_pr
         "rect": "0,0,100,100",
     }
     ui = screen_view(elements=(button, container), input_size=(100, 100))
-    assert element_at(ui, (30, 30)) is None
     assert target(record(ui, 1, "tap", x=30, y=30)) == "(30, 30)"
     calls = [record(ui, step, "tap", x=x, y=30) for step, x in enumerate(range(30, 35))]
     stopped = check(AgentState(actions=calls), AgentConfig())
     assert stopped is not None and stopped.reason == "stuck"
     child = projected_element(button, parent_index=1)
-    assert (
-        element_at(screen_view(elements=(projected_element(container), child)), (30, 30)) == child
+    hit = ActionTarget.resolve(
+        "tap", {"x": 30, "y": 30}, screen_view(elements=(projected_element(container), child))
     )
+    assert hit is not None and hit.node == child

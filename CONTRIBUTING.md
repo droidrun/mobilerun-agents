@@ -13,9 +13,9 @@ git diff --check
 
 uv lock --check
 uv build
-uv build --wheel --out-dir .build/sdist-wheel dist/mobilerun_agents-0.1.0.tar.gz
+uv build --wheel --out-dir .build/sdist-wheel dist/mobilerun_agents-0.2.0.tar.gz
 uv venv --python 3.13 .build/wheel-env
-uv pip install --python .build/wheel-env/bin/python 'dist/mobilerun_agents-0.1.0-py3-none-any.whl[dev,langfuse]'
+uv pip install --python .build/wheel-env/bin/python 'dist/mobilerun_agents-0.2.0-py3-none-any.whl[dev,langfuse]'
 .build/wheel-env/bin/python scripts/check_base_api.py
 .build/wheel-env/bin/python -m pytest
 ```
@@ -24,13 +24,17 @@ For unpublished dependency versions, build the matching framework and core wheel
 
 ## Tests and safety
 
-Tests use fakes and isolated configuration. Never commit secrets or call providers, cloud services or real devices in CI. Smoke tests are opt-in; inspect `tests/smoke/README.md` and get consent before live or paid runs. Clean up resources and report costs. Add fake tests for behavior changes.
+Tests use fakes and isolated configuration. Never commit secrets or call providers, cloud services or real devices in CI. Smoke tests are opt-in; inspect `tests/unit/smoke/README.md` and get consent before live or paid runs. Clean up resources and report costs. Add fake tests for behavior changes.
 
-Use standard logging. Omit credentials and other sensitive values at the source. Never log them in custom tools. Treat full screen recordings as private device data.
+Use standard logging. Omit credentials and other sensitive values at the source. Never log them in custom tools.
 
 ## Layout and import direction
 
-Imports go down: CLI/public exports → `macro_agent/` → `agent/operators/` → `agent/workflows/` → services (including `agent/planner/` and `agent/tools/`) → `agent/events.py` → `agent/workflows/core/` → `agent/auth/` → `config/` and `errors/`. Within `agent/tools/`, imports go from registry to atomic to helpers; selectors may use helpers. Replay may call the agent, never the reverse. Base owns device operations, extensions and macro playback.
+Put agent CLI commands in `cli/agent/` and shared CLI helpers in `cli/agent/helpers/`. Use `agent run --local` for local execution. `agent run` submits hosted tasks by default; list, status, trajectory, and stop apply only to hosted tasks.
+
+Imports go down: CLI/public exports → `agent/operators/` → `agent/workflows/` → services (including `agent/planner/` and `agent/tools/`) → `models/events.py` → `agent/workflows/core/` → `agent/auth/` → `config/` and `errors/`. Within `agent/tools/`, imports go from registry to atomic to helpers; selectors may use helpers. Core owns device operations and resource handles; this add-on owns resource tools. Pass whole resource handles or selected bound methods through `resources=` as a sequence or named mapping. Tools come from the registered resource interface’s public async methods, not a hand-written adapter list. Extend `ToolRegistry` with `with_tools()` or a `(Resource, ResourceTools)` tuple in the `mobilerun_agents.resource_tools` entry-point group. Operator plugins accept `resources=` and `registry=`; cloud plugins can also require `run`.
+
+Keep `config/` declarative; settings accessors stay in `config/settings.py`. Put YAML models in `models/config/`, file persistence in `storage/`, and config and prompt helpers in `utils/config/` and `utils/prompts/`. Models do not import storage or migration.
 
 ## Adding a selector
 

@@ -1,42 +1,39 @@
 """Public API for composing and running a mobile agent."""
 
-from typing import TYPE_CHECKING
+from mobilerun_agents.agent.memory import StateBlock
+from mobilerun_agents.models.agent.selection import Selection
+from mobilerun_agents.models.memory.blocks import BlockContext
+from mobilerun_agents.models.workflows.state import AgentState, Outcome, PlanningState
 
 from .agent.action_selector import (
     ActionSelector,
     DecisionSelector,
     DelegatingSelector,
     LlamaIndexLLMSelector,
-    Selection,
-    Vision,
 )
-from .agent.memory import BlockContext, StateBlock
-from .agent.operators import AgentOperator, ExternalOperator, PlanningOperator
+from .agent.operators import (
+    AgentOperator,
+    CloudAgentOperator,
+    CloudTasks,
+    ExternalOperator,
+    LocalAgentOperator,
+    PlanningOperator,
+)
 from .agent.planner import LlamaIndexPlanner, Planner
-from .agent.tools import Tool, ToolRegistry, tool
+from .agent.tools import RunToolDispatcher, Tool, ToolRegistry, tool
 from .agent.workflows.agent import AgentWorkflow
-from .agent.workflows.core.state import AgentState, Outcome, PlanningState
 from .agent.workflows.planning import PlanningWorkflow
-from .config.user_config import MobileConfig
-
-# Mobilerun's loader checks this plugin API version.
-PLUGIN_API_VERSION = 1
-
-if TYPE_CHECKING:
-    from .macro_agent.operator import MacroAgentOperator
-
-
-def __getattr__(name: str) -> object:
-    if name == "MacroAgentOperator":
-        from .macro_agent.operator import MacroAgentOperator
-
-        return MacroAgentOperator
-    raise AttributeError(name)
-
+from .config.settings import PLUGIN_API_VERSION
+from .errors import UnsupportedResourceError
+from .models.config import MobileConfig, Vision
 
 __all__ = [
     "ActionSelector",
     "AgentOperator",
+    "CloudAgentOperator",
+    "CloudTasks",
+    "UnsupportedResourceError",
+    "LocalAgentOperator",
     "ExternalOperator",
     "PlanningOperator",
     "Planner",
@@ -47,6 +44,7 @@ __all__ = [
     "PlanningState",
     "PlanningWorkflow",
     "StateBlock",
+    "RunToolDispatcher",
     "ToolRegistry",
     "Tool",
     "tool",
@@ -55,7 +53,7 @@ __all__ = [
     "DelegatingSelector",
     "Selection",
     "LlamaIndexLLMSelector",
-    "MacroAgentOperator",
     "MobileConfig",
+    "PLUGIN_API_VERSION",
     "Vision",
 ]

@@ -8,8 +8,10 @@ from prompt_toolkit import PromptSession
 from prompt_toolkit.key_binding import KeyBindings, KeyPressEvent
 
 from mobilerun_agents.agent.auth import environment_key_variable, key_variables, oauth, store
+from mobilerun_agents.config.settings import PROVIDERS
+from mobilerun_agents.errors.oauth import OAuthError
 
-from .configuration import PROVIDERS, pick
+from .helpers.configuration import pick
 
 
 def _read_secret() -> str:
@@ -25,7 +27,7 @@ def _read_secret() -> str:
 
 @click.group(cls=menu.MenuGroup)
 def providers() -> None:
-    """Add, list or remove provider credentials."""
+    """Manage provider credentials for the local agent."""
 
 
 @providers.command()
@@ -76,7 +78,7 @@ def add(provider: str | None, api_key_stdin: bool) -> None:
         except (click.Abort, EOFError, KeyboardInterrupt):
             click.echo("Cancelled.")
             return
-        except oauth.OAuthError:
+        except OAuthError:
             raise click.ClickException("OpenRouter browser sign-in failed.") from None
     if not key:
         raise click.UsageError("API key cannot be empty.")

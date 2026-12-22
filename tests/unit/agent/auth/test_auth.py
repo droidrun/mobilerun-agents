@@ -5,7 +5,9 @@ import pytest
 from mobilerun.errors import CredentialFormatError
 from pydantic import SecretStr
 
-from mobilerun_agents.agent.auth import Credential, CredentialMissing, resolve, store
+from mobilerun_agents.agent.auth import resolve, store
+from mobilerun_agents.errors.credential_missing import CredentialMissing
+from mobilerun_agents.models.auth.credential import Credential
 
 
 @pytest.fixture

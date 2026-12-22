@@ -9,11 +9,11 @@ from mobilerun.core.screen import ScreenOptions, ScreenProvider
 from mobilerun.utils.images import image_dimensions
 from PIL import Image
 
-from mobilerun_agents.agent.action_selector.llm.image import ModelImage
-from mobilerun_agents.agent.action_selector.llm.models import Capabilities
 from mobilerun_agents.agent.action_selector.llm.resize import ModelResizePolicy
-from mobilerun_agents.agent.tools.helpers import check_point
-from mobilerun_agents.agent.workflows.core.snapshot import StepScreen
+from mobilerun_agents.agent.tools.helpers.coordinates import check_point
+from mobilerun_agents.agent.workflows.core.snapshot.screen import StepScreen
+from mobilerun_agents.models.selection.image import ModelImage
+from mobilerun_agents.models.selection.provider import Capabilities
 from tests.unit.device_fixtures import FakeDriver, ScriptedStateProvider, fake_device
 
 

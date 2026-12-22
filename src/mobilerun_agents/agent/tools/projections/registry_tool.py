@@ -4,7 +4,7 @@ from typing import Any
 from llama_index.core.tools import ToolOutput
 from llama_index.core.tools.types import AsyncBaseTool
 
-from ..models.metadata import ActionMetadata
+from mobilerun_agents.models.tools.metadata import ActionMetadata
 
 
 class RegistryTool(AsyncBaseTool):
@@ -18,7 +18,7 @@ class RegistryTool(AsyncBaseTool):
         return replace(self._metadata, input_schema=self._metadata.get_parameters_dict())
 
     def call(self, *args: Any, **kwargs: Any) -> ToolOutput:
-        raise TypeError("Use ToolRegistry.execute with a workflow context")
+        raise TypeError("Use RunToolDispatcher.execute with a workflow context")
 
     async def acall(self, *args: Any, **kwargs: Any) -> ToolOutput:
-        raise TypeError("Use ToolRegistry.execute with a workflow context")
+        raise TypeError("Use RunToolDispatcher.execute with a workflow context")

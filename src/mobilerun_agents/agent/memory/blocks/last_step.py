@@ -2,10 +2,10 @@ import json
 
 from llama_index.core.base.llms.types import ContentBlock, TextBlock
 
-from mobilerun_agents.agent.workflows.core.snapshot import StepSnapshot
-from mobilerun_agents.agent.workflows.core.state import AgentState
-from mobilerun_agents.agent.workflows.core.utils.targets.elements import element_label
-from mobilerun_agents.config.prompts import render_prompt
+from mobilerun_agents.models.workflows.state import AgentState
+from mobilerun_agents.models.workflows.step import StepSnapshot
+from mobilerun_agents.utils.prompts.rendering import render_prompt
+from mobilerun_agents.utils.screen.elements import element_label
 
 from . import StateBlock
 

@@ -18,25 +18,11 @@ from pydantic import (
 )
 from pydantic.fields import FieldInfo
 from pydantic_core import ErrorDetails
-from pydantic_core.core_schema import ErrorType
+
+from mobilerun_agents.config.settings import BUILTIN_ERROR_TYPES, SAFE_MESSAGES
 
 if TYPE_CHECKING:
     from typing_extensions import TypeForm
-
-_BUILTIN_ERROR_TYPES = frozenset(get_args(ErrorType))
-_SAFE_MESSAGES = {
-    "assertion_error": "Assertion failed",
-    "bytes_invalid_encoding": "Data has invalid encoding",
-    "datetime_object_invalid": "Invalid datetime object",
-    "get_attribute_error": "Error extracting attribute",
-    "iteration_error": "Error iterating over input",
-    "mapping_type": "Input should be a valid mapping",
-    "no_such_attribute": "Unknown attribute",
-    "timezone_offset": "Invalid timezone offset",
-    "union_tag_invalid": "Input tag does not match any expected tag",
-    "uuid_parsing": "Input should be a valid UUID",
-    "value_error": "Value error",
-}
 
 
 def _branch_matches(
@@ -166,8 +152,8 @@ def tool_error_summary(error: Exception, schema: type[BaseModel] | None = None) 
                 location = _location(issue, schema)
                 kind = issue["type"]
                 message = (
-                    _SAFE_MESSAGES.get(kind, issue["msg"])
-                    if kind in _BUILTIN_ERROR_TYPES
+                    SAFE_MESSAGES.get(kind, issue["msg"])
+                    if kind in BUILTIN_ERROR_TYPES
                     else "Invalid value"
                 )
                 lines.append(f"{location}: {message}")

@@ -6,9 +6,9 @@
 
 **Contents:**
 
-- `__init__.py` — snapshot package exports.
+- `__init__.py` — package marker.
 - `screen.py` — `StepScreen`, the run-local owner of live observations.
-- `step.py` — `StepSnapshot`, the workflow record and screen comparison.
+- [`models/workflows/step.py`](../../../../models/workflows/step.py) — persisted workflow record and screen comparison.
 
 **Examples:** `snapshot = await step_screen.observe()` captures a step; `snapshot.ui.geometry` maps model coordinates to device input.
 

@@ -2,54 +2,53 @@
 
 ## Connect your operator to the agent CLI
 
-Install a distribution registering a concrete framework `Operator` subclass:
+Install a distribution registering a concrete core `Operator` subclass:
 
-```toml
-[project.entry-points."mobilerun.operators"]
-inventory = "my_agent.operator:InventoryOperator"
-```
+Register `inventory = "my_agent.operator:InventoryOperator"` under the
+Mobilerun `operators` entry-point group in `pyproject.toml`.
 
 The entry module must declare `PLUGIN_API_VERSION = 1`. The class must accept
-`extensions=` without other required arguments and implement `_execute`;
-`do()` handles preflight. Then run:
+`resources=` and `registry=`, plus `run` for cloud plugins, and implement `do()` and `expect()`. The plugin owns resource preflight. Then run:
 
 ```bash
-mobilerun plugins list
-mobilerun agent run --operator inventory "Open inventory"
+mobilerun agent plugins --check
+mobilerun agent run --local --operator inventory "Open inventory"
 ```
 
-The CLI loads the selected class and constructs it with `extensions=()`.
-`--operator` cannot be combined with `--setup`, `--vision`, `--mask`,
-`--mask-recording`, or `--full-evidence`; the plugin owns those behaviors.
-Configured `agent.mask_screens` or `recording.mask_recordings` also conflicts
-with `--operator`, because plugin masking cannot be verified.
-Python callers can use `ExternalOperator("inventory", extensions=[extension])`
+The CLI loads the selected class and constructs it with `resources=()` and `registry=None`.
+`--operator` cannot be combined with `--setup`, `--vision`, or `--mask` (including configured masking). The plugin owns these behaviors.
+Python callers can use `ExternalOperator("inventory", resources=[resource])`
 from `mobilerun_agents.agent.operators` and call `do(device, goal)`. It loads
 the plugin lazily and delegates to one instance. Plugin code can use models
 or incur costs; inspect and trust it before running.
 
-**Purpose:** Execute a device instruction through a built-in workflow or an installed operator.
+**Purpose:** Execute a device instruction through a built-in workflow or an installed operator, and manage hosted tasks.
 
-**What belongs here / what doesn't:** Built-in operators load configuration and consume events; workflow steps and tool dispatch stay in `workflows/`. External operators own their execution and don't use the built-in consumers.
+**What belongs here / what doesn't:** Built-in operators load configuration and consume events. Hosted task submission, history and control live here. Workflow steps and tool dispatch stay in `workflows/`; signed screenshot downloads stay in [`clients/cloud/`](../../clients/cloud/README.md). External operators own their execution and don't use the built-in consumers.
 
-The workflow streams live data; the operator writes only `agent.json` into the recorded run. It stores sanitized thoughts, plans, memory, and tool choices linked to committed action IDs in the core `steps.jsonl`. Workflow contexts and prompt screenshots are not saved by the agent. If a successful workflow's output does not match the requested schema, `ExecutionResult.output` is `None`.
+The workflow streams live data. The add-on does not persist run artifacts. Direct and planning operators borrow an `AsyncDevice` per call. Pass [resource grants](../tools/resources/README.md) at construction. `[mailbox]` uses the `email` prefix and exposes all allowed operations. `[mailbox.wait_for_otp]` grants just the code wait; `{"work": mailbox.wait_for_otp}` names that grant explicitly. Local operators borrow the handles; callers close them. Hosted operators accept only `CloudCredentials` handles as vault references, not bound methods. Use `do()` for instructions and `expect()` for verification. `mask_screens=True` masks model input.
 
-Direct and planning operators borrow the caller's `AsyncDevice` and explicit `extensions=`. Use `do()` for instructions and `expect()` for typed verification. Framework tools are compiled once per run; add-on `@tool` declarations still go in `tools=`. The caller keeps ownership of the device and extensions.
+`CloudAgentOperator.do(..., timeout=seconds)` waits for the hosted task until the deadline, then attempts to stop the task it submitted and raises `TimeoutError`. The task ID is attached to the exception when known. A failed stop does not replace the timeout; check the dashboard if the warning says the stop could not be confirmed. If submission times out before an ID is returned, the task may still have started.
 
-An extension instance cannot be recorded by two concurrent runs. Use a separate instance per concurrent run, or use `record=False`.
-
-`record=` overrides `MOBILERUN_AGENT_RECORDING_ENABLED`, then `agents.yaml` (`recording.enabled`, default `true`). An enclosing recording veto takes priority. The default `ActionRecording` installs device hooks without taking extra screenshots. `full_evidence=True` also saves before/after screen evidence. Both outputs are raw by default. Use `mask_screens=True` / `--mask` for model input and `mask_recordings=True` / `--mask-recording` for operator-owned full evidence (`--full-evidence` on `agent run`). Each replaces password and held vault values in its UI tree text, descriptions and hints with `***` and blacks out their screenshot areas. Borrowed recordings keep their own `ScreenRecording(mask=...)` setting. To reuse hooks, pass an already-entered recorder for the same device with `recorder=` at construction or on a single `do()` call. Construct it with the same extension instances as the operator so extension calls are recorded and held values can be masked when enabled. The caller owns a borrowed recorder; the operator does not finalize or detach it or export a macro from it. For a run it creates, the operator publishes a versioned macro only after successful completion with replayable actions.
+Hosted task submission disables SDK retries. If you inject an SDK client into
+`AsyncMobilerun`, set `follow_redirects=False` on its HTTP client for
+single-attempt creates. Otherwise a 307 or 308 can resend the submission POST.
+Core uses the client you supply without changing or closing it.
 
 When masking is enabled, screenshots are withheld if the tree is unavailable or a sensitive region has unusable bounds. The tree and screenshot are separate device reads, so other sensitive content can still appear. Raw tap targets (for example `snapshot.element(i).text`) are not masked. See [Secrets](../../../../README.md#secrets).
 
 **Contents:**
 - `__init__.py` — public operator exports.
-- `agent.py` — `AgentOperator` for direct action selection.
+- `local.py` — shared device and resource preflight for the built-in operators.
+- `agent.py` — abstract `AgentOperator`, shared resource setup and structured expectations.
+- `cloud.py` — `CloudAgentOperator` submits hosted tasks and waits for typed results, including the reported step count.
+- `cloud_tasks.py` — `CloudTasks` submits, lists, retrieves, stops and streams hosted tasks, and reads their trajectories and screenshot URLs.
+- `local_agent.py` — `LocalAgentOperator` for direct action selection.
 - `planning.py` — `PlanningOperator` starts `PlanningWorkflow` with a planner and executor, or uses the default planning setup when either is not supplied.
-- `external.py` — `ExternalOperator` lazily loads one named `mobilerun.operators` entry point exporting a concrete base `Operator` subclass constructible with `extensions=` alone. It forwards `do()` to the same plugin instance, which validates the device pairing and returns its result unchanged.
-- `consumers.py` — builds per-run resources, consumes one event stream, and maps the workflow result to `ExecutionResult`.
-- `recording.py` — resolves opt-in policy and recorder ownership.
-- `evidence.py` — writes sanitized entries to `agent.json` atomically.
+- `external.py` — `ExternalOperator` lazily loads one named operator entry point exporting a concrete base `Operator` subclass. It forwards `do()` to the same plugin instance, which validates the device pairing and returns its result unchanged.
+- [`models/operators/`](../../models/operators/README.md) — operator contracts.
+- [`helpers/`](helpers/README.md) — workflow execution for local operators.
+- [Shared plugin loading](../../utils/operators/README.md) — used by external operators and the CLI.
 
 **Examples:**
 
@@ -61,4 +60,21 @@ from mobilerun_agents import PlanningOperator
 result = await PlanningOperator().do(device, "Count unread messages", max_steps=20)
 ```
 
-**Depends on / used by:** Built on the base `Operator` contract and agent workflows; used by Python callers, macro recovery and the CLI.
+### Hosted task history
+
+```python
+from mobilerun_agents.agent.operators import CloudTasks
+
+tasks = CloudTasks(run)
+async for task in tasks.list(limit=10):
+    print(task.id, task.status)
+task = await tasks.get("task-id")
+```
+
+`CloudTasks` borrows an open `AsyncMobilerun`. Listing fetches pages as needed;
+listed and retrieved tasks are SDK models, including `task`, `status` and
+`terminal`. SDK status errors reach callers unchanged. `submit()` incurs task
+charges. If the submission response is lost or has no task ID, check task
+history before retrying.
+
+**Depends on / used by:** Built on the base `Operator` contract and agent workflows; used by Python callers and the CLI.

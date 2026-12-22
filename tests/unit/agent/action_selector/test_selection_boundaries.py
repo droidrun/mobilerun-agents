@@ -12,25 +12,26 @@ from pydantic import BaseModel
 
 from mobilerun_agents.agent.action_selector import LlamaIndexLLMSelector
 from mobilerun_agents.agent.action_selector.llm import parsing
-from mobilerun_agents.agent.action_selector.llm.calls import InvalidResponse, achat
-from mobilerun_agents.agent.logs.memory import MemoryDetail
+from mobilerun_agents.agent.action_selector.llm.calls import achat
 from mobilerun_agents.agent.tools.declarations.decorator import tool
-from mobilerun_agents.agent.tools.registry import ToolRegistry
-from mobilerun_agents.agent.workflows.core.snapshot import StepSnapshot
-from mobilerun_agents.config.loader import ConfigLoader
-from mobilerun_agents.config.user_config import (
+from mobilerun_agents.agent.tools.dispatcher import RunToolDispatcher
+from mobilerun_agents.errors.invalid_response import InvalidResponse
+from mobilerun_agents.models.config import (
     AgentConfig,
     DecisionConfig,
     MobileConfig,
     ToolsConfig,
 )
+from mobilerun_agents.models.events import MemoryDetail
+from mobilerun_agents.models.workflows.step import StepSnapshot
+from mobilerun_agents.storage.config_file import ConfigLoader
 from tests.unit.agent.action_selector.fixtures import Turn
 from tests.unit.device_fixtures import fake_device
 
 
 def _turn(goal="Test"):
     device = fake_device()
-    registry = ToolRegistry.from_tools(device, (), ToolsConfig(), native_names={"wait"})
+    registry = RunToolDispatcher.from_tools(device, (), ToolsConfig(), native_names={"wait"})
     return Turn(goal, device=device, registry=registry, snapshot=StepSnapshot(ui=ScreenView()))
 
 
@@ -48,7 +49,7 @@ async def nested(values: list[dict[str, Literal["a", "b"]]] | None) -> None:
 
 def _schema(fn):
     device = fake_device()
-    registry = ToolRegistry.from_tools(device, (tool(fn),), ToolsConfig(), native_names=())
+    registry = RunToolDispatcher.from_tools(device, (tool(fn),), ToolsConfig(), native_names=())
     return registry.by_name[fn.__name__].metadata.get_parameters_dict()
 
 
@@ -117,7 +118,9 @@ def test_reasoning_and_tool_arguments_stay_separate(protocol):
         """Type the requested text."""
 
     turn = _turn(goal="Type")
-    turn.registry = ToolRegistry.from_tools(turn.device, [type], ToolsConfig(), native_names=())
+    turn.registry = RunToolDispatcher.from_tools(
+        turn.device, [type], ToolsConfig(), native_names=()
+    )
     result = asyncio.run(
         turn.select(
             LlamaIndexLLMSelector(
@@ -129,7 +132,16 @@ def test_reasoning_and_tool_arguments_stay_separate(protocol):
     assert result.calls[0].tool_kwargs["text"] == "<add_memory>payload</add_memory>"
 
 
-def test_configured_timeout_cancels_stream_consumption():
+def test_configured_timeout_cancels_stream_consumption(monkeypatch):
+    timeout = asyncio.timeout
+    requested = []
+
+    def immediate_timeout(seconds):
+        requested.append(seconds)
+        return timeout(0)
+
+    monkeypatch.setattr(asyncio, "timeout", immediate_timeout)
+
     async def chunks():
         yield ChatResponse(message=ChatMessage(content="Started"))
         await asyncio.Event().wait()
@@ -141,7 +153,8 @@ def test_configured_timeout_cancels_stream_consumption():
         llm, config=AgentConfig(streaming=True, decision=DecisionConfig(timeout=0.02))
     )
     with pytest.raises(TimeoutError, match="LLM request timed out"):
-        asyncio.run(asyncio.wait_for(_turn(goal="Wait").select(selector), 1))
+        asyncio.run(_turn(goal="Wait").select(selector))
+    assert 0.02 in requested
 
 
 @pytest.mark.parametrize("log_response", [False, True])
@@ -198,7 +211,7 @@ def _select(turn, selector):
 @pytest.mark.parametrize("output", [{"count": "not an integer"}, None])
 def test_typed_completion_defers_output_validation(native, output):
     turn = _turn()
-    turn.registry = ToolRegistry.from_tools(
+    turn.registry = RunToolDispatcher.from_tools(
         turn.device, [], ToolsConfig(), output_model=RequiredOutput
     )
     arguments = {"success": True, "message": "Found it", "output": output}
@@ -232,7 +245,7 @@ def test_typed_completion_defers_output_validation(native, output):
 )
 def test_typed_completion_rejects_bad_dispatch_arguments(native, invalid):
     turn = _turn()
-    turn.registry = ToolRegistry.from_tools(
+    turn.registry = RunToolDispatcher.from_tools(
         turn.device, [], ToolsConfig(), output_model=RequiredOutput
     )
     arguments = {"success": True, "message": "Found it", "output": {"count": 1}, **invalid}

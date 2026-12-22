@@ -2,23 +2,25 @@
 
 import logging
 from collections.abc import Callable
-from itertools import groupby
-from typing import Any, Literal, cast
+from typing import Any, cast
 
-from mobilerun.core.runs import recording_scope
 from pydantic import BaseModel, PositiveInt, ValidationError
 from workflows import Context, Workflow, step
-from workflows.events import Event, StartEvent, StopEvent
+from workflows.events import Event, StopEvent
 
 from mobilerun_agents.agent.action_selector import (
     ActionSelector,
-    DecisionSelector,
-    DelegatingSelector,
-    LLMSelector,
 )
-from mobilerun_agents.agent.action_selector.llm.calls import InvalidResponse
 from mobilerun_agents.agent.action_selector.llm.memory import LlamaIndexPromptMemory
-from mobilerun_agents.agent.events import (
+from mobilerun_agents.agent.memory.memory import RunMemory
+from mobilerun_agents.agent.planner import Planner
+from mobilerun_agents.agent.planner.base import remaining_child_steps, remaining_steps
+from mobilerun_agents.agent.tools.helpers.errors import tool_error_summary
+from mobilerun_agents.errors.invalid_response import InvalidResponse
+from mobilerun_agents.models.agent.plan import Finish, Plan
+from mobilerun_agents.models.agent.selection import SelectedCall
+from mobilerun_agents.models.config import AgentConfig, MemoryConfig, MobileConfig
+from mobilerun_agents.models.events import (
     Acted,
     Detail,
     Finished,
@@ -27,33 +29,24 @@ from mobilerun_agents.agent.events import (
     Selected,
     Subgoal,
 )
-from mobilerun_agents.agent.memory.memory import RunMemory
-from mobilerun_agents.agent.memory.utils.blocks.tools import block_tools
-from mobilerun_agents.agent.models.selection import SelectedCall
-from mobilerun_agents.agent.planner import Finish, Plan, Planner
-from mobilerun_agents.agent.planner.base import remaining_child_steps, remaining_steps
-from mobilerun_agents.agent.tools.helpers.errors import tool_error_summary
-from mobilerun_agents.config.user_config import AgentConfig, MemoryConfig, MobileConfig
-
-from .agent import AgentWorkflow
-from .core.snapshot import StepSnapshot
-from .core.state import (
-    ActionRecord,
+from mobilerun_agents.models.workflows.planning_start import Begin
+from mobilerun_agents.models.workflows.resources import MemoryResource, SessionResource
+from mobilerun_agents.models.workflows.state import (
     AgentState,
-    FailureSummary,
     Outcome,
     PlanningState,
     SubgoalResult,
     TerminalStatus,
 )
-from .resources import MemoryResource, SessionResource, run_resources, screen_location
+from mobilerun_agents.utils.memory.tools import block_tools
+from mobilerun_agents.utils.screen.location import screen_location
+from mobilerun_agents.utils.selection.kind import executor_kind
+from mobilerun_agents.utils.workflows.resources import run_resources
+
+from .agent import AgentWorkflow
+from .helpers.planning import failure_summary, offset_action
 
 _log = logging.getLogger(__name__)
-
-
-class Begin(StartEvent):
-    goal: str
-    max_steps: PositiveInt | None = None
 
 
 class RunSubgoal(Event):
@@ -67,54 +60,6 @@ class SubgoalDone(Event):
 
 class PlanTurn(Event):
     pass
-
-
-def _failure_summary(state: AgentState) -> FailureSummary:
-    snapshots = [action.before for action in state.actions]
-    if state.current is not None and (not snapshots or state.current.at != snapshots[-1].at):
-        snapshots.append(state.current)
-
-    def screen(snapshot: StepSnapshot) -> tuple[str, str]:
-        projection = snapshot.ui.model_dump(mode="json")
-        location = projection["phone_state"]
-        label = f"{location.get('packageName') or 'unknown'}/{location.get('activityName') or 'unknown'}"
-        return label, projection["formatted_text"]
-
-    visits: dict[tuple[str, str], int] = {}
-    for key, _ in groupby(snapshots, key=screen):
-        visits[key] = visits.get(key, 0) + 1
-
-    return FailureSummary(
-        blockers=[*state.notes, *(action.summary for action in state.actions if not action.ok)],
-        thoughts=list(dict.fromkeys(action.thought for action in state.actions if action.thought)),
-        screens=[(label, text, count) for (label, text), count in visits.items()],
-        actions=[f"{action.action.name}: {action.summary}" for action in state.actions[-3:]],
-    )
-
-
-def _offset(action: ActionRecord, offset: int) -> ActionRecord:
-    return action.model_copy(update={"step": action.step + offset})
-
-
-def _record_subgoal_screen(
-    result: SubgoalResult, before: StepSnapshot, after: StepSnapshot
-) -> None:
-    result.before_screen, result.after_screen = screen_location(before), screen_location(after)
-    result.screen_changed = before.compare(after)
-
-
-def executor_kind(
-    executor: ActionSelector,
-) -> Literal["decision", "decision_delegate", "llm", "custom"]:
-    match executor:
-        case DelegatingSelector():
-            return "decision_delegate"
-        case DecisionSelector():
-            return "decision"
-        case LLMSelector():
-            return "llm"
-        case _:
-            return "custom"
 
 
 class PlanningWorkflow(Workflow):
@@ -178,14 +123,15 @@ class PlanningWorkflow(Workflow):
                 )
             case SubgoalDone():
                 pass
-        with recording_scope(enabled=False):
-            snapshot = await session.observe(screenshot=self.planner.wants_screenshot)
+        snapshot = await session.observe(screenshot=self.planner.wants_screenshot)
         # Unlike action snapshots, only the current planner observation is retained.
         if state.current is not None:
             if state.results:
                 # Copy it instead of updating the result already sent on the event stream.
                 result = state.results[-1].model_copy()
-                _record_subgoal_screen(result, state.current, snapshot)
+                result.before_screen = screen_location(state.current)
+                result.after_screen = screen_location(snapshot)
+                result.screen_changed = state.current.compare(snapshot)
                 state.results[-1] = result
         state.current = snapshot
         await ctx.store.set_state(state)
@@ -212,7 +158,7 @@ class PlanningWorkflow(Workflow):
         repair = None
         feedback = None
         output_attempts = 0
-        registry = session.registry.with_tools(block_tools(memory.memory_blocks))
+        registry = session.registry.with_local_tools(block_tools(memory.memory_blocks))
         base_names = session.registry.by_name.keys()
         tool_names = registry.by_name.keys() - base_names
         prompt = LlamaIndexPromptMemory(memory)
@@ -222,12 +168,11 @@ class PlanningWorkflow(Workflow):
             complete_only = child_budget <= 0
             await ctx.store.set_state(state)
             try:
-                with recording_scope(enabled=False):
-                    planner = self.planner.bind(self.output_schema, repair).with_tools(
-                        registry, exclude=base_names, feedback=feedback
-                    )
-                    screen = session.screen.current(state.current) if state.current else None
-                    decision = await planner.with_screen(screen).plan(ctx, prompt)
+                planner = self.planner.bind(self.output_schema, repair).with_tools(
+                    registry, exclude=base_names, feedback=feedback
+                )
+                screen = session.screen.current(state.current) if state.current else None
+                decision = await planner.with_screen(screen).plan(ctx, prompt)
             except InvalidResponse:
                 repair = "Invalid planner tool call"
                 continue
@@ -239,11 +184,10 @@ class PlanningWorkflow(Workflow):
                     repair = registry.validate(call)
                     if repair is not None:
                         continue
-                    with recording_scope(enabled=False):
-                        try:
-                            feedback = str(await registry.execute(call, ctx))
-                        except Exception as exc:
-                            feedback = tool_error_summary(exc)
+                    try:
+                        feedback = str(await registry.execute(call, ctx))
+                    except Exception as exc:
+                        feedback = tool_error_summary(exc)
                     state = await ctx.store.get_state()
                 case Plan(subgoals=subgoals, findings=findings):
                     if complete_only:
@@ -320,7 +264,7 @@ class PlanningWorkflow(Workflow):
         start = len(state.actions)
         child = None
         try:
-            registry = session.registry.with_tools(block_tools(memory.memory_blocks))
+            registry = session.registry.with_local_tools(block_tools(memory.memory_blocks))
             child = AgentWorkflow(
                 self.executor,
                 config=self.config,
@@ -340,14 +284,13 @@ class PlanningWorkflow(Workflow):
                         state.actions = [
                             *state.actions[:start],
                             *(
-                                _offset(record, offset)
+                                offset_action(record, offset)
                                 for record in child_state.actions
                                 if record.step <= action.step
                             ),
                         ]
                         await ctx.store.set_state(state)
-                        # Recorder indices are run-global; offset only the child workflow step.
-                        event = event.model_copy(update={"action": _offset(action, offset)})
+                        event = event.model_copy(update={"action": offset_action(action, offset)})
                 ctx.write_event_to_stream(event)
             await child
             final = await child_ctx.store.get_state()
@@ -365,14 +308,14 @@ class PlanningWorkflow(Workflow):
         assert status is not None
         state.actions = [
             *state.actions[:start],
-            *(_offset(record, offset) for record in final.actions),
+            *(offset_action(record, offset) for record in final.actions),
         ]
         state.executor_steps += final.actions[-1].step if final.actions else 0
         state.notes = list(dict.fromkeys([*state.notes, *final.notes]))
         result = SubgoalResult(
             subgoal=ev.goal,
             status=status,
-            summary=None if status.success else _failure_summary(final),
+            summary=None if status.success else failure_summary(final),
         )
         state.results.append(result)
         ctx.write_event_to_stream(subgoal.model_copy(update={"result": result}))

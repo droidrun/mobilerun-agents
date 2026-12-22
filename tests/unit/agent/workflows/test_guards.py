@@ -3,15 +3,15 @@ from itertools import pairwise
 from typing import Literal
 
 import pytest
-from mobilerun.models.recording import Fingerprint
+from mobilerun.models.screen import Fingerprint
 from mobilerun_core import Action
 
 from mobilerun_agents.agent.memory.blocks.history import HistoryBlock
 from mobilerun_agents.agent.memory.memory import RunMemory
 from mobilerun_agents.agent.progress.guard import check
-from mobilerun_agents.agent.workflows.core.snapshot import StepSnapshot
-from mobilerun_agents.agent.workflows.core.state import ActionRecord, AgentState
-from mobilerun_agents.config.user_config import AgentConfig, MobileConfig
+from mobilerun_agents.models.config import AgentConfig, MobileConfig
+from mobilerun_agents.models.workflows.state import ActionRecord, AgentState
+from mobilerun_agents.models.workflows.step import StepSnapshot
 from tests.unit.screen_fixtures import screen_view
 
 
@@ -149,7 +149,7 @@ async def test_zip_sheet_repeat_ignores_carousel_changes(variation):
 
 
 def test_target_uses_before_snapshot_not_element_index():
-    from mobilerun_agents.agent.workflows.core.utils.targets.labels import target
+    from mobilerun_agents.utils.screen.targets import target
 
     for index in (26, 41):
         record = ActionRecord(

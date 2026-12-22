@@ -8,15 +8,16 @@ from mobilerun.cli.base import menu, prompts
 from mobilerun.cli.base.prompts import SelectChoice
 from pydantic import ValidationError
 
-from mobilerun_agents.agent.auth import CredentialMissing, resolve
-from mobilerun_agents.config.user_config import (
+from mobilerun_agents.agent.auth import resolve
+from mobilerun_agents.errors.credential_missing import CredentialMissing
+from mobilerun_agents.models.config import (
     DecisionProfile,
     LLMProfile,
     MobileConfig,
     SetupConfig,
 )
 
-from .configuration import load_config, pick, pick_choice, update_config
+from .helpers.configuration import load_config, pick, pick_choice, update_config
 
 
 class _SetupGroup(click.Group):
@@ -43,7 +44,7 @@ class _SetupGroup(click.Group):
 @click.group(cls=_SetupGroup, invoke_without_command=True, subcommand_metavar="[NAME | COMMAND]")
 @click.pass_context
 def configure(ctx: click.Context) -> None:
-    """Compose named profiles into a setup.
+    """Compose named profiles into a setup for the local agent.
 
     \b
     configure [NAME]                                    Interactive menu
@@ -117,7 +118,7 @@ def _save_setup(
 
 
 def _echo_default_cleared() -> None:
-    click.echo("Default setup cleared; agent run uses a straight agent with the first LLM profile.")
+    click.echo("Default setup cleared; the local agent uses the first LLM profile.")
 
 
 def _profile_choices(config: MobileConfig) -> tuple[list[SelectChoice], list[SelectChoice]]:

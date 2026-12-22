@@ -9,7 +9,8 @@ import pytest
 
 @pytest.mark.parametrize("valid", [True, False])
 def test_openrouter_pkce(valid):
-    from mobilerun_agents.agent.auth.oauth import OAuthError, browser_key
+    from mobilerun_agents.agent.auth.oauth import browser_key
+    from mobilerun_agents.errors.oauth import OAuthError
 
     params = {}
 

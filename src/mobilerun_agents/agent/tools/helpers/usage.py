@@ -1,16 +1,12 @@
 """Identify the actions that depend on visual coordinates or UI indices."""
 
 from collections.abc import Iterable
-from dataclasses import dataclass
 
-from llama_index.core.tools import BaseTool, ToolMetadata
+from llama_index.core.tools import BaseTool
+
+from mobilerun_agents.models.tools.indexed_metadata import IndexedToolMetadata
 
 from .coordinates import coordinate_pairs
-
-
-@dataclass
-class IndexedToolMetadata(ToolMetadata):
-    ui_indexed: bool = False
 
 
 def visual_tool_names(tools: Iterable[BaseTool]) -> tuple[set[str], set[str]]:

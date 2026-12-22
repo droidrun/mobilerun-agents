@@ -1,8 +1,5 @@
 """Resolve the configured selector and its optional delegate by profile name."""
 
-from dataclasses import dataclass
-from typing import Literal
-
 from google.genai.types import HttpOptions
 from llama_index.core.llms import LLM
 from llama_index.llms.openai.utils import O1_MODELS
@@ -14,25 +11,14 @@ from mobilerun_agents.agent.action_selector.decision_model.typesafe import TypeS
 from mobilerun_agents.agent.action_selector.delegating import DelegatingSelector
 from mobilerun_agents.agent.action_selector.llm.factory import build_llm, capabilities
 from mobilerun_agents.agent.action_selector.llm.llama_index import LlamaIndexLLMSelector
-from mobilerun_agents.agent.auth import CredentialMissing, resolve
-from mobilerun_agents.agent.planner import LlamaIndexPlanner, Planner
-from mobilerun_agents.config.loader import ConfigLoader
-from mobilerun_agents.config.settings import DEFAULT_MODELS
-from mobilerun_agents.config.user_config import DecisionProfile, LLMProfile, MobileConfig, Vision
-
-Role = Literal["agent", "executor"]
-LLMRole = Literal["agent", "planner", "executor"]
-
-
-class NoModelConfigured(ValueError):
-    """Neither a configured selector nor a provider credential was available."""
-
-
-@dataclass(frozen=True)
-class SetupSpec:
-    selector: ActionSelector | None = None
-    planner: Planner | None = None
-    executor: ActionSelector | None = None
+from mobilerun_agents.agent.auth import resolve
+from mobilerun_agents.agent.planner import LlamaIndexPlanner
+from mobilerun_agents.config import DEFAULT_MODELS
+from mobilerun_agents.errors.credential_missing import CredentialMissing
+from mobilerun_agents.errors.no_model_configured import NoModelConfigured
+from mobilerun_agents.models.config import DecisionProfile, LLMProfile, MobileConfig, Vision
+from mobilerun_agents.models.selection.setup import LLMRole, Role, SetupSpec
+from mobilerun_agents.storage.config_file import ConfigLoader
 
 
 async def _profile_llm(

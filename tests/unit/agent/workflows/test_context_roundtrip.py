@@ -6,19 +6,19 @@ from dataclasses import replace
 import pytest
 from llama_index.core.tools import ToolSelection
 from mobilerun.core.screen import ScreenProvider
-from mobilerun.models.context import ContextItem
 from mobilerun_core import Action
 from workflows import Context, Workflow, step
 from workflows.context.serializers import JsonSerializer
 from workflows.events import StartEvent, StopEvent
 
-from mobilerun_agents.agent.action_selector.llm.image import ModelImage
-from mobilerun_agents.agent.action_selector.llm.models import Capabilities
-from mobilerun_agents.agent.memory import read_memory
 from mobilerun_agents.agent.memory.memory import RunMemory
-from mobilerun_agents.agent.tools.registry import ToolRegistry
-from mobilerun_agents.agent.workflows.core.snapshot import StepScreen, StepSnapshot
-from mobilerun_agents.agent.workflows.core.state import (
+from mobilerun_agents.agent.tools.dispatcher import RunToolDispatcher
+from mobilerun_agents.agent.workflows.core.snapshot.screen import StepScreen
+from mobilerun_agents.models.agent.context import ContextItem
+from mobilerun_agents.models.config import MobileConfig, ToolsConfig
+from mobilerun_agents.models.selection.image import ModelImage
+from mobilerun_agents.models.selection.provider import Capabilities
+from mobilerun_agents.models.workflows.state import (
     ActionRecord,
     AgentState,
     JevAbstention,
@@ -26,7 +26,8 @@ from mobilerun_agents.agent.workflows.core.state import (
     SubgoalResult,
     TerminalStatus,
 )
-from mobilerun_agents.config.user_config import MobileConfig, ToolsConfig
+from mobilerun_agents.models.workflows.step import StepSnapshot
+from mobilerun_agents.utils.llama_index.memory import read_memory
 from tests.unit.device_fixtures import (
     FakeDriver,
     ScriptedStateProvider,
@@ -37,7 +38,7 @@ from tests.unit.device_fixtures import (
 
 
 async def _tap_index(device, screen, snapshot):
-    registry = ToolRegistry.from_tools(
+    registry = RunToolDispatcher.from_tools(
         device, (), ToolsConfig(), screen=screen, native_names={"tap_element"}
     )
     turn = device_turn(device, snapshot, registry)
@@ -63,10 +64,7 @@ def test_live_observation_keeps_prefilled_password_field_targetable():
             }
         )
 
-        async def approve(action, args):
-            return action == "device.tap_element"
-
-        async with fake_device(driver=driver, hitl_gate=approve) as device:
+        async with fake_device(driver=driver) as device:
             screen = StepScreen(ScreenProvider(device, mask=True))
             snapshot = await screen.observe()
             assert (await _tap_index(device, screen, snapshot)).success
@@ -292,16 +290,11 @@ def test_screen_comparison_ignores_image_formatting_but_detects_visible_text_cha
     asyncio.run(check())
 
 
-def test_index_revalidates_original_target_after_approval():
+def test_index_revalidates_original_target_before_tapping():
     async def check():
         driver = FakeDriver()
-        approvals = []
 
-        async def approve(action, args):
-            approvals.append(action)
-            return True
-
-        async with fake_device(driver=driver, hitl_gate=approve) as device:
+        async with fake_device(driver=driver) as device:
             native = await device.observe()
             driver.calls.clear()
             assert native.elements
@@ -314,7 +307,6 @@ def test_index_revalidates_original_target_after_approval():
             snapshot = await screen.observe()
             result = await _tap_index(device, screen, snapshot.model_copy(deep=True))
             assert not result.success and "StaleElement" in result.summary
-            assert approvals == ["device.tap_element"]
             assert scripted.calls == [("get_state", False), ("get_state", False)]
             assert driver.calls == []
 

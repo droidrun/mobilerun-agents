@@ -8,7 +8,6 @@ from llama_index.core.llms import ChatMessage, ChatResponse, MockLLM
 from llama_index.core.memory import InsertMethod
 from llama_index.core.utils import get_tokenizer
 from mobilerun.core.screen import ScreenProvider
-from mobilerun.models.context import ContextItem
 from mobilerun.models.screen import ModelGeometry, ScreenView
 from pydantic import PrivateAttr
 from workflows import Context, Workflow, step
@@ -17,18 +16,22 @@ from workflows.events import StartEvent, StopEvent
 
 from mobilerun_agents.agent.action_selector.base import ActionSelector
 from mobilerun_agents.agent.action_selector.llm.memory import LlamaIndexPromptMemory
-from mobilerun_agents.agent.action_selector.llm.models import Capabilities
 from mobilerun_agents.agent.memory.blocks.last_subgoal import LastSubgoalBlock
 from mobilerun_agents.agent.memory.blocks.notes import NotesBlock
 from mobilerun_agents.agent.memory.blocks.subgoals import SubgoalHistoryBlock
 from mobilerun_agents.agent.memory.memory import RunMemory
-from mobilerun_agents.agent.planner import Finish, LlamaIndexPlanner, Plan
-from mobilerun_agents.agent.tools.registry import ToolRegistry
-from mobilerun_agents.agent.workflows.core.snapshot import StepScreen, StepSnapshot
-from mobilerun_agents.agent.workflows.core.state import PlanningState, SubgoalResult, TerminalStatus
+from mobilerun_agents.agent.planner import LlamaIndexPlanner
+from mobilerun_agents.agent.tools.dispatcher import RunToolDispatcher
+from mobilerun_agents.agent.workflows.core.snapshot.screen import StepScreen
 from mobilerun_agents.agent.workflows.planning import PlanningWorkflow
-from mobilerun_agents.agent.workflows.resources import RunSession, run_resources
-from mobilerun_agents.config.user_config import MobileConfig, ToolsConfig
+from mobilerun_agents.models.agent.context import ContextItem
+from mobilerun_agents.models.agent.plan import Finish, Plan
+from mobilerun_agents.models.config import MobileConfig, ToolsConfig
+from mobilerun_agents.models.selection.provider import Capabilities
+from mobilerun_agents.models.workflows.session import RunSession
+from mobilerun_agents.models.workflows.state import PlanningState, SubgoalResult, TerminalStatus
+from mobilerun_agents.models.workflows.step import StepSnapshot
+from mobilerun_agents.utils.workflows.resources import run_resources
 from tests.unit.device_fixtures import FakeDriver, fake_device
 
 
@@ -207,8 +210,8 @@ async def test_planning_turn_uses_live_images(monkeypatch, vision, memory):
 
     async with fake_device(driver=driver) as device:
         screen = StepScreen(ScreenProvider(device))
-        registry = ToolRegistry.from_tools(device, [], ToolsConfig(), screen=screen)
-        session = RunSession(device, screen, registry, None)
+        registry = RunToolDispatcher.from_tools(device, [], ToolsConfig(), screen=screen)
+        session = RunSession(device, screen, registry)
         flow = PlanningWorkflow(
             planner, NoSubgoalSelector(), resource_manager=await run_resources(session, memory)
         )

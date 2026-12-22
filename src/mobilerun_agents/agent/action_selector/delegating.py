@@ -2,16 +2,16 @@
 
 from mobilerun_core import Action, AsyncDevice
 
-from mobilerun_agents.agent.models.selection import Selection
-from mobilerun_agents.agent.models.turn import PromptMemory, TurnContext
-from mobilerun_agents.agent.tools.atomic import AtomicTool
-from mobilerun_agents.agent.tools.registry import ToolRegistry
-from mobilerun_agents.agent.workflows.core.state import AgentState
-from mobilerun_agents.config.prompts import render_prompt
+from mobilerun_agents.agent.tools.dispatcher import RunToolDispatcher
+from mobilerun_agents.errors.invalid_response import InvalidResponse
+from mobilerun_agents.models.agent.selection import Selection
+from mobilerun_agents.models.agent.turn import PromptMemory, TurnContext
+from mobilerun_agents.models.tools.atomic_tool import AtomicTool
+from mobilerun_agents.models.workflows.state import AgentState
+from mobilerun_agents.utils.prompts.rendering import render_prompt
 
 from .base import ActionSelector
 from .decision_model.base import DecisionSelector
-from .llm.calls import InvalidResponse
 
 
 class DelegatingSelector(ActionSelector):
@@ -37,7 +37,7 @@ class DelegatingSelector(ActionSelector):
         ctx: TurnContext[AgentState],
         device: AsyncDevice,
         memory: PromptMemory[AgentState],
-        registry: ToolRegistry,
+        registry: RunToolDispatcher,
     ) -> Selection:
         state = await ctx.store.get_state()
         if state.current is None:
@@ -72,7 +72,7 @@ class DelegatingSelector(ActionSelector):
         ctx: TurnContext[AgentState],
         device: AsyncDevice,
         memory: PromptMemory[AgentState],
-        registry: ToolRegistry,
+        registry: RunToolDispatcher,
     ) -> Selection:
         selection = await self.delegate.select(ctx, device, memory, registry)
         if any(call.tool_name == "delegate" for call in selection.calls):

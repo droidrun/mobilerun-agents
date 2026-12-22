@@ -6,8 +6,9 @@
 
 **Contents:**
 
-- `__init__.py` — model and selector exports.
-- `base.py` — `DecisionModel` contract and `DecisionSelector`.
+- `__init__.py` — public decision selector exports.
+- `base.py` — `DecisionSelector`.
+- [Selection models](../../../models/selection/README.md) — `DecisionModel`, decisions and action candidates.
 - `images.py` — prepare Jev input images and retain the visible bounds.
 - `typesafe.py` — TypeSafe Jev requests and response decoding.
 

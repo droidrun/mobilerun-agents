@@ -57,7 +57,7 @@ def test_real_env_requires_smoke_marker_and_option(monkeypatch, tmp_path, reques
     assert __import__("os").environ["FAKE_API_KEY"] == "fake"
     monkeypatch.delenv("FAKE_API_KEY")
     request.node.get_closest_marker = lambda _: None
-    request.node.path = Path(conftest.__file__).parent / "smoke/test_example.py"
+    request.node.path = Path(conftest.__file__).parent / "unit/smoke/test_example.py"
     conftest.real_env._fixture_function(monkeypatch, None, request)
     assert __import__("os").environ["FAKE_API_KEY"] == "fake"
 
@@ -146,7 +146,7 @@ with pytest.MonkeyPatch.context() as patch:
             "-c",
             script,
             str(root / "conftest.py"),
-            str(root / "smoke/conftest.py"),
+            str(root / "unit/smoke/conftest.py"),
             env["HOME"],
         ],
         env=env,

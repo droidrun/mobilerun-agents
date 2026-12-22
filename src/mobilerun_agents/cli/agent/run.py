@@ -1,140 +1,100 @@
-"""Run the selected workflow on a device."""
+"""Run an agent locally or submit a hosted task."""
+
+import asyncio
+import json
+import sys
+from contextlib import nullcontext, redirect_stdout
+from typing import Any
 
 import click
-from mobilerun.cli.base import menu, prompts
-from mobilerun.cli.devices.base.device import device_command
-from mobilerun.core.operator import load_operator
-from mobilerun.core.runs import recording_scope
-from mobilerun.errors import PluginAPIVersionError
-from mobilerun.errors.operator_plugins import OperatorPluginError
-from mobilerun.models.results import ExecutionResult
-from mobilerun_core import AsyncDevice
-from pydantic import BaseModel
+from mobilerun.cli.base.billing import paid
+from mobilerun.cli.base.run import coro
+from mobilerun.cli.devices.base.selection import open_client
+from mobilerun.cli.utils.connection.device import pick_device
+from mobilerun.models.billing import Billing
 
-from mobilerun_agents.agent.action_selector.loader import build_setup
-from mobilerun_agents.agent.auth import CredentialMissing
-from mobilerun_agents.agent.logs import configure_cli_logging
-from mobilerun_agents.agent.operators.agent import AgentOperator
-from mobilerun_agents.agent.operators.planning import PlanningOperator
-from mobilerun_agents.cli.agent.configuration import VISION_MODES, load_config
-from mobilerun_agents.config.loader import ConfigLoader
-from mobilerun_agents.config.user_config import Vision
-from mobilerun_agents.errors import UnknownModel
+from mobilerun_agents.agent.operators.cloud import CloudAgentOperator
+from mobilerun_agents.models.cloud.tasks import OperatorTaskOptions
+from mobilerun_agents.models.config import Vision
+
+from .helpers.local_run import local_run
+from .helpers.run_command import RunCommand
 
 
-class _RunCommand(click.Command):
-    def invoke(self, ctx: click.Context) -> object:
-        if ctx.params.get("operator_name") is not None and (
-            ctx.params.get("setup") is not None
-            or ctx.params.get("vision") is not None
-            or any(ctx.params.get(flag) for flag in ("mask", "mask_recording", "full_evidence"))
-        ):
-            raise click.UsageError(
-                "--operator cannot be combined with --setup, --vision, --mask, "
-                "--mask-recording, or --full-evidence."
-            )
-        return super().invoke(ctx)
-
-
-@click.command(cls=_RunCommand)
-@click.argument("goal", required=False)
-@click.option(
-    "--agent-config", type=click.Path(exists=True, dir_okay=False), help="Agent settings file."
-)
-@click.option("--setup", help="Use this named setup instead of the default.")
-@click.option("--operator", "operator_name", help="Use an installed operator plugin by name.")
-@click.option("--steps", type=click.IntRange(min=1))
-@click.option("--no-record", is_flag=True, help="Do not save a recording for this run.")
-@click.option(
-    "--full-evidence", is_flag=True, help="Also record before/after UI trees and screenshots."
-)
-@click.option(
-    "--mask",
-    is_flag=True,
-    help="Replace password fields and vault values in agent UI tree text, descriptions and hints "
-    'with "***" '
-    "and black out their screenshot areas. Otherwise secrets may be sent to the LLM.",
-)
-@click.option(
-    "--mask-recording",
-    is_flag=True,
-    help="With --full-evidence, replace password fields and vault values in recorded UI tree text, descriptions and hints "
-    'with "***" and black out their screenshot areas. Otherwise secrets may be stored.',
-)
-@click.option(
-    "--vision",
-    type=click.Choice(VISION_MODES),
-    help="Override selector vision for this run.",
-)
-@device_command
-async def run(
+@paid(Billing("cloud runs: cloud task credits"), when=lambda ctx: not ctx.params["local"])
+@click.command(cls=RunCommand, params=local_run.params.copy())
+@click.option("--local", is_flag=True, help="Run on this machine with your model key.")
+@click.option("--model", help="Cloud model. Defaults to the API's choice.")
+@click.option("--reasoning/--no-reasoning", default=None, help="Override cloud reasoning.")
+@click.option("--timeout", type=int, help="Cloud execution timeout in seconds.")
+def run(
+    local: bool,
+    as_json: bool,
     goal: str | None,
-    agent_config: str | None,
-    setup: str | None,
-    operator_name: str | None,
+    device_arg: str | None,
+    device_option: str | None,
+    base_url: str | None,
     steps: int | None,
-    no_record: bool,
-    full_evidence: bool,
-    mask: bool,
-    mask_recording: bool,
     vision: Vision | None,
-    device: AsyncDevice,
+    model: str | None,
+    reasoning: bool | None,
+    timeout: int | None,
+    **local_options: Any,
 ) -> None:
-    """Run GOAL on a mobile device."""
-    configure_cli_logging(debug=bool(click.get_current_context().find_root().params.get("debug")))
-    try:
-        if goal is None:
-            if not menu.is_interactive():
-                raise click.UsageError("Missing argument 'GOAL'.")
-            goal = (await prompts.text_prompt_async("goal")).strip()
-            if not goal:
-                raise click.exceptions.Exit(0)
-        config = load_config(agent_config)
-        if operator_name and (config.agent.mask_screens or config.recording.mask_recordings):
-            raise click.UsageError(
-                "--operator cannot be combined with --setup, --vision, --mask, "
-                "--mask-recording, or --full-evidence (including configured masking)."
+    """Run GOAL in the cloud by default, or use --local.
+
+    In a terminal, pick a backend unless a flag selects it.
+    Cloud runs return a task ID. Follow it with `mobilerun agent status TASK_ID`.
+    """
+    if local:
+        ctx = click.get_current_context()
+        output = sys.stdout if as_json else None
+        with redirect_stdout(sys.stderr) if as_json else nullcontext():
+            ctx.invoke(
+                local_run,
+                goal=goal,
+                device_arg=device_arg,
+                device_option=device_option,
+                steps=steps,
+                vision=vision,
+                output=output,
+                yes=ctx.params["yes"],
+                **local_options,
             )
-        with ConfigLoader.override(config), recording_scope(enabled=not no_record):
-            try:
-                if operator_name:
-                    factory = load_operator(operator_name)
-                    try:
-                        operator = factory(extensions=())
-                    except TypeError as exc:
-                        raise click.ClickException(
-                            f"Operator '{operator_name}' could not be constructed: {exc}"
-                        ) from None
-                else:
-                    spec = await build_setup(setup, vision)
-                    mask_screens = mask or config.agent.mask_screens
-                    mask_recordings = mask_recording or config.recording.mask_recordings
-                    operator = (
-                        PlanningOperator(
-                            planner=spec.planner,
-                            executor=spec.executor,
-                            full_evidence=full_evidence,
-                            mask_screens=mask_screens,
-                            mask_recordings=mask_recordings,
-                        )
-                        if spec.planner is not None
-                        else AgentOperator(
-                            selector=spec.selector,
-                            full_evidence=full_evidence,
-                            mask_screens=mask_screens,
-                            mask_recordings=mask_recordings,
-                        )
-                    )
-            except (
-                CredentialMissing,
-                UnknownModel,
-                OperatorPluginError,
-                PluginAPIVersionError,
-                ValueError,
-            ) as exc:
-                raise click.ClickException(str(exc)) from None
-            result: ExecutionResult[BaseModel] = await operator.do(device, goal, max_steps=steps)
-    except KeyboardInterrupt:
-        raise click.exceptions.Exit(130) from None
-    if not result.success:
-        raise click.exceptions.Exit(1)
+        return
+
+    assert goal is not None  # RunCommand resolves missing cloud goals before billing.
+    options: OperatorTaskOptions = {}
+    if model is not None:
+        options["llm_model"] = model
+    if vision is not None:
+        options["vision"] = vision != "off"
+    if reasoning is not None:
+        options["reasoning"] = reasoning
+    if timeout is not None:
+        options["execution_timeout"] = timeout
+    if steps is not None:
+        options["max_steps"] = steps
+    task_id = _submit(goal, device_arg or device_option, base_url, as_json, options)
+    if as_json:
+        click.echo(json.dumps({"task_id": task_id}))
+    else:
+        click.echo(f"Task ID: {task_id}\nFollow it: mobilerun agent status {task_id}")
+
+
+@coro
+async def _submit(
+    goal: str,
+    device_id: str | None,
+    base_url: str | None,
+    as_json: bool,
+    options: OperatorTaskOptions,
+) -> str:
+    async with open_client(base_url=base_url, cloud=True) as session:
+        if device_id is None:
+            with redirect_stdout(sys.stderr) if as_json else nullcontext():
+                device_id = (await pick_device(session, "cloud")).id
+        try:
+            return await CloudAgentOperator(session).submit(device_id, goal, **options)
+        except asyncio.CancelledError:
+            raise click.Abort() from None

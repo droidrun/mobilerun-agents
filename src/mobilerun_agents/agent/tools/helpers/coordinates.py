@@ -4,11 +4,8 @@ from collections.abc import Collection
 
 from mobilerun.models.screen import ModelGeometry
 
-from mobilerun_agents.config.prompts import render_prompt
-
-
-class CoordinateError(ValueError):
-    """A point was rejected by the local, deterministic bounds check."""
+from mobilerun_agents.errors.coordinate import CoordinateError
+from mobilerun_agents.utils.prompts.rendering import render_prompt
 
 
 def coordinate_pairs(fields: Collection[str]) -> tuple[tuple[str, str], ...]:

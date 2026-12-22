@@ -4,13 +4,13 @@ build-backend = "hatchling.build"
 
 [project]
 name = "mobilerun-agents"
-version = "0.1.0"
+version = "0.2.0"
 description = "LLM-powered agents for Mobilerun"
 readme = "README.md"
 requires-python = ">=3.11,<3.14"
 license = {file = "LICENSE"}
 dependencies = [
-  "mobilerun>=1.0.0,<2", "mobilerun-core>=2.0.0,<3", "mobilerun-sdk>=6.4.0,<7",
+  "mobilerun>=2.0.0,<2.1", "mobilerun-core>=3.0.0,<3.1", "mobilerun-sdk>=6.8.0,<7",
   "llama-index-core>=0.14.26", "llama-index-workflows>=2.16.0",
   "llama-index-llms-openai>=0.9.0", "llama-index-llms-openai-like>=0.9.0",
   "llama-index-llms-google-genai>=0.12.0", "llama-index-llms-ollama>=0.12.0",
@@ -41,7 +41,8 @@ include = ["/src", "/pyproject.toml", "/README.md", "/CHANGELOG.md", "/CONTRIBUT
 
 [tool.pytest.ini_options]
 pythonpath = ["."]
-testpaths = ["tests"]
+testpaths = ["tests/unit"]
+addopts = ["--ignore=tests/demos"]
 markers = ["smoke: opt-in real-world smoke tests", "smoke_llm: smoke tests consuming LLM tokens"]
 
 [tool.ruff]
@@ -65,11 +66,8 @@ follow_imports = "silent"
 
 [project.entry-points."mobilerun.cli"]
 agent = "mobilerun_agents.cli.agent.group:agent"
-macro-agent = "mobilerun_agents.cli.macro_agent.group:macro_agent"
 
-[project.entry-points."mobilerun.macro_handoff"]
-agent_macro = "mobilerun_agents.cli.macro_agent.replay:replay_handoff"
 
 [project.entry-points."mobilerun.operators"]
-agent = "mobilerun_agents:AgentOperator"
+agent = "mobilerun_agents:LocalAgentOperator"
 planning = "mobilerun_agents:PlanningOperator"

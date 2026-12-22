@@ -10,28 +10,27 @@ from llama_index.core.base.llms.types import ChatMessage, ChatResponse, ImageBlo
 from mobilerun_core import AsyncDevice
 
 from mobilerun_agents.agent.action_selector.base import ActionSelector
-from mobilerun_agents.agent.models.selection import ChatTurn, SelectedCall, Selection
-from mobilerun_agents.agent.models.turn import PromptMemory, TurnContext
-from mobilerun_agents.agent.tools.atomic import is_native_tool
-from mobilerun_agents.agent.tools.helpers import coordinate_pairs, visual_tool_names
-from mobilerun_agents.agent.tools.helpers.elements import tap_eligible
-from mobilerun_agents.agent.tools.registry import ToolRegistry
-from mobilerun_agents.agent.utils.llama_index.messages import chat_messages
-from mobilerun_agents.agent.workflows.core.state import AgentState
-from mobilerun_agents.config.loader import ConfigLoader
-from mobilerun_agents.config.prompts import render_prompt
-from mobilerun_agents.config.user_config import AgentConfig, Vision
-
-from .calls import InvalidResponse
-from .image import ModelImage
-from .models import Capabilities, NativeToolAPI
-from .parsing import (
-    ToolCallParseResult,
-    ToolCallParseStatus,
+from mobilerun_agents.agent.action_selector.llm.parsing import (
     coerce_arguments,
     parse_native_tool_calls,
     parse_tool_calls_detailed,
 )
+from mobilerun_agents.agent.tools.atomic import is_native_tool
+from mobilerun_agents.agent.tools.dispatcher import RunToolDispatcher
+from mobilerun_agents.agent.tools.helpers.coordinates import coordinate_pairs
+from mobilerun_agents.agent.tools.helpers.elements import tap_eligible
+from mobilerun_agents.agent.tools.helpers.usage import visual_tool_names
+from mobilerun_agents.errors.invalid_response import InvalidResponse
+from mobilerun_agents.models.agent.selection import ChatTurn, SelectedCall, Selection
+from mobilerun_agents.models.agent.turn import PromptMemory, TurnContext
+from mobilerun_agents.models.config import AgentConfig, Vision
+from mobilerun_agents.models.selection.image import ModelImage
+from mobilerun_agents.models.selection.provider import Capabilities, NativeToolAPI
+from mobilerun_agents.models.selection.tool_calls import ToolCallParseResult, ToolCallParseStatus
+from mobilerun_agents.models.workflows.state import AgentState
+from mobilerun_agents.storage.config_file import ConfigLoader
+from mobilerun_agents.utils.llama_index.messages import chat_messages
+from mobilerun_agents.utils.prompts.rendering import render_prompt
 
 
 class LLMSelector(ActionSelector):
@@ -61,7 +60,7 @@ class LLMSelector(ActionSelector):
         ctx: TurnContext[AgentState],
         device: AsyncDevice,
         memory: PromptMemory[AgentState],
-        registry: ToolRegistry,
+        registry: RunToolDispatcher,
     ) -> Selection:
         state = await ctx.store.get_state()
         snapshot = state.current

@@ -4,30 +4,38 @@ from datetime import UTC, datetime
 import pytest
 from llama_index.core.base.llms.types import ImageBlock
 from llama_index.core.memory import Memory
-from mobilerun.core.runs import ActionRecording
 from mobilerun.core.screen import ScreenProvider
-from mobilerun.models.context import ContextItem
-from mobilerun_core import Element, FocusEvidence, Observation, PhoneState, ScreenGeometry
+from mobilerun_core import (
+    Element,
+    FocusEvidence,
+    Observation,
+    PhoneState,
+    ScreenGeometry,
+)
 from pydantic import BaseModel
 from workflows import Context
 from workflows.context.serializers import JsonSerializer
 from workflows.errors import WorkflowCancelledByUser
 
-from mobilerun_agents.agent.action_selector import ActionSelector, Selection
-from mobilerun_agents.agent.events import Acted, Finished, Observed, Subgoal
+from mobilerun_agents.agent.action_selector import ActionSelector
 from mobilerun_agents.agent.logs.console import ConsoleLog
-from mobilerun_agents.agent.logs.memory import MemoryDetail
 from mobilerun_agents.agent.memory.blocks.last_subgoal import LastSubgoalBlock
 from mobilerun_agents.agent.memory.memory import RunMemory
-from mobilerun_agents.agent.models.selection import SelectedCall
-from mobilerun_agents.agent.planner import Finish, Plan, Planner
+from mobilerun_agents.agent.planner import Planner
 from mobilerun_agents.agent.tools.declarations.decorator import tool
+from mobilerun_agents.agent.tools.dispatcher import RunToolDispatcher
 from mobilerun_agents.agent.tools.registry import ToolRegistry
-from mobilerun_agents.agent.workflows.core.snapshot import StepScreen
-from mobilerun_agents.agent.workflows.core.state import PlanningState
-from mobilerun_agents.agent.workflows.planning import PlanningWorkflow, executor_kind
-from mobilerun_agents.agent.workflows.resources import RunSession, run_resources
-from mobilerun_agents.config.user_config import AgentConfig, MemoryConfig, MobileConfig, ToolsConfig
+from mobilerun_agents.agent.workflows.core.snapshot.screen import StepScreen
+from mobilerun_agents.agent.workflows.planning import PlanningWorkflow
+from mobilerun_agents.models.agent.context import ContextItem
+from mobilerun_agents.models.agent.plan import Finish, Plan
+from mobilerun_agents.models.agent.selection import SelectedCall, Selection
+from mobilerun_agents.models.config import AgentConfig, MemoryConfig, MobileConfig, ToolsConfig
+from mobilerun_agents.models.events import Acted, Finished, MemoryDetail, Observed, Subgoal
+from mobilerun_agents.models.workflows.session import RunSession
+from mobilerun_agents.models.workflows.state import PlanningState
+from mobilerun_agents.utils.selection.kind import executor_kind
+from mobilerun_agents.utils.workflows.resources import run_resources
 from tests.unit.device_fixtures import FakeDriver, ScriptedStateProvider, fake_device
 
 
@@ -126,14 +134,14 @@ async def make_workflow(phone):
         """Record a fake tick without contacting the device."""
         return "tick"
 
-    async def make(
-        planner, executor, *, device=None, recorder=None, context_supplier=None, **options
-    ):
+    async def make(planner, executor, *, device=None, resource_tools=None, **options):
         device = device or phone
 
         screen = StepScreen(ScreenProvider(device))
-        registry = ToolRegistry.from_tools(device, [tick], ToolsConfig(), screen=screen)
-        session = RunSession(device, screen, registry, recorder, context_supplier)
+        registry = RunToolDispatcher.from_tools(
+            device, [tick], ToolsConfig(), screen=screen, resource_tools=resource_tools
+        )
+        session = RunSession(device, screen, registry)
         memory = RunMemory.for_planner(
             MobileConfig(memory=options.get("memory_config") or MemoryConfig()),
             PlanningState(executor=executor_kind(executor)),
@@ -223,7 +231,7 @@ async def test_planner_prompt_describes_executor_and_context_restores_it(
 @pytest.mark.anyio
 async def test_planner_replans_after_jev_abstains(make_workflow):
     from mobilerun_agents.agent.action_selector import DecisionSelector, DelegatingSelector
-    from mobilerun_agents.config.user_config import DecisionConfig
+    from mobilerun_agents.models.config import DecisionConfig
     from tests.unit.agent.action_selector.test_delegating_selector import Model, Stub
 
     planner = FakePlanner(
@@ -254,8 +262,8 @@ async def test_planner_replans_after_jev_abstains(make_workflow):
 @pytest.mark.anyio
 async def test_planner_prompt_includes_raw_jev_abstention(make_workflow):
     from mobilerun_agents.agent.action_selector import DecisionSelector
-    from mobilerun_agents.agent.action_selector.decision_model.base import Decision
     from mobilerun_agents.agent.planner import LlamaIndexPlanner
+    from mobilerun_agents.models.selection.decision import Decision
     from tests.unit.agent.action_selector.test_typesafe_decision_model import Model
     from tests.unit.agent.planner.test_llama_index import Replies
 
@@ -286,7 +294,7 @@ async def test_planner_prompt_includes_raw_jev_abstention(make_workflow):
 @pytest.mark.anyio
 async def test_delegation_retry_and_intent_are_local_to_each_planning_child(make_workflow):
     from mobilerun_agents.agent.action_selector import DecisionSelector, DelegatingSelector
-    from mobilerun_agents.agent.action_selector.llm.calls import InvalidResponse
+    from mobilerun_agents.errors.invalid_response import InvalidResponse
     from tests.unit.agent.action_selector.test_delegating_selector import Model, Stub, pick
 
     class Primary(DecisionSelector):
@@ -360,28 +368,6 @@ async def test_planner_reconsiders_each_subgoal_and_saves_one_ordered_action_his
 
 
 @pytest.mark.anyio
-async def test_planner_offsets_child_action_numbers_but_not_device_links(
-    make_workflow, phone, tmp_path
-):
-    wait = SelectedCall(tool_id="wait", tool_name="wait", tool_kwargs={})
-    planner = FakePlanner(Plan(("first",)), Plan(("second",)), Finish(True, "done", None))
-    selector = FakeSelector(wait, complete(), wait, complete())
-    async with ActionRecording(phone, runs_dir=tmp_path / "runs") as recorder:
-        await phone.wait(0)  # Caller-owned recorder already has step 1.
-        flow = await make_workflow(planner, selector, recorder=recorder)
-        handler = flow.run(goal="Run two subgoals")
-        links = [
-            (event.action.step, event.step_ids)
-            async for event in handler.stream_events()
-            if isinstance(event, Acted)
-        ]
-        assert (await handler).status.success
-        await phone.wait(0)
-        assert recorder.step_index == 4
-    assert links == [(1, [2]), (2, []), (3, [3]), (4, [])]
-
-
-@pytest.mark.anyio
 async def test_console_keeps_memory_for_second_child_when_first_makes_no_action(
     make_workflow, caplog
 ):
@@ -424,12 +410,23 @@ async def test_planner_observes_fresh_ui_images_and_context_for_free(
     contexts = [ContextItem("test", "screen", {"name": package}) for package in packages]
     pending = iter(contexts)
 
-    async def context():
-        return [next(pending)]
+    from mobilerun_core import Mailbox
+
+    class Mail(Mailbox):
+        id = None
+
+        @property
+        def address(self):
+            return next(pending).data["name"]
+
+        async def wait_for_otp(self, **kwargs):
+            raise AssertionError("only context should be read")
+
+    resource_tools = ToolRegistry.default().toolset({"test": Mail()})
 
     planner = FakePlanner(Plan(("First",)), Plan(("Second",)), Finish(True, "Done"))
     flow = await make_workflow(
-        planner, FakeSelector(complete("done"), complete("")), context_supplier=context
+        planner, FakeSelector(complete("done"), complete("")), resource_tools=resource_tools
     )
     handler = flow.run(goal="Check battery", max_steps=5)
     events = [event async for event in handler.stream_events()]
@@ -450,7 +447,9 @@ async def test_planner_observes_fresh_ui_images_and_context_for_free(
         package in item.ui.formatted_text
         for item, package in zip(snapshots, packages[::2], strict=True)
     )
-    assert [item.device_context for item in snapshots] == [[item] for item in contexts[::2]]
+    assert [item.device_context for item in snapshots] == [
+        [ContextItem("test", "mailbox", {"address": item.data["name"]})] for item in contexts[::2]
+    ]
     assert all("screenshot" not in item.model_dump() for item in snapshots)
     assert not any(path.is_file() for path in tmp_path.rglob("*"))
 
@@ -459,8 +458,8 @@ async def test_planner_observes_fresh_ui_images_and_context_for_free(
 async def test_vision_planner_reads_full_ui_after_child_completes_without_message(
     make_workflow, phone, monkeypatch, tmp_path
 ):
-    from mobilerun_agents.agent.action_selector.llm.models import Capabilities
     from mobilerun_agents.agent.planner import LlamaIndexPlanner
+    from mobilerun_agents.models.selection.provider import Capabilities
     from tests.unit.agent.planner.test_llama_index import Replies
 
     monkeypatch.setattr(
@@ -645,8 +644,8 @@ async def test_custom_planner_cannot_finish_last_turn_with_blank_failure(make_wo
 @pytest.mark.anyio
 async def test_planning_console_reports_subgoal_turn_and_final_budgets(phone, caplog):
     from mobilerun_agents.agent.operators import PlanningOperator
-    from mobilerun_agents.config.loader import ConfigLoader
-    from mobilerun_agents.config.user_config import MobileConfig
+    from mobilerun_agents.models.config import MobileConfig
+    from mobilerun_agents.storage.config_file import ConfigLoader
 
     caplog.set_level("INFO", logger="mobilerun_agents.agent.logs.console")
     config = MobileConfig()
@@ -654,7 +653,6 @@ async def test_planning_console_reports_subgoal_turn_and_final_budgets(phone, ca
     operator = PlanningOperator(
         FakePlanner(Plan(("Search eBay",)), Plan(("Try again",)), Finish(False, "Price hidden")),
         FakeSelector(complete(), complete()),
-        record=False,
     )
     with ConfigLoader.override(config):
         result = await operator.do(phone, "Find the price", max_steps=60)
