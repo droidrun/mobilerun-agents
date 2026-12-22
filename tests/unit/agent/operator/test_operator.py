@@ -1,6 +1,7 @@
 import asyncio
 import json
 import logging
+import re
 from datetime import date
 from enum import Enum
 from pathlib import Path
@@ -15,6 +16,7 @@ from mobilerun.models.context import ContextItem
 from mobilerun.models.results import ExecutionResult
 from mobilerun_core import Device
 from mobilerun_core.domains import DictCredentials
+from mobilerun_core.testing import FakeDevice, FakeMailbox
 from pydantic import (
     BaseModel,
     ConfigDict,
@@ -69,6 +71,88 @@ class ScriptPlanner(Planner):
         if self.turn == 1:
             return Plan(("enter text",))
         return Finish(success=True, message="done", output={"count": 1})
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("planning", [False, True])
+async def test_plain_tool_runs_with_device_and_context_injected(config, planning):
+    async def lookup_order(email: str, device: Device, ctx: Context) -> str:
+        """Find the newest order for an email address."""
+        assert email == "buyer@example.test"
+        assert device is phone
+        assert (await ctx.store.get_state()).goal
+        return "A-17"
+
+    class Selector(ActionSelector):
+        async def select(self, ctx, device, memory, registry):
+            actions = (await ctx.store.get_state()).actions
+            if not actions:
+                name, arguments = "lookup_order", {"email": "buyer@example.test"}
+            else:
+                assert actions[-1].ok
+                assert "A-17" in actions[-1].summary
+                name, arguments = "complete", {"success": True, "message": actions[-1].summary}
+            return Selection(
+                calls=[SelectedCall(tool_id=name, tool_name=name, tool_kwargs=arguments)]
+            )
+
+    class OrderPlanner(Planner):
+        wants_screenshot = False
+
+        async def plan(self, ctx, memory):
+            results = (await ctx.store.get_state()).results
+            if not results:
+                return Plan(("Look up the newest order",))
+            return Finish(success=True, message=results[-1].status.message)
+
+    selector = Selector()
+    operator = (
+        PlanningOperator(OrderPlanner(), selector, tools=[lookup_order], record=False)
+        if planning
+        else AgentOperator(selector, tools=[lookup_order], record=False)
+    )
+    with ConfigLoader.override(config):
+        async with FakeDevice.build() as phone:
+            result = await operator.do(phone, "Look up the newest order", max_steps=5)
+
+    assert result.success
+    assert result.answer is not None and "A-17" in result.answer
+
+
+@pytest.mark.parametrize("operator", [AgentOperator, PlanningOperator])
+@pytest.mark.parametrize(
+    "invalid", ["sync", "no-docstring", "no-type-hint", "mailbox", "bound-method"]
+)
+def test_invalid_tools_fail_at_construction(operator, invalid):
+    def sync_tool() -> str:
+        """Return a fixture value."""
+        return "order"
+
+    async def undocumented_tool() -> str:
+        return "order"
+
+    async def untyped_tool(email) -> str:
+        """Return a fixture value."""
+        return "order"
+
+    item = {
+        "sync": sync_tool,
+        "no-docstring": undocumented_tool,
+        "no-type-hint": untyped_tool,
+        "mailbox": FakeMailbox(),
+        "bound-method": FakeDevice.build().tap,
+    }[invalid]
+    message = {
+        "sync": "Tools must be async functions with a docstring",
+        "no-docstring": "Tools must be async functions with a docstring",
+        "no-type-hint": "Tool parameter 'email' needs a type hint",
+    }.get(
+        invalid,
+        "tools= takes async functions. Wrap a method of your own object with tool(...). "
+        "Pass devices, mailboxes and other domain objects in extensions=.",
+    )
+    with pytest.raises(TypeError, match=f"^{re.escape(message)}$"):
+        operator(tools=[item])
 
 
 @pytest.mark.anyio

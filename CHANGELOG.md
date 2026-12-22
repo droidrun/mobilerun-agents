@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Accept plain async functions with docstrings in `tools=` and validate them when constructing the operator.
+
 - Record tools passed through `tools=` as `tool_call` rows with their arguments and omit those rows from macros.
   Pass credential references as arguments. The built-in `complete` and memory tools produce no recording rows.
 

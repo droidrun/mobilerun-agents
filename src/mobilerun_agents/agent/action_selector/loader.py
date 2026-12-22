@@ -6,6 +6,7 @@ from typing import Literal
 from google.genai.types import HttpOptions
 from llama_index.core.llms import LLM
 from llama_index.llms.openai.utils import O1_MODELS
+from mobilerun.errors.base import MobilerunError
 from pydantic import SecretStr
 
 from mobilerun_agents.agent.action_selector.base import ActionSelector
@@ -24,7 +25,7 @@ Role = Literal["agent", "executor"]
 LLMRole = Literal["agent", "planner", "executor"]
 
 
-class NoModelConfigured(ValueError):
+class NoModelConfigured(MobilerunError, ValueError):
     """Neither a configured selector nor a provider credential was available."""
 
 
