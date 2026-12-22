@@ -15,26 +15,18 @@ from llama_index.core.base.llms.types import ChatMessage, ChatResponse, TextBloc
 from llama_index.core.llms.function_calling import FunctionCallingLLM
 from llama_index.core.llms.llm import LLM
 from llama_index.core.tools import BaseTool
-from mobilerun.errors.base import MobilerunError
-from openai.types.chat.completion_create_params import CompletionCreateParamsBase
-from openai.types.responses.response_create_params import ResponseCreateParamsBase
 from openinference.instrumentation import suppress_tracing
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
-from mobilerun_agents.config.prompts import render_prompt
-from mobilerun_agents.config.user_config import DecisionConfig
-
-_DEFAULT_TIMEOUT = DecisionConfig().timeout
-
-
-class InvalidResponse(ValueError):
-    """A model-correctable problem. Its message must be safe to send to the model."""
-
-    usage: "Usage | None" = None
-
-
-class _RequestError(MobilerunError, RuntimeError):
-    """Safe for the base CLI renderer; details are debug-only exception notes."""
+from mobilerun_agents.config.settings import (
+    BAD_REQUEST_TAGS,
+    DEFAULT_DECISION_TIMEOUT,
+    REQUEST_FIELDS,
+)
+from mobilerun_agents.errors.invalid_response import InvalidResponse
+from mobilerun_agents.errors.request_error import _RequestError
+from mobilerun_agents.models.selection.usage import Usage
+from mobilerun_agents.utils.prompts.rendering import render_prompt
 
 
 class _BadRequestBody(BaseModel):
@@ -43,25 +35,7 @@ class _BadRequestBody(BaseModel):
     type: str | None = None
 
 
-_REQUEST_FIELDS = (
-    ResponseCreateParamsBase.__annotations__.keys()
-    | CompletionCreateParamsBase.__annotations__.keys()
-)
 _REQUEST_BODY = TypeAdapter(dict[str, object])
-_BAD_REQUEST_TAGS = frozenset(
-    {
-        "invalid_request_error",
-        "invalid_value",
-        "invalid_type",
-        "invalid_parameter",
-        "unsupported_parameter",
-        "unsupported_value",
-        "missing_required_parameter",
-        "invalid_json_schema",
-        "model_not_found",
-        "context_length_exceeded",
-    }
-)
 
 
 def _bad_request(exc: openai.BadRequestError, log_response: bool) -> _RequestError:
@@ -70,7 +44,7 @@ def _bad_request(exc: openai.BadRequestError, log_response: bool) -> _RequestErr
     except ValidationError:
         return _RequestError("LLM request failed (400)")
     field = ""
-    if body.param in _REQUEST_FIELDS:
+    if body.param in REQUEST_FIELDS:
         try:
             sent = _REQUEST_BODY.validate_json(exc.request.content)
         except (ValidationError, RuntimeError):  # Body unavailable or not a JSON object.
@@ -81,19 +55,9 @@ def _bad_request(exc: openai.BadRequestError, log_response: bool) -> _RequestErr
     error = _RequestError(f"LLM request failed (400{field})")
     if log_response:
         for label, value in (("code", body.code), ("type", body.type)):
-            if value in _BAD_REQUEST_TAGS:
+            if value in BAD_REQUEST_TAGS:
                 error.add_note(f"{label}: {value}")
     return error
-
-
-class Usage(BaseModel):
-    """Counts per received reply. None means unreported, not zero."""
-
-    request_tokens: int | None = None
-    response_tokens: int | None = None
-    total_tokens: int | None = None
-    reasoning_tokens: int | None = None
-    requests: int = 1
 
 
 class _WireModel(BaseModel):
@@ -231,7 +195,7 @@ async def _stream(
 async def achat(
     llm: LLM,
     messages: Sequence[ChatMessage],
-    timeout: float = _DEFAULT_TIMEOUT,
+    timeout: float = DEFAULT_DECISION_TIMEOUT,
     stream: bool = False,
     tools: Sequence[BaseTool] | None = None,
     log_response: bool = True,

@@ -1,15 +1,13 @@
 """Android prompt indices go through core's native obstruction checks."""
 
 import asyncio
-import json
 
 import pytest
-from mobilerun.core.runs import ActionRecording
 from mobilerun.core.screen import ScreenOptions, ScreenProvider
 
-from mobilerun_agents.agent.tools.registry import ToolRegistry
-from mobilerun_agents.agent.workflows.core.snapshot import StepScreen
-from mobilerun_agents.config.user_config import ToolsConfig
+from mobilerun_agents.agent.tools.dispatcher import RunToolDispatcher
+from mobilerun_agents.agent.workflows.core.snapshot.screen import StepScreen
+from mobilerun_agents.models.config import ToolsConfig
 from tests.unit.device_fixtures import FakeDriver, device_turn, execute_tool, fake_device
 
 
@@ -37,13 +35,10 @@ def driver_for(children):
 
 
 async def pick(driver, label, normalized=False):
-    async def approve(action, args):
-        return action == "device.tap_element"
-
-    async with fake_device(driver=driver, hitl_gate=approve) as device:
+    async with fake_device(driver=driver) as device:
         screen = StepScreen(ScreenProvider(device, options=ScreenOptions(normalized=normalized)))
         snapshot = await screen.observe()
-        registry = ToolRegistry.from_tools(
+        registry = RunToolDispatcher.from_tools(
             device, (), ToolsConfig(), screen=screen, native_names={"tap_element"}
         )
         turn = device_turn(device, snapshot, registry)
@@ -95,34 +90,3 @@ def test_normalized_indexed_actions_tap_native_pixels():
     assert "(861,895,972,945)" in snapshot.ui.formatted_text
     assert result.success
     assert taps == [(990, 2210)]
-
-
-def test_normalized_indexed_tap_records_native_pixels(tmp_path):
-    async def approve(action, args):
-        return action == "device.tap_element"
-
-    async def check():
-        driver = driver_for([node("send", (930, 2150, 1050, 2270))])
-        async with fake_device(driver=driver, hitl_gate=approve) as device:
-            opts = ScreenOptions(normalized=True)
-            async with ActionRecording(device, runs_dir=tmp_path) as recorder:
-                screen = StepScreen(ScreenProvider(device, options=opts))
-                snapshot = await screen.observe()
-                registry = ToolRegistry.from_tools(
-                    device,
-                    (),
-                    ToolsConfig(),
-                    screen=screen,
-                    native_names={"tap_element"},
-                )
-                turn = device_turn(device, snapshot, registry)
-                assert (await execute_tool(turn, "tap_element", index=2)).success
-                recorder.finish("succeeded")
-            [line] = (recorder.run_dir / "steps.jsonl").read_text().splitlines()
-            row = json.loads(line)
-            assert row["schema_version"] == 3
-            assert row["action"] == "tap"
-            assert row["args"] == {"x": 990, "y": 2210}
-            assert [args for name, args, _ in driver.calls if name == "tap"] == [(990, 2210)]
-
-    asyncio.run(check())

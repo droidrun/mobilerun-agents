@@ -4,11 +4,12 @@ from collections.abc import Sequence
 
 from llama_index.core.tools import BaseTool
 
-from ..models.metadata import ActionMetadata, Source
-from .exceptions import ATOMIC_EXCEPTIONS, _AtomicInput
-from .schema import AtomicTool, from_schema
+from mobilerun_agents.models.tools.atomic_input import _AtomicInput
+from mobilerun_agents.models.tools.atomic_tool import AtomicTool
+from mobilerun_agents.models.tools.metadata import ActionMetadata, Source
 
-__all__ = ["expand_atomic_tools", "AtomicTool"]
+from ..helpers.atomic_expansion import ATOMIC_EXCEPTIONS
+from .schema import from_schema
 
 
 def has_device_atomic_exception(member: BaseTool) -> bool:
@@ -34,8 +35,8 @@ async def expand_atomic_tools(
     ):
         name = member.metadata.get_name()
         match member.metadata:
-            case ActionMetadata(source=source) if source not in {Source.AGENT, Source.DEVICE}:
-                # A compiled alias has no model-supplied arguments.
+            case ActionMetadata(source=Source.RESOURCE):
+                # Only zero-argument resource tools are fixed choices.
                 options.extend(
                     from_schema(member, inputs.tools, inputs.decision, zero_args_only=True)
                 )

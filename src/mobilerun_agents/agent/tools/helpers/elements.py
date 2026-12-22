@@ -6,9 +6,9 @@ from collections.abc import Iterable
 
 from mobilerun.models.screen import ProjectedElement, ScreenView
 
-from mobilerun_agents.agent.workflows.core.utils.targets.elements import is_text_field
-from mobilerun_agents.config.prompts import render_prompt
-from mobilerun_agents.config.user_config import DecisionConfig
+from mobilerun_agents.models.config import DecisionConfig
+from mobilerun_agents.utils.prompts.rendering import render_prompt
+from mobilerun_agents.utils.screen.elements import is_text_field
 
 
 def _short_class(element: ProjectedElement) -> str:

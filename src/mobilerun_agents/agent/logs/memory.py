@@ -2,36 +2,15 @@
 
 import logging
 import re
-from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
-from contextvars import ContextVar
 
 from llama_index.core.llms import ChatMessage, TextBlock
 from llama_index.core.memory import Memory
 
-from mobilerun_agents.agent.events import Detail
-from mobilerun_agents.agent.models.turn import TurnContext
-from mobilerun_agents.agent.workflows.core.state import AgentState, PlanningState
+from mobilerun_agents.models.agent.turn import TurnContext
+from mobilerun_agents.models.events import MemoryDetail
+from mobilerun_agents.models.workflows.state import AgentState, PlanningState
 
 _log = logging.getLogger("mobilerun_agents.agent.logs.console")
-_record_memory = ContextVar("record_agent_memory", default=False)
-
-
-@asynccontextmanager
-async def memory_evidence_scope(enabled: bool) -> AsyncIterator[None]:
-    """Emit memory events for an actual recording, even with a quiet console."""
-    token = _record_memory.set(enabled)
-    try:
-        yield
-    finally:
-        _record_memory.reset(token)
-
-
-class MemoryDetail(Detail):
-    blocks: dict[str, str]
-    last_steps: list[str]
-    counts: str
-    selector: str = "jev"
 
 
 def _count(value: int) -> str:
@@ -44,7 +23,7 @@ def report_memory(
     messages: list[ChatMessage],
     selector: str = "jev",
 ) -> None:
-    if not _record_memory.get() and not _log.isEnabledFor(logging.DEBUG):
+    if not _log.isEnabledFor(logging.DEBUG):
         return
 
     blocks = dict.fromkeys((block.name for block in memory.memory_blocks), "")

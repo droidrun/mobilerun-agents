@@ -6,9 +6,9 @@ from mobilerun.models.screen import ScreenView
 from mobilerun_core import Action
 
 from mobilerun_agents.agent.memory.memory import RunMemory
-from mobilerun_agents.agent.workflows.core.snapshot import StepSnapshot
-from mobilerun_agents.agent.workflows.core.state import ActionRecord, AgentState
-from mobilerun_agents.config.user_config import MobileConfig
+from mobilerun_agents.models.config import MobileConfig
+from mobilerun_agents.models.workflows.state import ActionRecord, AgentState
+from mobilerun_agents.models.workflows.step import StepSnapshot
 
 
 def test_memory_sql_debug_never_logs_rows_or_arguments(caplog):

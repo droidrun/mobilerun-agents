@@ -4,6 +4,17 @@ from importlib.metadata import version
 
 from mobilerun.errors import AgentError
 
+from .cloud_operator import (
+    OperatorNotSupported as OperatorNotSupported,
+)
+from .expectation_failed import ExpectationFailed as ExpectationFailed
+from .expectation_inconclusive import ExpectationInconclusive as ExpectationInconclusive
+from .operator_plugin import OperatorPluginError as OperatorPluginError
+from .task_request import TaskSubmissionOutcomeUnknown as TaskSubmissionOutcomeUnknown
+from .tool_arguments import ToolArgumentsError as ToolArgumentsError
+from .tool_compilation import ToolCompilationError as ToolCompilationError
+from .unsupported_resource import UnsupportedResourceError as UnsupportedResourceError
+
 
 class SelectorCannotServe(Exception):
     """The selector cannot choose a usable action from the offered tools."""

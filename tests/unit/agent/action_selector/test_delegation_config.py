@@ -10,13 +10,13 @@ from mobilerun_agents.agent.action_selector import (
     loader,
 )
 from mobilerun_agents.agent.action_selector.decision_model.typesafe import TypeSafeDecisionModel
-from mobilerun_agents.config.loader import ConfigLoader
-from mobilerun_agents.config.user_config import (
+from mobilerun_agents.models.config import (
     DecisionProfile,
     LLMProfile,
     MobileConfig,
     SetupConfig,
 )
+from mobilerun_agents.storage.config_file import ConfigLoader
 
 
 def test_typesafe_primary_builds_only_delegate_llm(monkeypatch):

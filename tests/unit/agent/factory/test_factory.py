@@ -23,17 +23,17 @@ from mobilerun_agents.agent.action_selector.llm.calls import achat
 from mobilerun_agents.agent.action_selector.llm.factory import build_llm, capabilities
 from mobilerun_agents.agent.action_selector.loader import default_setup
 from mobilerun_agents.agent.auth import store
-from mobilerun_agents.agent.tools.registry import ToolRegistry
-from mobilerun_agents.agent.workflows.core.snapshot import StepSnapshot
-from mobilerun_agents.config.loader import ConfigLoader
-from mobilerun_agents.config.user_config import (
+from mobilerun_agents.agent.tools.dispatcher import RunToolDispatcher
+from mobilerun_agents.errors import UnknownModel
+from mobilerun_agents.models.config import (
     AgentConfig,
     LLMProfile,
     MobileConfig,
     SetupConfig,
     ToolsConfig,
 )
-from mobilerun_agents.errors import UnknownModel
+from mobilerun_agents.models.workflows.step import StepSnapshot
+from mobilerun_agents.storage.config_file import ConfigLoader
 from tests.unit.agent.action_selector.fixtures import Turn
 from tests.unit.device_fixtures import FakeDriver, fake_device
 
@@ -190,9 +190,9 @@ async def test_openai_planner_requires_one_native_tool_on_the_wire(monkeypatch):
 
     from mobilerun_agents.agent.action_selector.llm.memory import LlamaIndexPromptMemory
     from mobilerun_agents.agent.memory.memory import RunMemory
-    from mobilerun_agents.agent.planner import Plan
-    from mobilerun_agents.agent.workflows.core.state import PlanningState
-    from mobilerun_agents.config.user_config import AgentConfig
+    from mobilerun_agents.models.agent.plan import Plan
+    from mobilerun_agents.models.config import AgentConfig
+    from mobilerun_agents.models.workflows.state import PlanningState
     from tests.unit.agent.planner.test_llama_index import PlanningProbe
 
     requests = []
@@ -346,7 +346,7 @@ def test_cli_reports_unknown_model_after_device_selection(stale_openai_metadata,
         )
     )
     result = CliRunner().invoke(
-        cli, ["agent", "run", "read settings", "serial"], catch_exceptions=False
+        cli, ["agent", "run", "read settings", "serial", "--local"], catch_exceptions=False
     )
     assert result.exit_code == 1
     line = result.stderr.splitlines()[-1]
@@ -457,7 +457,7 @@ async def test_native_registry_roundtrip(monkeypatch, provider, model, api):
         driver=FakeDriver(supported={"tap", "input_text", "swipe", "start_app", "press_button"})
     )
     async with device:
-        registry = ToolRegistry.from_tools(device, (), ToolsConfig())
+        registry = RunToolDispatcher.from_tools(device, (), ToolsConfig())
         turn = Turn(
             goal="open battery and check status",
             device=device,
@@ -541,7 +541,7 @@ async def test_openai_400_parameter_and_debug_note(log_response, param):
 @pytest.mark.anyio
 @pytest.mark.parametrize("profile_options", [{}, {"temperature": 0.0}])
 async def test_gemini_profile_temperature_on_wire(monkeypatch, profile_options):
-    from mobilerun_agents.config.user_config import LLMProfile, MobileConfig
+    from mobilerun_agents.models.config import LLMProfile, MobileConfig
 
     bodies = []
 

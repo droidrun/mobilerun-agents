@@ -1,4 +1,5 @@
-from ..models.results import Completion
+from mobilerun_agents.models.tools.results import Completion
+
 from .decorator import tool
 
 

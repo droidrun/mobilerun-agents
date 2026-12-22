@@ -10,10 +10,25 @@ from pydantic import ValidationError
 
 from mobilerun_agents.agent.auth import store
 from mobilerun_agents.cli.agent.group import agent
-from mobilerun_agents.config.loader import ConfigLoader
-from mobilerun_agents.config.user_config import DecisionProfile, LLMProfile, MobileConfig
-from mobilerun_agents.config.utils.validation.errors import OldConfigKeys
+from mobilerun_agents.errors.old_config_keys import OldConfigKeys
+from mobilerun_agents.models.config import DecisionProfile, LLMProfile, MobileConfig
+from mobilerun_agents.storage.config_file import ConfigLoader
 from tests.unit.device_fixtures import fake_device
+
+
+def test_agent_auth_manages_local_credentials_without_showing_key():
+    runner = CliRunner()
+    key = "fake-local-provider-key"
+    saved = runner.invoke(agent, ["auth", "set-key", "openai"], input=f"{key}\n")
+    assert saved.exit_code == 0, saved.output
+    assert key not in saved.output
+    status = runner.invoke(agent, ["auth", "status"])
+    assert status.exit_code == 0, status.output
+    assert "openai" in status.output and "saved" in status.output
+    assert key not in status.output
+    logout = runner.invoke(agent, ["auth", "logout", "openai"])
+    assert logout.exit_code == 0, logout.output
+    assert "openai" not in runner.invoke(agent, ["auth", "status"]).output
 
 
 def invoke(*args, input=None):
@@ -380,10 +395,7 @@ def test_configure_default_unset_removes_yaml_choice_and_reports_fallback():
     ok("configure", "fast", "--selector", "luna")
     ok("configure", "default", "fast")
     output = ok("configure", "default", "--unset")
-    assert (
-        output.strip()
-        == "Default setup cleared; agent run uses a straight agent with the first LLM profile."
-    )
+    assert output.strip() == "Default setup cleared; the local agent uses the first LLM profile."
     assert "default_setup" not in yaml.safe_load(ConfigLoader.get_user_config_path().read_text())
     assert "Default setup: (none)" in ok("configure", "show")
 
@@ -512,7 +524,7 @@ def test_run_on_old_config_has_one_actionable_error(monkeypatch):
     path = ConfigLoader.get_user_config_path()
     path.parent.mkdir(parents=True)
     path.write_text("agent: {selector: old-secret}\n")
-    result = invoke("run", "do something", "serial")
+    result = invoke("run", "do something", "serial", "--local")
     assert result.exit_code == 1
     assert result.output.strip() == (
         "Error: Config uses old keys; run: mobilerun agent profiles add … / agent configure …"

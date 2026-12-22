@@ -9,20 +9,20 @@ from llama_index.core.base.llms.types import ImageBlock
 from llama_index.core.llms import LLM, ChatMessage, ChatResponse
 from llama_index.core.tools import BaseTool, FunctionTool
 from mobilerun.core.screen import ScreenSnapshot
-from mobilerun.models.context import JSONValue
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, StringConstraints, ValidationError
 
-from mobilerun_agents.agent.action_selector.llm.calls import InvalidResponse, achat
+from mobilerun_agents.agent.action_selector.llm.calls import achat
 from mobilerun_agents.agent.action_selector.llm.factory import adapter_capabilities
 from mobilerun_agents.agent.action_selector.llm.parsing import parse_native_tool_calls
-from mobilerun_agents.agent.models.plan import Finish, Plan
-from mobilerun_agents.agent.models.selection import SelectedCall
-from mobilerun_agents.agent.models.turn import PromptMemory, TurnContext
-from mobilerun_agents.agent.tools.registry import ToolRegistry
-from mobilerun_agents.agent.utils.llama_index.messages import chat_messages
-from mobilerun_agents.agent.workflows.core.state import PlanningState
-from mobilerun_agents.config.prompts import render_prompt
-from mobilerun_agents.config.user_config import AgentConfig
+from mobilerun_agents.agent.tools.dispatcher import RunToolDispatcher
+from mobilerun_agents.errors.invalid_response import InvalidResponse
+from mobilerun_agents.models.agent.plan import Finish, Plan
+from mobilerun_agents.models.agent.selection import SelectedCall
+from mobilerun_agents.models.agent.turn import PromptMemory, TurnContext
+from mobilerun_agents.models.config import AgentConfig
+from mobilerun_agents.models.workflows.state import PlanningState
+from mobilerun_agents.utils.llama_index.messages import chat_messages
+from mobilerun_agents.utils.prompts.rendering import render_prompt
 
 from .base import Planner, remaining_child_steps, remaining_steps
 
@@ -42,7 +42,7 @@ class _Complete(BaseModel):
 
     success: bool
     message: str
-    output: dict[str, JSONValue] | None = None
+    output: dict[str, JsonValue] | None = None
 
 
 def _decision(
@@ -84,7 +84,7 @@ class LlamaIndexPlanner(Planner):
     def __init__(self, llm: LLM, config: AgentConfig | None = None) -> None:
         self.llm = llm
         self.config = config or AgentConfig()
-        self._output_schema: dict[str, JSONValue] | None = None
+        self._output_schema: dict[str, JsonValue] | None = None
         self._repair: str | None = None
         self._tools: tuple[BaseTool, ...] = ()
         self._feedback: str | None = None
@@ -100,7 +100,7 @@ class LlamaIndexPlanner(Planner):
         return planner
 
     def with_tools(
-        self, registry: ToolRegistry, *, exclude: Collection[str], feedback: str | None
+        self, registry: RunToolDispatcher, *, exclude: Collection[str], feedback: str | None
     ) -> "LlamaIndexPlanner":
         planner = copy(self)
         planner._tools = registry.tools(exclude=exclude)
@@ -109,7 +109,7 @@ class LlamaIndexPlanner(Planner):
 
     def bind(
         self,
-        output_schema: dict[str, JSONValue] | None,
+        output_schema: dict[str, JsonValue] | None,
         repair: str | None,
     ) -> "LlamaIndexPlanner":
         planner = copy(self)

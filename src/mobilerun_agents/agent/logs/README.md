@@ -12,7 +12,7 @@
 
 **Examples:** `configure_cli_logging(debug=True)` shows additional details on stderr; the final answer is on stdout. Set `MOBILERUN_LOG_LEVEL=debug` to include transport diagnostics.
 
-Debug shows a short memory summary per selection, even without recording. The console does not write memory files; recorded memory details live in `agent.json`.
+Debug shows a short memory summary per selection. The console does not write memory files.
 
 If an agent or subgoal completes without a message, the consumer renders a display-only default from the configured completion prompt. The workflow state still contains `null`.
 

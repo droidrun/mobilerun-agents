@@ -15,7 +15,7 @@ Planner turns and executor actions each use one step from the same budget. If on
 **Contents:**
 
 - `__init__.py` — planner interfaces and exports.
-- `base.py` — `Planner`; decision records live in [agent models](../models/README.md).
+- `base.py` — `Planner`; decision records live in [agent models](../../models/agent/README.md).
 - `llama_index.py` — LlamaIndex tool calls, validation and repair.
 
 **Examples:** `PlanningOperator(planner=LlamaIndexPlanner(llm), executor=selector)`.

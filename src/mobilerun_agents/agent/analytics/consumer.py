@@ -6,7 +6,7 @@ from typing import Any
 from mobilerun import telemetry
 
 from mobilerun_agents.config.settings import get_agent_settings
-from mobilerun_agents.config.user_config import AgentConfig, MobileConfig
+from mobilerun_agents.models.config import AgentConfig, MobileConfig
 
 
 class RunAnalytics:

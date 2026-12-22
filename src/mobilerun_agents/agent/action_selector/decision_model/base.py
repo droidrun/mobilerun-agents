@@ -2,92 +2,28 @@
 
 import asyncio
 import math
-from collections import Counter
-from collections.abc import Callable, Collection, Mapping
-from dataclasses import dataclass, field, replace
-from typing import Any, Protocol
+from collections.abc import Collection, Mapping
+from dataclasses import replace
 from uuid import uuid4
 
-from mobilerun.models.screen import ScreenView
 from mobilerun_core import Action, AsyncDevice
 
 from mobilerun_agents.agent.action_selector.base import ActionSelector
-from mobilerun_agents.agent.action_selector.llm.calls import InvalidResponse
-from mobilerun_agents.agent.events import Detail
-from mobilerun_agents.agent.models.selection import SelectedCall, Selection
-from mobilerun_agents.agent.models.turn import PromptMemory, TurnContext
-from mobilerun_agents.agent.tools.atomic import (
-    AtomicTool,
-    has_device_atomic_exception,
-    is_native_tool,
-)
-from mobilerun_agents.agent.tools.helpers import visual_tool_names
-from mobilerun_agents.agent.tools.registry import ToolRegistry
-from mobilerun_agents.agent.workflows.core.state import AgentState, JevAbstention
-from mobilerun_agents.config.loader import ConfigLoader
-from mobilerun_agents.config.prompts import render_prompt
-from mobilerun_agents.config.user_config import DecisionConfig, Vision
+from mobilerun_agents.agent.tools.atomic import has_device_atomic_exception, is_native_tool
+from mobilerun_agents.agent.tools.dispatcher import RunToolDispatcher
+from mobilerun_agents.agent.tools.helpers.usage import visual_tool_names
 from mobilerun_agents.errors import SelectorCannotServe
-
-
-@dataclass
-class ActionCandidate:
-    action: Action
-    description: str
-    point_space: tuple[float, float] | None = None
-    context: str = ""
-
-
-@dataclass
-class DecisionInput:
-    goal: str
-    state: ScreenView | None = None
-    memory: str = ""
-    screenshot: bytes | None = None
-    registry: Mapping[str, dict[str, Any]] = field(default_factory=dict)
-    options: tuple[ActionCandidate, ...] = ()
-    instructions: str = ""
-    intent: str = field(default="", repr=False)
-    detail: Callable[[str, str], None] | None = field(default=None, repr=False)
-    previous_action: str | None = None
-
-    def describe_choices(self) -> str:
-        groups = Counter(option.action.name for option in self.options)
-        grouped = ", ".join(f"{name} {count}" for name, count in groups.most_common())
-        return f"{len(self.options)} · {grouped} · +abstain"
-
-    def get_decision_prompt_variables(self) -> dict[str, Any]:
-        available = {o.action.name for o in self.options}
-        return {
-            "goal": self.goal,
-            "available_tools": available,
-            "registered_tools": set(self.registry),
-            "can_type": "type" in available,
-            "can_scroll": "swipe" in available,
-            "can_locate": any(o.point_space for o in self.options),
-            "can_complete": "complete" in available,
-            "vision": self.screenshot is not None,
-        }
-
-
-@dataclass
-class Decision:
-    option_index: int | None = None
-    thought: str = ""
-    message: str | None = None
-    point: tuple[float, float] | None = None
-    confidence: float | None = None
-    target_confidence: float | None = None
-
-
-class DecisionModel(Protocol):
-    @property
-    def max_options(self) -> int | None: ...
-
-    @property
-    def locates_points(self) -> bool: ...
-
-    async def decide(self, request: DecisionInput) -> Decision | None: ...
+from mobilerun_agents.errors.invalid_response import InvalidResponse
+from mobilerun_agents.models.agent.selection import SelectedCall, Selection
+from mobilerun_agents.models.agent.turn import PromptMemory, TurnContext
+from mobilerun_agents.models.config import DecisionConfig, Vision
+from mobilerun_agents.models.events import Detail
+from mobilerun_agents.models.selection.decision import Decision, DecisionModel
+from mobilerun_agents.models.selection.input import ActionCandidate, DecisionInput
+from mobilerun_agents.models.tools.atomic_tool import AtomicTool
+from mobilerun_agents.models.workflows.state import AgentState, JevAbstention
+from mobilerun_agents.storage.config_file import ConfigLoader
+from mobilerun_agents.utils.prompts.rendering import render_prompt
 
 
 class DecisionSelector(ActionSelector):
@@ -133,7 +69,7 @@ class DecisionSelector(ActionSelector):
         ctx: TurnContext[AgentState],
         device: AsyncDevice,
         memory: PromptMemory[AgentState],
-        registry: ToolRegistry,
+        registry: RunToolDispatcher,
         extra: tuple[AtomicTool, ...] = (),
         intent: str = "",
     ) -> Selection:

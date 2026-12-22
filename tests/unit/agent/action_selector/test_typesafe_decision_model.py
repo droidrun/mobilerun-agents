@@ -14,31 +14,29 @@ from mobilerun_core import Action
 from PIL import Image
 
 import mobilerun_agents.agent.action_selector.decision_model.typesafe as typesafe_module
-from mobilerun_agents.agent.action_selector.decision_model.base import (
-    ActionCandidate,
-    Decision,
-    DecisionInput,
-    DecisionSelector,
-)
+from mobilerun_agents.agent.action_selector.decision_model.base import DecisionSelector
 from mobilerun_agents.agent.action_selector.decision_model.typesafe import TypeSafeDecisionModel
-from mobilerun_agents.agent.action_selector.llm.calls import InvalidResponse
 from mobilerun_agents.agent.tools.declarations.decorator import tool
-from mobilerun_agents.agent.tools.registry import ToolRegistry
-from mobilerun_agents.agent.workflows.core.snapshot import StepScreen, StepSnapshot
-from mobilerun_agents.config.loader import ConfigLoader
-from mobilerun_agents.config.user_config import (
+from mobilerun_agents.agent.tools.dispatcher import RunToolDispatcher
+from mobilerun_agents.agent.workflows.core.snapshot.screen import StepScreen
+from mobilerun_agents.errors.invalid_response import InvalidResponse
+from mobilerun_agents.models.config import (
     AgentConfig,
     DecisionConfig,
     MobileConfig,
     ToolsConfig,
 )
+from mobilerun_agents.models.selection.decision import Decision
+from mobilerun_agents.models.selection.input import ActionCandidate, DecisionInput
+from mobilerun_agents.models.workflows.step import StepSnapshot
+from mobilerun_agents.storage.config_file import ConfigLoader
 from tests.unit.agent.action_selector.fixtures import Turn
 from tests.unit.device_fixtures import FakeDriver, fake_device
 
 
 def _turn(goal="Test"):
     device = fake_device()
-    registry = ToolRegistry.from_tools(device, (), ToolsConfig(), native_names={"wait"})
+    registry = RunToolDispatcher.from_tools(device, (), ToolsConfig(), native_names={"wait"})
     return Turn(goal, device=device, registry=registry, snapshot=StepSnapshot(ui=ScreenView()))
 
 
@@ -95,7 +93,9 @@ def test_schema_candidate_sends_tool_description_as_context(sdk):
 
     client, _, _ = sdk
     turn = _turn("Scroll")
-    turn.registry = ToolRegistry.from_tools(turn.device, [scroll], ToolsConfig(), native_names=())
+    turn.registry = RunToolDispatcher.from_tools(
+        turn.device, [scroll], ToolsConfig(), native_names=()
+    )
     asyncio.run(
         turn.select(DecisionSelector(TypeSafeDecisionModel(), "off", exclude={"complete", "wait"}))
     )
@@ -303,7 +303,7 @@ async def test_bad_located_point_is_repairable(point, confidence):
     device = fake_device(driver=FakeDriver())
     screen = StepScreen(ScreenProvider(device))
     snapshot = await screen.observe(screenshot=True)
-    registry = ToolRegistry.from_tools(
+    registry = RunToolDispatcher.from_tools(
         device, (), ToolsConfig(), screen=screen, native_names={"tap"}
     )
     turn = Turn(device=device, registry=registry, snapshot=snapshot)
@@ -335,12 +335,14 @@ async def test_selection_uses_current_config_unless_explicit(
 @pytest.mark.timeout(5)
 @pytest.mark.anyio
 async def test_selection_uses_config_timeout_unless_explicit():
+    ready = asyncio.Event()
+
     class SlowModel:
         max_options = None
         locates_points = False
 
         async def decide(self, request):
-            await asyncio.sleep(0.05)
+            await ready.wait()
             return Decision(option_index=0)
 
     model = SlowModel()
@@ -351,4 +353,5 @@ async def test_selection_uses_config_timeout_unless_explicit():
     with ConfigLoader.override(override):
         with pytest.raises(TimeoutError):
             await _turn().select(default)
+        ready.set()
         assert (await _turn().select(explicit)).calls[0].tool_name == "wait"

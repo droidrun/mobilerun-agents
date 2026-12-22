@@ -3,7 +3,7 @@ from threading import get_ident
 import pytest
 from mobilerun import telemetry
 
-from mobilerun_agents.config.user_config import MobileConfig
+from mobilerun_agents.models.config import MobileConfig
 
 
 @pytest.mark.anyio

@@ -18,7 +18,7 @@ jobs:
       - run: uv build
       - run: uv build --wheel --out-dir .build/sdist-wheel dist/*.tar.gz
       - run: uv pip install --python .venv/bin/python dist/*.whl pytest packaging
-      - run: .venv/bin/python -m pytest tests/packaging -q
+      - run: .venv/bin/python -m pytest tests/unit/packaging -q
   integration:
     runs-on: ubuntu-latest
     strategy:

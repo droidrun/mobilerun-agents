@@ -3,11 +3,18 @@ import pytest
 from mobilerun.models.screen import ScreenView
 from mobilerun_core import Action
 
-from mobilerun_agents.agent.events import Acted, Detail, Finished, Observed, Repaired, Subgoal
 from mobilerun_agents.agent.logs import ConsoleLog, configure_cli_logging
-from mobilerun_agents.agent.logs.memory import MemoryDetail
-from mobilerun_agents.agent.workflows.core.snapshot import StepSnapshot
-from mobilerun_agents.agent.workflows.core.state import ActionRecord
+from mobilerun_agents.models.events import (
+    Acted,
+    Detail,
+    Finished,
+    MemoryDetail,
+    Observed,
+    Repaired,
+    Subgoal,
+)
+from mobilerun_agents.models.workflows.state import ActionRecord
+from mobilerun_agents.models.workflows.step import StepSnapshot
 
 
 def test_console_logs_event_values_with_single_line_messages(caplog):
@@ -48,12 +55,12 @@ def test_cli_routes_debug_to_stderr_and_result_to_stdout(capsys):
     assert "✓ done (1 step)" in output.out
 
 
-def test_agent_console_keeps_step_count_and_path(caplog, tmp_path):
+def test_agent_console_shows_step_count(caplog):
     caplog.set_level("INFO", logger="mobilerun_agents.agent.logs.console")
     finished = Finished(steps=1)
-    ConsoleLog().finish(True, "done", finished, tmp_path)
+    ConsoleLog().finish(True, "done", finished)
 
-    assert caplog.messages == [f"✓ done (1 step · {tmp_path})"]
+    assert caplog.messages == ["✓ done (1 step)"]
 
 
 def test_console_distinguishes_planner_and_executor_screens(caplog):
@@ -72,12 +79,12 @@ def test_console_subgoal_shows_shared_step_progress(caplog):
     assert caplog.messages == ["→ subgoal (step 12/60): Open settings"]
 
 
-def test_console_finish_shows_shared_step_breakdown(caplog, tmp_path):
+def test_console_finish_shows_shared_step_breakdown(caplog):
     caplog.set_level("INFO", logger="mobilerun_agents.agent.logs.console")
     finished = Finished(steps=16, planner_turns=10, budget=60)
-    ConsoleLog().finish(True, "done", finished, tmp_path)
+    ConsoleLog().finish(True, "done", finished)
 
-    assert caplog.messages == [f"✓ done (16/60 steps · 10 planner, 6 actions · {tmp_path})"]
+    assert caplog.messages == ["✓ done (16/60 steps · 10 planner, 6 actions)"]
 
 
 def test_debug_memory_is_console_only(capsys, tmp_path, monkeypatch):

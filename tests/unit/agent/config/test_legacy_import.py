@@ -7,10 +7,11 @@ import yaml
 from mobilerun.core.credentials import DictCredentials
 from mobilerun.core.screen import ScreenProvider
 
+from mobilerun_agents.agent.tools.dispatcher import RunToolDispatcher
 from mobilerun_agents.agent.tools.registry import ToolRegistry
-from mobilerun_agents.agent.workflows.core.snapshot import StepScreen
-from mobilerun_agents.config.loader import ConfigLoader
-from mobilerun_agents.config.user_config import ToolsConfig
+from mobilerun_agents.agent.workflows.core.snapshot.screen import StepScreen
+from mobilerun_agents.models.config import ToolsConfig
+from mobilerun_agents.storage.config_file import ConfigLoader
 from tests.unit.device_fixtures import fake_device
 
 
@@ -92,7 +93,6 @@ def test_imports_historic_shapes_once(legacy, caplog):
         assert config.agent.streaming is config.agent.parallel_tools is False
         assert config.agent.system_prompt == "assets/prompts/fast_agent/system.jinja2"
         assert config.agent.decision.system_prompt == "assets/prompts/decision/system.jinja2"
-        assert config.recording.enabled is False
         assert config.tracing.langfuse_secret_key.get_secret_value() == "SENTINEL_SECRET"
         assert "SENTINEL_SECRET" not in config.model_dump_json()
         assert config.tools.exclude is None and config.tools.wait_duration == 2
@@ -109,7 +109,6 @@ def test_imports_historic_shapes_once(legacy, caplog):
             "default_setup",
             "tools",
             "tracing",
-            "recording",
         }
         assert "kwargs" not in stored["profiles"]["fast_agent"]
         source.write_text("agent: {max_steps: 24}\n")
@@ -121,7 +120,7 @@ def test_imports_historic_shapes_once(legacy, caplog):
 
 
 def test_historic_steps_are_shape_based_and_idempotent(legacy):
-    from mobilerun_agents.config.migration import upgrade_legacy_shapes
+    from mobilerun_agents.utils.config.migration import upgrade_legacy_shapes
 
     data = deepcopy(legacy)
     data["_version"] = 999  # The base can advance this without migrating agent data.
@@ -152,7 +151,6 @@ def test_populated_or_explicit_agent_file_is_not_replaced(tmp_path, monkeypatch)
     write_source({"telemetry": {"enabled": False}})
     explicit = tmp_path / "explicit.yaml"
     explicit.write_text("{}\n")
-    assert ConfigLoader.load(str(explicit)).recording.enabled is True
     destination = ConfigLoader.get_user_config_path()
     destination.write_text("# keep this\nagent: {max_steps: 7}\n")
 
@@ -241,19 +239,26 @@ def test_imported_exclusion_removes_the_model_tool(source_field, old_name, model
     config = ConfigLoader.load()
     phone = fake_device()
     screen = StepScreen(ScreenProvider(phone))
-    assert model_name in ToolRegistry.from_tools(phone, (), ToolsConfig(), screen=screen).by_name
-    assert model_name not in ToolRegistry.from_tools(phone, (), config.tools, screen=screen).by_name
+    assert (
+        model_name in RunToolDispatcher.from_tools(phone, (), ToolsConfig(), screen=screen).by_name
+    )
+    assert (
+        model_name
+        not in RunToolDispatcher.from_tools(phone, (), config.tools, screen=screen).by_name
+    )
 
 
 def test_imported_type_secret_exclusion_removes_default_vault_aliases():
     write_source({"tools": {"disabled_tools": ["type_secret"]}})
     config = ConfigLoader.load()
     phone = fake_device()
-    extensions = (DictCredentials({"work": "SYNTHETIC_VALUE"}, device=phone),)
-    default = ToolRegistry.from_tools(phone, (), ToolsConfig(), extensions=extensions)
-    assert "vault__type_secret_work" in default.by_name
-    offered = ToolRegistry.from_tools(phone, (), config.tools, extensions=extensions).by_name
-    assert "vault__type_secret_work" not in offered
+    resource_tools = ToolRegistry.default().toolset([DictCredentials({"work": "SYNTHETIC_VALUE"})])
+    default = RunToolDispatcher.from_tools(phone, (), ToolsConfig(), resource_tools=resource_tools)
+    assert "vault__type_secret" in default.by_name
+    offered = RunToolDispatcher.from_tools(
+        phone, (), config.tools, resource_tools=resource_tools
+    ).by_name
+    assert "vault__type_secret" not in offered
     assert "vault__list" in offered
 
 
@@ -262,8 +267,8 @@ def test_existing_agent_file_excludes_type_for_input_text(tmp_path):
     path.write_text("tools: {exclude: [input_text]}\n")
     phone = fake_device()
     config = ConfigLoader.load(str(path))
-    assert "type" in ToolRegistry.from_tools(phone, (), ToolsConfig()).by_name
-    offered = ToolRegistry.from_tools(phone, (), config.tools).by_name
+    assert "type" in RunToolDispatcher.from_tools(phone, (), ToolsConfig()).by_name
+    offered = RunToolDispatcher.from_tools(phone, (), config.tools).by_name
     assert "type" not in offered
     assert "tap" in offered
 
@@ -287,9 +292,14 @@ def test_addon_imports_no_base_config_model_or_agent_path_helper():
     for path in root.rglob("*.py"):
         for node in ast.walk(ast.parse(path.read_text())):
             if isinstance(node, ast.ImportFrom) and (module := node.module):
-                if module.startswith("mobilerun.config") or module == "mobilerun.utils.paths":
+                if (
+                    module.startswith("mobilerun.config")
+                    or module == "mobilerun.storage.path_resolver"
+                ):
                     assert {alias.name for alias in node.names} <= allowed.get(module, set()), path
             if isinstance(node, ast.Import):
                 assert not any(
-                    alias.name.startswith("mobilerun.config") for alias in node.names
+                    alias.name.startswith("mobilerun.config")
+                    or alias.name == "mobilerun.storage.path_resolver"
+                    for alias in node.names
                 ), path

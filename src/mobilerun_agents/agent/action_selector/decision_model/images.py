@@ -4,7 +4,7 @@ from io import BytesIO
 
 from PIL import Image, ImageOps, UnidentifiedImageError
 
-from mobilerun_agents.config.user_config import DecisionConfig
+from mobilerun_agents.models.config import DecisionConfig
 
 
 def prepare_image(screenshot: bytes, config: DecisionConfig) -> tuple[bytes, tuple[float, float]]:

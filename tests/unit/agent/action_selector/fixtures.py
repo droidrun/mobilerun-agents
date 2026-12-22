@@ -14,10 +14,10 @@ from mobilerun_agents.agent.action_selector.llm.memory import LlamaIndexPromptMe
 
 if TYPE_CHECKING:
     from mobilerun_agents.agent.action_selector.base import ActionSelector
-    from mobilerun_agents.agent.models.selection import Selection
-    from mobilerun_agents.agent.tools.registry import ToolRegistry
-    from mobilerun_agents.agent.workflows.core.snapshot import StepSnapshot
-    from mobilerun_agents.agent.workflows.core.state import AgentState
+    from mobilerun_agents.agent.tools.dispatcher import RunToolDispatcher
+    from mobilerun_agents.models.agent.selection import Selection
+    from mobilerun_agents.models.workflows.state import AgentState
+    from mobilerun_agents.models.workflows.step import StepSnapshot
 
 
 class Store:
@@ -35,10 +35,10 @@ class Turn:
         goal: str = "Test",
         *,
         device: AsyncDevice,
-        registry: ToolRegistry,
+        registry: RunToolDispatcher,
         snapshot: StepSnapshot | None = None,
     ) -> None:
-        from mobilerun_agents.agent.workflows.core.state import AgentState
+        from mobilerun_agents.models.workflows.state import AgentState
 
         self.device = device
         self.registry = registry

@@ -1,13 +1,13 @@
 """Stop conditions derived from the raw action history."""
 
-from mobilerun_agents.agent.workflows.core.state import AgentState, TerminalStatus
-from mobilerun_agents.agent.workflows.core.utils.progress.counts import (
+from mobilerun_agents.models.config import AgentConfig
+from mobilerun_agents.models.workflows.state import AgentState, TerminalStatus
+from mobilerun_agents.utils.progress.counts import (
     cycle_visits,
     repeated_target,
     unchanged_steps,
 )
-from mobilerun_agents.config.prompts import render_prompt
-from mobilerun_agents.config.user_config import AgentConfig
+from mobilerun_agents.utils.prompts.rendering import render_prompt
 
 
 def check(state: AgentState, config: AgentConfig) -> TerminalStatus | None:

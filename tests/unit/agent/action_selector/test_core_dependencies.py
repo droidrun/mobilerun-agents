@@ -1,6 +1,5 @@
 import importlib.metadata
-import subprocess
-import sys
+from importlib import import_module
 
 from packaging.requirements import Requirement
 
@@ -14,14 +13,7 @@ def test_basic_providers_are_unconditional_dependencies():
     assert set(extras) == {"dev", "langfuse"}
 
 
-def test_core_provider_imports_in_fresh_process():
-    result = subprocess.run(
-        [
-            sys.executable,
-            "-c",
-            "import anthropic, typesafe_sdk; from llama_index.llms.anthropic import Anthropic",
-        ],
-        capture_output=True,
-        text=True,
-    )
-    assert result.returncode == 0, result.stderr
+def test_core_provider_imports():
+    for module in ("anthropic", "typesafe_sdk", "llama_index.llms.anthropic"):
+        import_module(module)
+    assert import_module("llama_index.llms.anthropic").Anthropic

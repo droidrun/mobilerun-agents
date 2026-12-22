@@ -4,7 +4,7 @@ from typing import Literal
 
 from pydantic import PrivateAttr, TypeAdapter, ValidationError
 
-from mobilerun_agents.agent.workflows.core.state import AgentState
+from mobilerun_agents.models.workflows.state import AgentState
 
 from . import StateBlock
 

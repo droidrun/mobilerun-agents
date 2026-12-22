@@ -16,8 +16,14 @@ from mobilerun.cli.base import menu, prompts
 from pydantic import ValidationError
 
 from mobilerun_agents.agent.action_selector.llm.factory import build_llm
-from mobilerun_agents.config.user_config import (
+from mobilerun_agents.config.settings import (
     PROVIDER_KINDS,
+    PROVIDERS,
+    REASONING_LEVELS,
+    VISION_MODES,
+)
+from mobilerun_agents.errors import UnknownModel
+from mobilerun_agents.models.config import (
     DecisionProfile,
     LLMProfile,
     MobileConfig,
@@ -25,12 +31,9 @@ from mobilerun_agents.config.user_config import (
     Reasoning,
     Vision,
 )
-from mobilerun_agents.config.utils.validation.profile import profile_validation_message
-from mobilerun_agents.errors import UnknownModel
+from mobilerun_agents.utils.config.validation import profile_validation_message
 
-from .configuration import PROVIDERS, VISION_MODES, load_config, pick, update_config
-
-REASONING_LEVELS = ["low", "medium", "high"]
+from .helpers.configuration import load_config, pick, update_config
 
 
 def _pick_model(provider: str) -> str:
@@ -58,7 +61,7 @@ def _pick_model(provider: str) -> str:
 
 @click.group(cls=menu.MenuGroup)
 def profiles() -> None:
-    """Add, list or remove named model profiles."""
+    """Manage model profiles for the local agent."""
 
 
 @profiles.command()

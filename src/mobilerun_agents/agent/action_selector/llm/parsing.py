@@ -4,64 +4,29 @@ import logging
 import re
 import xml.etree.ElementTree as ET
 from collections.abc import Mapping
-from dataclasses import dataclass
-from enum import Enum
-from typing import Any, List, Optional, Tuple
+from typing import Any, List, Tuple
 
 from llama_index.core.base.llms.types import ChatMessage, ToolCallBlock
-from mobilerun.models.context import JSONValue
 from mobilerun_core import Action
-from pydantic import FiniteFloat, TypeAdapter, ValidationError
+from pydantic import FiniteFloat, JsonValue, TypeAdapter, ValidationError
 
-from mobilerun_agents.agent.action_selector.llm.calls import InvalidResponse
-from mobilerun_agents.config.prompts import render_prompt
-
-
-class ToolCallParseStatus(str, Enum):
-    """Classification of tool-call markup in an LLM response."""
-
-    VALID = "valid"
-    NO_MARKUP = "no_markup"
-    MALFORMED = "malformed"
-
+from mobilerun_agents.config.settings import (
+    CANONICAL_BLOCK_TAGS,
+    CLOSE_TAG,
+    OPEN_TAG,
+    PARAM_OPEN_RE,
+    PARAM_RE,
+    TOOL_CALL_MARKUP_RE,
+)
+from mobilerun_agents.errors.invalid_response import InvalidResponse
+from mobilerun_agents.models.selection.tool_calls import (
+    ToolCall,
+    ToolCallParseResult,
+    ToolCallParseStatus,
+)
+from mobilerun_agents.utils.prompts.rendering import render_prompt
 
 logger = logging.getLogger("mobilerun")
-
-OPEN_TAG = "<function_calls>"
-CLOSE_TAG = "</function_calls>"
-
-_PARAM_RE = re.compile(
-    r"""(<parameter\s+name=(?:"[^"]*"|'[^']*')\s*>)(.*?)(</parameter>)""",
-    re.DOTALL,
-)
-_PARAM_OPEN_RE = re.compile(r"<parameter(?=[\s>/])")
-
-_DSML_MARKUP_PATTERN = r"(?:<|＜)\s*[/／]?\s*｜+DSML｜+"
-_TOOL_CALL_MARKUP_RE = re.compile(
-    r"(?:<|＜)\s*[/／]?\s*(?:function_calls?|tool_calls?|invoke|parameter)\b"
-    r"|" + _DSML_MARKUP_PATTERN,
-    re.IGNORECASE,
-)
-_CANONICAL_BLOCK_TAGS = ("<invoke", "</invoke", "<parameter", "</parameter")
-
-
-@dataclass(frozen=True)
-class ToolCall:
-    """A parsed tool invocation from the LLM response."""
-
-    action: Action
-    error: Optional[str] = None
-    # Native tool calls carry the provider's id for matching results.
-    call_id: Optional[str] = None
-
-
-@dataclass(frozen=True)
-class ToolCallParseResult:
-    """Distinguish missing and invalid markup from a valid tool-call block."""
-
-    thought: str
-    calls: List[ToolCall]
-    status: ToolCallParseStatus
 
 
 def parse_tool_calls_detailed(text: str) -> ToolCallParseResult:
@@ -74,7 +39,7 @@ def parse_tool_calls_detailed(text: str) -> ToolCallParseResult:
     """
     opener = text.find(OPEN_TAG)
     before = text if opener == -1 else text[:opener]
-    leading = _TOOL_CALL_MARKUP_RE.search(before)
+    leading = TOOL_CALL_MARKUP_RE.search(before)
     if leading:
         return ToolCallParseResult(
             thought=before[: leading.start()].strip(),
@@ -135,7 +100,7 @@ def _parse_tool_call_block(block: str) -> List[ToolCall]:
             logger.warning("Tool call without a name in XML block, skipping block")
             return []
 
-        params: dict[str, JSONValue] = {}
+        params: dict[str, JsonValue] = {}
         for param in invoke:
             param_name = param.get("name", "")
             if param.tag != "parameter" or not param_name or len(param):
@@ -161,17 +126,17 @@ def _has_noncanonical_markup(block: str) -> bool:
     tags (DSML, full-width or alternate tags) occurs outside a trustworthy
     parameter payload."""
     payload_spans: List[Tuple[int, int]] = []
-    for parameter in _PARAM_RE.finditer(block):
+    for parameter in PARAM_RE.finditer(block):
         payload = parameter.group(2)
         # A nested parameter opener means the regex may have crossed
         # from a missing close tag into a later parameter. Do not hide DSML in
         # that span from structural validation.
-        if _PARAM_OPEN_RE.search(payload):
+        if PARAM_OPEN_RE.search(payload):
             continue
         payload_spans.append(parameter.span(2))
 
-    for marker in _TOOL_CALL_MARKUP_RE.finditer(block):
-        if marker.group(0) in _CANONICAL_BLOCK_TAGS:
+    for marker in TOOL_CALL_MARKUP_RE.finditer(block):
+        if marker.group(0) in CANONICAL_BLOCK_TAGS:
             continue
         if not any(start <= marker.start() and marker.end() <= end for start, end in payload_spans):
             return True
@@ -191,23 +156,23 @@ def _sanitize_param_content(block: str) -> str:
         clean = content.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
         return pre + clean + post
 
-    return _PARAM_RE.sub(_escape, block)
+    return PARAM_RE.sub(_escape, block)
 
 
-_JSON = TypeAdapter(JSONValue)
-_ARGUMENTS = TypeAdapter(dict[str, JSONValue])
+_JSON = TypeAdapter(JsonValue)
+_ARGUMENTS = TypeAdapter(dict[str, JsonValue])
 _TYPES: dict[str, TypeAdapter[Any]] = {
     "boolean": TypeAdapter(bool),
     "integer": TypeAdapter(int),
     "number": TypeAdapter(FiniteFloat),
     "string": TypeAdapter(str),
-    "array": TypeAdapter(list[JSONValue]),
+    "array": TypeAdapter(list[JsonValue]),
     "object": _ARGUMENTS,
     "null": TypeAdapter(None),
 }
 
 
-def _argument(schema: Mapping[str, Any], value: JSONValue, defs: Mapping[str, Any]) -> JSONValue:
+def _argument(schema: Mapping[str, Any], value: JsonValue, defs: Mapping[str, Any]) -> JsonValue:
     if "$ref" in schema:
         schema = defs[schema["$ref"].removeprefix("#/$defs/")]
     if "anyOf" in schema:
@@ -244,8 +209,8 @@ def _argument(schema: Mapping[str, Any], value: JSONValue, defs: Mapping[str, An
 
 
 def _wire_argument(
-    schema: Mapping[str, Any], value: JSONValue, defs: Mapping[str, Any]
-) -> JSONValue:
+    schema: Mapping[str, Any], value: JsonValue, defs: Mapping[str, Any]
+) -> JsonValue:
     try:
         return _argument(schema, value, defs)
     except ValueError:
@@ -261,7 +226,7 @@ def _wire_argument(
 
 def coerce_arguments(
     schema: Mapping[str, Any], raw: Mapping[str, object], textual: bool = True
-) -> dict[str, JSONValue]:
+) -> dict[str, JsonValue]:
     """Decode wire values against this action's advertised argument schema only."""
     properties = schema.get("properties", {})
     try:

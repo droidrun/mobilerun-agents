@@ -1,86 +1,50 @@
-from collections.abc import Mapping, Sequence
-from functools import partial
+"""Shared resource setup for local and hosted agent operators."""
 
-from mobilerun.core.extensions import Extension
-from mobilerun.core.runs import ActionRecording
-from mobilerun.models.results import ExecutionResult
-from mobilerun_core import AsyncDevice
+from typing import Any
 
-from mobilerun_agents.agent.action_selector import ActionSelector
-from mobilerun_agents.agent.action_selector.loader import default_setup
-from mobilerun_agents.agent.memory import BlockFactory
-from mobilerun_agents.agent.memory.memory import RunMemory
-from mobilerun_agents.agent.memory.models import NO_MEMORY_BLOCKS
-from mobilerun_agents.agent.tools import Tool
-from mobilerun_agents.agent.workflows.agent import AgentWorkflow
-from mobilerun_agents.config.loader import ConfigLoader
+from mobilerun_core import AsyncDevice, Operator
+from mobilerun_core.models.results import ExpectationResult, ExpectationVerdict
 
-from .consumers import T, execute_workflow
-from .recording import RecordingOperator
+from mobilerun_agents.agent.tools.registry import ToolRegistry
+from mobilerun_agents.errors import ExpectationFailed, ExpectationInconclusive
+from mobilerun_agents.models.tools.bindings import ResourceBindings
+from mobilerun_agents.utils.prompts.rendering import render_prompt
 
 
-class AgentOperator(RecordingOperator):
-    """Run a direct agent on the caller's device."""
+class AgentOperator(Operator):
+    """Borrow resources and resolve their tool families at construction."""
 
     def __init__(
-        self,
-        selector: ActionSelector | None = None,
-        tools: Sequence[Tool] = (),
-        memory_blocks: Mapping[str, BlockFactory] = NO_MEMORY_BLOCKS,
-        record: bool | None = None,
-        *,
-        extensions: Sequence[Extension] = (),
-        recorder: ActionRecording | None = None,
-        full_evidence: bool = False,
-        mask_screens: bool = False,
-        mask_recordings: bool = False,
+        self, *, resources: ResourceBindings = (), registry: ToolRegistry | None = None
     ) -> None:
-        super().__init__(extensions=extensions)
-        self._selector = selector
-        self._tools = tuple(tools)
-        self._memory_blocks = dict(memory_blocks)
-        self._record = record
-        self._recorder = recorder
-        self._full_evidence = full_evidence
-        self._mask_screens = mask_screens
-        self._mask_recordings = mask_recordings
-        self._screen_extensions: tuple[Extension, ...] = ()
-
-    async def _execute(
-        self,
-        device: AsyncDevice,
-        instruction: str,
-        *,
-        output: type[T] | None = None,
-        max_steps: int | None = None,
-        timeout: float | None = None,
-        recorder: ActionRecording | None = None,
-    ) -> ExecutionResult[T]:
-        config = ConfigLoader.load()
-        selector = self._selector
-        if selector is None:
-            setup = await default_setup()
-            selector = setup.selector or setup.executor
-            if selector is None:
-                raise ValueError("The default setup has no action selector.")
-        return await execute_workflow(
-            partial(AgentWorkflow, selector, config=config.agent, output=output),
-            config,
-            device,
-            instruction,
-            self._tools,
-            output,
-            config.agent.max_steps if max_steps is None else max_steps,
-            config.agent.workflow_timeout if timeout is None else timeout,
-            memory_factory=lambda: RunMemory.for_executor(
-                config, device.info().platform, extra=self._memory_blocks
-            ),
-            record=self._record,
-            extensions=self.extensions,
-            screen_extensions=self._screen_extensions,
-            context_supplier=self.context,
-            recorder=self._recorder if recorder is None else recorder,
-            full_evidence=self._full_evidence,
-            mask_screens=self._mask_screens or config.agent.mask_screens,
-            mask_recordings=self._mask_recordings or config.recording.mask_recordings,
+        super().__init__()
+        self._toolset = (ToolRegistry.default() if registry is None else registry).toolset(
+            resources
         )
+
+    async def expect(
+        self,
+        device: str | AsyncDevice,
+        condition: str,
+        *,
+        timeout: float | None = None,
+        **options: Any,
+    ) -> ExpectationResult:
+        execution = await self.do(
+            device,
+            render_prompt("assets/prompts/operator/expectation.jinja2", condition=condition),
+            output=ExpectationVerdict,
+            timeout=timeout,
+            **options,
+        )
+        if not execution.success or execution.output is None:
+            raise ExpectationInconclusive(condition, execution)
+        result = ExpectationResult(
+            passed=execution.output.passed,
+            condition=condition,
+            reason=execution.output.reason,
+            execution=execution,
+        )
+        if not result.passed:
+            raise ExpectationFailed(result)
+        return result

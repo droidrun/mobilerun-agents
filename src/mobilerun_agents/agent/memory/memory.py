@@ -9,13 +9,13 @@ from llama_index.core.memory import BaseMemoryBlock, Memory
 from pydantic import PrivateAttr
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from mobilerun_agents.agent.workflows.core.state import PlanningState
-from mobilerun_agents.config.user_config import MemoryConfig, MobileConfig
+from mobilerun_agents.models.config import MemoryConfig, MobileConfig
+from mobilerun_agents.models.memory.blocks import NO_MEMORY_BLOCKS, BlockContext, BlockFactory
+from mobilerun_agents.models.workflows.state import PlanningState
 
-from .models import NO_MEMORY_BLOCKS, BlockContext, BlockFactory
+from .block_prompt import BlockPrompt
+from .helpers.engine import private_engine
 from .registry import configured_blocks
-from .utils.rendering.template import BlockPrompt
-from .utils.storage import engine as storage
 
 
 class RunMemory(Memory):
@@ -78,7 +78,7 @@ class RunMemory(Memory):
         async_engine: AsyncEngine | None = None,
         session_id: str | None = None,
     ) -> RunMemory:
-        owned_engine = storage.private_engine() if async_engine is None else None
+        owned_engine = private_engine() if async_engine is None else None
         memory = cast(
             RunMemory,
             cls.from_defaults(

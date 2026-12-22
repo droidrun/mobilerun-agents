@@ -4,11 +4,44 @@
 
 **What belongs here / what doesn't:** Click commands and terminal prompts belong here. Credential storage, model construction and workflow execution do not.
 
-**Contents:** `__init__.py` exports the command group. `group.py` registers commands; `providers.py`, `profiles.py` and `configure.py` manage configuration; `configuration.py` provides shared prompt and persistence helpers; `run.py` launches runs.
+**Contents:**
+
+| File | Role |
+| --- | --- |
+| `__init__.py` | Export the agent group. |
+| `group.py` | Register commands. |
+| `run.py` | Submit a hosted task or run the local agent. |
+| `list.py`, `status.py`, `trajectory.py`, `stop.py` | Inspect and stop hosted tasks. |
+| `plugins.py` | List or validate operator plugins. |
+| `providers.py`, `profiles.py`, `configure.py` | Configure the local agent. |
+| [`auth/`](auth/README.md) | Save, inspect or remove local provider keys. |
+| [`helpers/`](helpers/README.md) | Share prompt, configuration, and error handling. |
 
 **Examples:**
 
-## Provider credentials
+## Run and follow a hosted task
+
+```sh
+mobilerun agent run "Open Settings" --device DEVICE_ID --yes
+mobilerun agent status TASK_ID --json
+mobilerun agent list
+mobilerun agent trajectory TASK_ID --out screenshots
+mobilerun agent stop TASK_ID --yes
+mobilerun agent plugins --check
+```
+
+Hosted runs spend cloud task credits and return a task ID. In a terminal, pick
+cloud or local unless you pass `--local` or a cloud-only option. Scripts use
+cloud by default and need `--yes` to submit. Task history is cloud-only.
+
+Both modes accept `DEVICE` or `--device`, `--steps`, and `--vision off|on|only`.
+Cloud treats `only` as `on`; omit `--vision` to use the backend default.
+Both accept `--yes`/`-y` and `--json`; only cloud asks for task credit approval.
+Only cloud accepts `--model`, `--reasoning`/`--no-reasoning`, `--timeout`, and
+`--base-url`. Only local accepts `--setup`, `--operator`, `--mask`, and
+`--agent-config`.
+
+## Local provider credentials
 
 ```sh
 mobilerun agent providers add openai
@@ -31,24 +64,22 @@ mobilerun agent configure deep --planner sol --executor jev-on --delegate luna
 mobilerun agent configure show deep
 mobilerun agent configure default fast
 mobilerun agent configure default --unset
-mobilerun agent run "Open Settings" DEVICE --setup deep --vision off
-mobilerun agent run "Open Settings" DEVICE --operator custom
-mobilerun task status TASK_ID --json
-mobilerun task trajectory TASK_ID --json
+mobilerun agent run "Open Settings" DEVICE --local --setup deep --vision off
+mobilerun agent run "Open Settings" DEVICE --local --operator custom
 mobilerun agent configure remove deep
 mobilerun agent profiles remove jev-on
 ```
 
 LLM profiles require `--model` and can specify a credential-free `--base-url`. Model-ID validation for OpenAI and Anthropic is offline. Decision model profiles (currently TypeSafe/Jev) don't take a model ID or reasoning setting. To use Jev, set `TYPESAFE_API_KEY` or save a key with `agent providers add typesafe`. Only a decision model selector or executor can have a delegate. The planner and delegate must be LLM profiles.
 
-In a terminal, `agent` opens a menu. The `providers` and `profiles` submenus offer add, list and remove. In `configure [NAME]`, choose **Straight** or **Manager + executor**, then pick profiles for the roles. The menu asks about delegation only if the selected action profile is a decision model. Choose a name and whether to make it the default; **None (no default)** clears the current default. **Done** saves both choices; **Cancel** or Esc writes nothing. `configure default` lets you choose a named setup or **None (no default)**, while `configure default --unset` clears it directly. `run --setup NAME` chooses a setup for one run, and `--vision off|on|only` overrides its action selector and delegate for that run. Without a default setup, runs use a straight agent with the first LLM profile, or a credential-based fallback if there are no LLM profiles.
+In a terminal, `agent` opens a menu. Use `configure [NAME]` to build a straight or planning setup. **Done** saves your choices; **Cancel** writes nothing. Use `configure default --unset` to clear the default. `run --local --setup NAME` selects a setup for one run. Without a default, the local agent uses the first LLM profile or falls back to available credentials.
 
-`run --no-record` skips saving the run's recording, including screenshots and debug memory files. Console output still works. This flag overrides both `MOBILERUN_AGENT_RECORDING_ENABLED` and `recording.enabled` in [the YAML schema](../../config/README.md).
 
 Profiles referenced by any setup cannot be removed until those setups are updated or removed.
 
-`mobilerun task trajectory TASK_ID` retrieves an existing cloud task's trajectory without authorizing commerce. Add `--out DIR` to download its screenshots. Use `mobilerun task` for status and stop.
-
-`run` selects and connects to the device before asking for a missing goal or validating the agent setup. Use `--device DEVICE` to specify a target when you omit the goal. `--config` selects the framework's device settings file; `--agent-config` selects a separate agent settings file. Attaching to an existing cloud phone requires a cloud login but does not prompt for separate device-charge consent. When core requires approval for an operation, the CLI prompts in a terminal and denies the operation non-interactively unless you pass `--yes`. This flag does not add tools to the agent. The base command `mobilerun task stop TASK_ID` also requires confirmation or `--yes`.
+`run --local` resolves a missing goal before connecting to the device. Use `--device DEVICE` to omit the goal. `--config` selects
+device settings; `--agent-config` selects agent settings. Local runs can incur
+model provider charges, but do not spend cloud task credits. Connecting to a
+cloud phone still requires a cloud login. `--json` outputs the execution result.
 
 **Depends on / used by:** Uses base CLI prompts and device selection, provider credentials, model metadata and agent configuration. Base loads it through a CLI entry point.

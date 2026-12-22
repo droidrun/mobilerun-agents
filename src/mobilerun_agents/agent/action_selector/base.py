@@ -5,11 +5,11 @@ from abc import ABC, abstractmethod
 from mobilerun.core.screen import ScreenSnapshot
 from mobilerun_core import AsyncDevice
 
-from mobilerun_agents.agent.models.selection import Selection
-from mobilerun_agents.agent.models.turn import PromptMemory, TurnContext
-from mobilerun_agents.agent.tools.registry import ToolRegistry
-from mobilerun_agents.agent.workflows.core.snapshot import StepSnapshot
-from mobilerun_agents.agent.workflows.core.state import AgentState
+from mobilerun_agents.agent.tools.dispatcher import RunToolDispatcher
+from mobilerun_agents.models.agent.selection import Selection
+from mobilerun_agents.models.agent.turn import PromptMemory, TurnContext
+from mobilerun_agents.models.workflows.state import AgentState
+from mobilerun_agents.models.workflows.step import StepSnapshot
 
 
 class ActionSelector(ABC):
@@ -21,14 +21,14 @@ class ActionSelector(ABC):
         ctx: TurnContext[AgentState],
         device: AsyncDevice,
         memory: PromptMemory[AgentState],
-        registry: ToolRegistry,
+        registry: RunToolDispatcher,
     ) -> Selection: ...
 
     @staticmethod
     async def _selection_screen(
         ctx: TurnContext[AgentState],
         snapshot: StepSnapshot,
-        registry: ToolRegistry,
+        registry: RunToolDispatcher,
         *,
         vision: bool,
     ) -> tuple[StepSnapshot, ScreenSnapshot | None]:

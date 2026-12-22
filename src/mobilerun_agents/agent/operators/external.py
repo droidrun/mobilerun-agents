@@ -1,39 +1,96 @@
 """Run an operator registered by an installed package."""
 
-from collections.abc import Sequence
 from functools import cached_property
-from typing import TypeVar
+from inspect import Parameter, signature
+from typing import Any
 
-from mobilerun.core.extensions import Extension
-from mobilerun.core.operator import Operator, load_operator
-from mobilerun.models.results import ExecutionResult
-from mobilerun_core import AsyncDevice
-from pydantic import BaseModel
+from mobilerun_core import AsyncDevice, AsyncMobilerun, Operator
+from mobilerun_core.models.results import ExecutionResult, ExpectationResult, T
 
-T = TypeVar("T", bound=BaseModel)
+from mobilerun_agents.agent.tools.registry import ToolRegistry
+from mobilerun_agents.errors import OperatorPluginError
+from mobilerun_agents.models.tools.bindings import ResourceBindings
+from mobilerun_agents.utils.operators.plugins import load_operator
 
 
 class ExternalOperator(Operator):
-    """Borrow extensions and delegate to one lazily loaded operator instance."""
+    """Delegate to one lazily loaded operator, which owns resource preflight."""
 
-    def __init__(self, plugin: str, *, extensions: Sequence[Extension] = ()) -> None:
-        super().__init__(extensions=extensions)
+    def __init__(
+        self,
+        plugin: str,
+        *,
+        resources: ResourceBindings = (),
+        registry: ToolRegistry | None = None,
+        run: AsyncMobilerun | None = None,
+    ) -> None:
         self._plugin = plugin
+        self._bindings = resources
+        self._registry = registry
+        self._run = run
 
     @cached_property
     def _operator(self) -> Operator:
-        return load_operator(self._plugin)(extensions=self.extensions)
+        factory = load_operator(self._plugin)
+        parameter = signature(factory).parameters.get("run")
+        if parameter is not None and self._run is None:
+            raise OperatorPluginError("This operator plugin requires a cloud run.")
+        kwargs: dict[str, Any] = {"resources": self._bindings, "registry": self._registry}
+        args: tuple[AsyncMobilerun | None, ...] = ()
+        if parameter is not None:
+            if parameter.kind == Parameter.POSITIONAL_ONLY:
+                args = (self._run,)
+            else:
+                kwargs["run"] = self._run
+        try:
+            operator = factory(*args, **kwargs)
+        except Exception:
+            pass
+        else:
+            if isinstance(operator, Operator):
+                return operator
+        raise OperatorPluginError(f"Operator plugin {self._plugin!r} could not be constructed.")
 
-    async def _execute(
+    async def do(
         self,
-        device: AsyncDevice,
+        device: str | AsyncDevice,
         instruction: str,
         *,
         output: type[T] | None = None,
         max_steps: int | None = None,
         timeout: float | None = None,
+        **options: Any,
     ) -> ExecutionResult[T]:
-        # The plug-in's public entry point validates the pairing before dispatch.
-        return await self._operator.do(
-            device, instruction, output=output, max_steps=max_steps, timeout=timeout
+        operator = self._operator
+        try:
+            result = await operator.do(
+                device, instruction, output=output, max_steps=max_steps, timeout=timeout, **options
+            )
+        except Exception:
+            pass
+        else:
+            if isinstance(result, ExecutionResult):
+                return result
+        raise OperatorPluginError(
+            f"Operator plugin {self._plugin!r} do() failed or returned an invalid result"
+        )
+
+    async def expect(
+        self,
+        device: str | AsyncDevice,
+        condition: str,
+        *,
+        timeout: float | None = None,
+        **options: Any,
+    ) -> ExpectationResult:
+        operator = self._operator
+        try:
+            result = await operator.expect(device, condition, timeout=timeout, **options)
+        except Exception:
+            pass
+        else:
+            if isinstance(result, ExpectationResult):
+                return result
+        raise OperatorPluginError(
+            f"Operator plugin {self._plugin!r} expect() failed or returned an invalid result"
         )

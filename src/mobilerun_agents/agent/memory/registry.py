@@ -10,9 +10,35 @@ from llama_index.core.memory import BaseMemoryBlock
 from mobilerun.addons import plugins
 from mobilerun.errors import PluginAPIVersionError
 
+from mobilerun_agents.models.memory.blocks import BlockContext, BlockFactory
+
 from .blocks.unavailable import UnavailableBlock
-from .models import BlockContext, BlockFactory
-from .utils.blocks.builtin import BUILTIN
+from .helpers.builtin import (
+    _app_cards,
+    _goal,
+    _history,
+    _last_step,
+    _last_subgoal,
+    _notes,
+    _progress,
+    _setup,
+    _subgoal_history,
+)
+
+BUILTIN: Mapping[str, BlockFactory] = MappingProxyType(
+    {
+        "setup": _setup,
+        "goal": _goal,
+        "last_step": _last_step,
+        "progress": _progress,
+        "history": _history,
+        "app_cards": _app_cards,
+        "notes": _notes,
+        "last_subgoal": _last_subgoal,
+        "subgoal_history": _subgoal_history,
+    }
+)
+
 
 _GROUP = "mobilerun.memory_blocks"
 

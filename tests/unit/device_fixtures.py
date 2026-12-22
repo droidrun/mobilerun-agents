@@ -11,8 +11,8 @@ from typing import TYPE_CHECKING, Any
 from mobilerun_core import AsyncDevice, Observation, StateProvider
 
 if TYPE_CHECKING:
-    from mobilerun_agents.agent.tools.registry import ToolRegistry
-    from mobilerun_agents.agent.workflows.core.snapshot import StepSnapshot
+    from mobilerun_agents.agent.tools.dispatcher import RunToolDispatcher
+    from mobilerun_agents.models.workflows.step import StepSnapshot
     from tests.unit.agent.action_selector.fixtures import Turn
 
 
@@ -167,14 +167,14 @@ def fake_device(
     )
 
 
-def device_turn(device: AsyncDevice, snapshot: StepSnapshot, registry: ToolRegistry) -> Turn:
+def device_turn(device: AsyncDevice, snapshot: StepSnapshot, registry: RunToolDispatcher) -> Turn:
     """Use the lane-provided projection and registry for an already configured device."""
     from tests.unit.agent.action_selector.fixtures import Turn
 
     return Turn(device=device, snapshot=snapshot, registry=registry)
 
 
-async def execute_tool(turn: Turn, name: str, **arguments: object) -> object:
+async def execute_tool(turn: Turn, name: str, /, **arguments: object) -> object:
     from llama_index.core.tools import ToolSelection
 
     return await turn.registry.execute(

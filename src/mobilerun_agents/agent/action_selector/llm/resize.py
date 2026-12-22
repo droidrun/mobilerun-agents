@@ -4,7 +4,7 @@ from dataclasses import dataclass
 
 from mobilerun.utils.images import anthropic_resized_size, fit_dimensions_to_max_side
 
-from .models import Capabilities
+from mobilerun_agents.models.selection.provider import Capabilities
 
 
 @dataclass(frozen=True)

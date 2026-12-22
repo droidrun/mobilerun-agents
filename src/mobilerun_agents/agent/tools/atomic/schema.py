@@ -1,29 +1,22 @@
 """Expand finite parameter schemas and report skipped tools."""
 
 import json
-from dataclasses import dataclass
 from itertools import product
 from math import prod
 
 from llama_index.core.tools import BaseTool
-from mobilerun.models.context import JSONValue
 from mobilerun_core import Action
+from pydantic import JsonValue
 
-from mobilerun_agents.config.prompts import render_prompt
-from mobilerun_agents.config.user_config import DecisionConfig, ToolsConfig
+from mobilerun_agents.agent.tools.helpers.coordinates import coordinate_pairs
+from mobilerun_agents.models.config import DecisionConfig, ToolsConfig
+from mobilerun_agents.models.tools.atomic_tool import AtomicTool
+from mobilerun_agents.utils.prompts.rendering import render_prompt
 
-from ..helpers import coordinate_pairs
 from .scope import action_scope
 
 
-@dataclass(frozen=True)
-class AtomicTool:
-    action: Action
-    label: str = ""
-    context: str = ""
-
-
-def _display_value(value: JSONValue) -> str:
+def _display_value(value: JsonValue) -> str:
     return value if type(value) is str else json.dumps(value, ensure_ascii=False, sort_keys=True)
 
 
@@ -36,12 +29,12 @@ def from_schema(
     properties = schema.get("properties", {})
     if properties and (zero_args_only or coordinate_pairs(properties)):
         return []
-    domains: dict[str, list[JSONValue]] = {}
+    domains: dict[str, list[JsonValue]] = {}
     for key, field in sorted(properties.items()):
         ref = field.get("$ref", "")
         if ref.startswith("#/$defs/"):
             field = schema.get("$defs", {}).get(ref.removeprefix("#/$defs/"), {})
-        values: list[JSONValue]
+        values: list[JsonValue]
         if "enum" in field:
             values = field["enum"]
         elif "const" in field:

@@ -7,8 +7,8 @@ The test names retain the corresponding develop cases where applicable.
 import pytest
 from mobilerun.core.screen import ScreenProvider
 
-from mobilerun_agents.agent.tools.helpers import element_targets
-from mobilerun_agents.agent.workflows.core.snapshot import StepSnapshot
+from mobilerun_agents.agent.tools.helpers.elements import element_targets
+from mobilerun_agents.models.workflows.step import StepSnapshot
 from tests.unit.device_fixtures import FakeDriver, fake_device
 from tests.unit.screen_fixtures import screen_view
 

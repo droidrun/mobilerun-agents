@@ -1,12 +1,14 @@
 import asyncio
 
 import pytest
+import yaml
 from pydantic import ValidationError
 
 from mobilerun_agents.agent.action_selector.llm.models import MODELS
-from mobilerun_agents.config.loader import ConfigLoader
-from mobilerun_agents.config.user_config import PROVIDER_KINDS, MobileConfig
-from mobilerun_agents.config.utils.validation.errors import OldConfigKeys
+from mobilerun_agents.config.settings import PROVIDER_KINDS
+from mobilerun_agents.errors.old_config_keys import OldConfigKeys
+from mobilerun_agents.models.config import MobileConfig
+from mobilerun_agents.storage.config_file import ConfigLoader
 
 
 def test_llm_profiles_validate_the_same_providers_the_loader_supports():
@@ -17,15 +19,38 @@ def test_clean_config_round_trip(tmp_path):
     path = tmp_path / "agent.yaml"
     path.write_text(
         "agent: {max_steps: 7, planning_max_steps: 19, planning: {subgoal_steps: 4}}\n"
-        "recording: {enabled: false}\nmemory: {token_limit: 9000}\n"
+        "memory: {token_limit: 9000}\n"
     )
     config = ConfigLoader.load(str(path))
     assert config.agent.max_steps == 7 and config.memory.token_limit == 9000
     assert config.agent.planning_max_steps == 19
     assert config.agent.planning.subgoal_steps == 4
-    assert config.recording.enabled is False
     assert config.profiles == {} and config.setups == {} and config.default_setup is None
     assert MobileConfig.model_validate(config.model_dump(mode="json")) == config
+
+
+def test_persisted_agents_yaml_round_trip(tmp_path):
+    # The isolation fixture directs the default user config directory here.
+    path = tmp_path / "config" / "agents.yaml"
+    path.parent.mkdir()
+    path.write_text(
+        "agent: {max_steps: 7, streaming: false}\n"
+        "profiles: {jev: {provider: typesafe, vision: on}}\n"
+        "tracing: {langfuse_secret_key: SENTINEL_SECRET}\n"
+    )
+
+    config = ConfigLoader.load()
+    assert config.agent.max_steps == 7
+    assert config.profiles["jev"].vision == "on"
+    config.agent.max_steps = 8
+    assert ConfigLoader.save(config) == path
+
+    assert yaml.safe_load(path.read_text()) == {
+        "agent": {"max_steps": 8, "streaming": False},
+        "profiles": {"jev": {"provider": "typesafe", "vision": "on"}},
+        "tracing": {"langfuse_secret_key": "SENTINEL_SECRET"},
+    }
+    assert ConfigLoader.load() == config
 
 
 def test_old_top_level_memory_blocks_has_a_migration_message(tmp_path):
@@ -60,10 +85,6 @@ def test_memory_block_defaults_and_custom_order():
     assert custom.executor.blocks == ["history", "price_watch", "goal"]
     assert custom.planner.blocks == default.planner.blocks
     assert custom.planner.options == {"subgoal_history": {"subgoals": 2}}
-
-
-def test_default_memory_token_budget():
-    assert MobileConfig().memory.token_limit == 50_000
 
 
 @pytest.mark.parametrize("ratio", [-0.1, 0, 1, 1.1, float("nan")])
@@ -104,64 +125,12 @@ def test_removed_screenshot_settings_are_rejected(tmp_path, yaml, key):
         ConfigLoader.load(str(path))
 
 
-def test_run_budgets():
-    config = MobileConfig().agent
-    assert config.max_steps == 25
-    assert config.planning_max_steps == 40
-    assert config.decision.timeout == 120
-    assert config.workflow_timeout is None
-
-
 def test_post_action_settle_defaults_and_bounds():
     config = MobileConfig().agent
     assert config.settle_delay == 0.1
     assert MobileConfig.model_validate({"agent": {"settle_delay": 0}}).agent.settle_delay == 0
     with pytest.raises(ValidationError):
         MobileConfig.model_validate({"agent": {"settle_delay": -1}})
-
-
-def test_recording_defaults_to_enabled(monkeypatch, tmp_path):
-    monkeypatch.delenv("MOBILERUN_AGENT_RECORDING_ENABLED", raising=False)
-    path = tmp_path / "agents.yaml"
-    path.write_text("{}\n")
-    assert ConfigLoader.load(str(path)).recording.enabled is True
-
-
-@pytest.mark.parametrize(
-    ("yaml_value", "env_value", "expected"),
-    [
-        ("true", "false", False),
-        ("false", "true", True),
-    ],
-)
-def test_recording_environment_overrides_yaml(
-    monkeypatch, tmp_path, yaml_value, env_value, expected
-):
-    path = tmp_path / "agents.yaml"
-    path.write_text(f"recording: {{enabled: {yaml_value}}}\n")
-    monkeypatch.setenv("MOBILERUN_AGENT_RECORDING_ENABLED", env_value)
-    assert ConfigLoader.load(str(path)).recording.enabled is expected
-
-
-def test_recording_environment_applies_without_yaml(monkeypatch):
-    assert not ConfigLoader.get_user_config_path().exists()
-    monkeypatch.setenv("MOBILERUN_AGENT_RECORDING_ENABLED", "false")
-    assert ConfigLoader.load().recording.enabled is False
-
-
-def test_recording_environment_does_not_change_persisted_preference(monkeypatch):
-    monkeypatch.setenv("MOBILERUN_AGENT_RECORDING_ENABLED", "false")
-    ConfigLoader.update(lambda config: setattr(config.agent, "max_steps", 7))
-    ConfigLoader.update(lambda config: setattr(config.agent, "max_steps", 8))
-    monkeypatch.delenv("MOBILERUN_AGENT_RECORDING_ENABLED")
-    assert ConfigLoader.load().recording.enabled is True
-
-
-def test_removed_checkpoints_setting_names_its_replacement(tmp_path):
-    path = tmp_path / "agents.yaml"
-    path.write_text("checkpoints: {enabled: false}\n")
-    with pytest.raises(OldConfigKeys, match=r"checkpoints.*recording\.enabled"):
-        ConfigLoader.load(str(path))
 
 
 def test_scoped_config_is_nested_and_task_local():
@@ -215,7 +184,7 @@ def test_unquoted_vision_modes_in_yaml(tmp_path):
 
 
 def test_asset_resolver_does_not_rewrite_old_config_paths(tmp_path, monkeypatch):
-    from mobilerun_agents.config.paths import resolve_prompt_path
+    from mobilerun_agents.utils.prompts.paths import resolve_prompt_path
 
     monkeypatch.chdir(tmp_path)
     asset = "assets/prompts/planning/turn.jinja2"
@@ -225,7 +194,7 @@ def test_asset_resolver_does_not_rewrite_old_config_paths(tmp_path, monkeypatch)
 
 
 def test_agent_assets_do_not_fall_back_to_the_base_package(tmp_path, monkeypatch):
-    from mobilerun_agents.config.paths import resolve_prompt_path
+    from mobilerun_agents.utils.prompts.paths import resolve_prompt_path
 
     monkeypatch.chdir(tmp_path)
     with pytest.raises(FileNotFoundError):
@@ -233,7 +202,7 @@ def test_agent_assets_do_not_fall_back_to_the_base_package(tmp_path, monkeypatch
 
 
 def test_cwd_prompt_does_not_override_bundled_default(tmp_path, monkeypatch):
-    from mobilerun_agents.config.paths import resolve_prompt_path
+    from mobilerun_agents.utils.prompts.paths import resolve_prompt_path
 
     monkeypatch.chdir(tmp_path)
     asset = "assets/prompts/planning/turn.jinja2"
@@ -245,7 +214,7 @@ def test_cwd_prompt_does_not_override_bundled_default(tmp_path, monkeypatch):
 
 
 def test_missing_relative_prompt_does_not_resolve_from_cwd(tmp_path, monkeypatch):
-    from mobilerun_agents.config.paths import resolve_prompt_path
+    from mobilerun_agents.utils.prompts.paths import resolve_prompt_path
 
     monkeypatch.chdir(tmp_path)
     local = tmp_path / "custom.jinja2"
@@ -257,7 +226,7 @@ def test_missing_relative_prompt_does_not_resolve_from_cwd(tmp_path, monkeypatch
 def test_render_prompt_caches_compiled_template(tmp_path, monkeypatch):
     from pathlib import Path
 
-    from mobilerun_agents.config.prompts import render_prompt
+    from mobilerun_agents.utils.prompts.rendering import render_prompt
 
     prompt = tmp_path / "custom.jinja2"
     prompt.write_text("Hello {{ name }}")

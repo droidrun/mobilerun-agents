@@ -14,7 +14,7 @@
 
 ```python
 from mobilerun_agents.agent.memory.blocks.app_cards import AppCardBlock
-from mobilerun_agents.config.paths import resolve_prompt_path
+from mobilerun_agents.utils.prompts.paths import resolve_prompt_path
 
 block = AppCardBlock(platform="android", cards_dir=resolve_prompt_path("assets/app_cards"))
 ```

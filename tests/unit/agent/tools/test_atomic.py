@@ -3,17 +3,16 @@ from typing import Literal
 
 import pytest
 from llama_index.core.tools import ToolSelection
-from mobilerun.core.extensions import Extension, function
-from mobilerun.core.operator import Operator
 from mobilerun.core.screen import ScreenOptions, ScreenProvider
-from mobilerun_core import UnsupportedOperation
+from mobilerun_core import Resource, UnsupportedOperation
 
 from mobilerun_agents.agent.tools.declarations.decorator import tool
-from mobilerun_agents.agent.tools.registry import ToolRegistry
-from mobilerun_agents.agent.workflows.core.snapshot import StepScreen
-from mobilerun_agents.config.user_config import ToolsConfig
+from mobilerun_agents.agent.tools.dispatcher import RunToolDispatcher
+from mobilerun_agents.agent.workflows.core.snapshot.screen import StepScreen
+from mobilerun_agents.models.config import ToolsConfig
 from tests.unit.agent.action_selector.fixtures import Turn
 from tests.unit.device_fixtures import FakeDriver, fake_device
+from tests.unit.resource_fixtures import register_resource
 
 
 @pytest.mark.anyio
@@ -31,7 +30,7 @@ async def test_atomic_expands_finite_addon_choices():
         """Use a secret."""
 
     async with fake_device() as phone:
-        registry = ToolRegistry.from_tools(
+        registry = RunToolDispatcher.from_tools(
             phone, [mode, free, secret], ToolsConfig(max_schema_combinations=4), native_names=()
         )
         options = await registry.atomic_tools(exclude={"wait"})
@@ -46,52 +45,44 @@ async def test_atomic_expands_finite_addon_choices():
             {"success": True},
             {"success": False},
         ]
-        limited = ToolRegistry.from_tools(phone, [mode], ToolsConfig(max_schema_combinations=3))
+        limited = RunToolDispatcher.from_tools(
+            phone, [mode], ToolsConfig(max_schema_combinations=3)
+        )
         assert "mode" not in {a.action.name for a in await limited.atomic_tools()}
 
 
 @pytest.mark.anyio
-async def test_compiled_alias_projects_once_and_resolves_to_its_canonical_parent():
-    compiled, called = [], []
+async def test_zero_argument_resource_tool_projects_once_and_preserves_its_name():
+    called = []
 
-    def choices(bound):
-        compiled.append(True)
+    class Settings(Resource):
+        id = None
 
-        async def quiet() -> None:
-            """Set quiet mode."""
-            await bound("quiet")
+        async def quiet(self) -> None:
+            called.append("quiet")
 
-        return (quiet,)
-
-    class Settings(Extension):
-        @function(to_atomic=choices)
-        async def set_mode(self, mode: str) -> None:
-            """Set the mode."""
-            called.append(mode)
-
-        @function
         async def set_flag(self, enabled: bool) -> None:
-            """Set the flag without declaring atomic options."""
+            raise AssertionError("Argument-taking resource tools are not fixed options")
 
-    operator = Operator(extensions=(Settings(name="settings"),))
+    resource_tools = register_resource(Settings, "settings").toolset([Settings()])
     async with fake_device() as phone:
-        registry = ToolRegistry.from_tools(
+        registry = RunToolDispatcher.from_tools(
             phone,
             (),
             ToolsConfig(),
             native_names=(),
-            extensions=operator.extensions,
+            resource_tools=resource_tools,
         )
         turn = Turn(device=phone, registry=registry)
         options = await registry.atomic_tools(exclude={"complete", "wait"})
         assert [(a.action.name, a.action.arguments, a.action.scope) for a in options] == [
-            ("settings__quiet", {}, "extension")
+            ("settings__quiet", {}, "tool")
         ]
-        assert await registry.atomic_tools(exclude={"complete", "wait", "settings.set_mode"}) == ()
+        assert await registry.atomic_tools(exclude={"complete", "wait", "settings.quiet"}) == ()
         call = ToolSelection(tool_id="x", tool_name=options[0].action.name, tool_kwargs={})
-        assert registry.resolve(call).tool_name == "settings.set_mode"
+        assert registry.resolve(call).tool_name == "settings.quiet"
         await registry.execute(call, turn.ctx)
-        assert compiled == [True] and called == ["quiet"]
+        assert called == ["quiet"]
 
 
 @pytest.mark.anyio
@@ -103,7 +94,7 @@ async def test_swipe_atomic_uses_native_pixels_for_dispatch(normalized, monkeypa
         monkeypatch.setattr(phone, "info", lambda: replace(info, backend="cloud"))
         screen = StepScreen(ScreenProvider(phone, options=ScreenOptions(normalized=normalized)))
         snapshot = await screen.observe()
-        registry = ToolRegistry.from_tools(
+        registry = RunToolDispatcher.from_tools(
             phone, (), ToolsConfig(), screen=screen, native_names={"swipe"}
         )
         assert not any(a.action.name == "swipe" for a in await registry.atomic_tools())
@@ -128,7 +119,9 @@ async def test_atomic_apps_prioritize_named_goal():
         apps=[{"app_id": "org.maps", "label": "Maps"}, {"app_id": "org.notes", "label": "Notes"}],
     )
     async with fake_device(driver=driver) as phone:
-        registry = ToolRegistry.from_tools(phone, (), ToolsConfig(), native_names={"start_app"})
+        registry = RunToolDispatcher.from_tools(
+            phone, (), ToolsConfig(), native_names={"start_app"}
+        )
         choices = await registry.atomic_tools(goal="Read a note in Notes")
         assert [(a.action.arguments, a.label) for a in choices if a.action.name == "start_app"] == [
             ({"app_id": "org.notes"}, "start_app Notes"),
@@ -147,7 +140,9 @@ async def test_atomic_apps_missing_inventory_leaves_other_options(declared):
         },
     )
     async with fake_device(driver=driver) as phone:
-        registry = ToolRegistry.from_tools(phone, (), ToolsConfig(), native_names={"start_app"})
+        registry = RunToolDispatcher.from_tools(
+            phone, (), ToolsConfig(), native_names={"start_app"}
+        )
         assert {a.action.name for a in await registry.atomic_tools(exclude={"wait"})} == {
             "complete"
         }
@@ -157,7 +152,7 @@ async def test_atomic_apps_missing_inventory_leaves_other_options(declared):
 async def test_key_uses_core_parameter_for_name_or_code():
     driver = FakeDriver(supported={"press_button"})
     async with fake_device(driver=driver) as phone:
-        registry = ToolRegistry.from_tools(phone, (), ToolsConfig(), native_names={"key"})
+        registry = RunToolDispatcher.from_tools(phone, (), ToolsConfig(), native_names={"key"})
         key = registry.by_name["key"]
         assert set(key.metadata.get_parameters_dict()["properties"]) == {"name_or_code"}
         choices = await registry.atomic_tools(exclude={"complete", "wait"})
@@ -180,8 +175,9 @@ async def test_llm_keeps_extension_alias_and_does_not_remap_extension_coordinate
 
     from mobilerun_agents.agent.action_selector.llm.base import LLMSelector
 
-    class Settings(Extension):
-        @function
+    class Settings(Resource):
+        id = None
+
         async def point(self, x: int, y: int) -> int:
             """Set an abstract point, unrelated to phone coordinates."""
             return x + y
@@ -215,15 +211,15 @@ async def test_llm_keeps_extension_alias_and_does_not_remap_extension_coordinate
                 )
             )
 
-    operator = Operator(extensions=(Settings(name="settings"),))
+    resource_tools = register_resource(Settings, "settings").toolset([Settings()])
     async with fake_device() as device:
         screen = StepScreen(ScreenProvider(device))
         snapshot = await screen.observe(screenshot=False)
-        registry = ToolRegistry.from_tools(
+        registry = RunToolDispatcher.from_tools(
             device,
             (),
             ToolsConfig(),
-            extensions=operator.extensions,
+            resource_tools=resource_tools,
             screen=screen,
             native_names=(),
         )

@@ -9,11 +9,8 @@ from mobilerun_core import AsyncDevice
 from pydantic import BaseModel
 from workflows import Context
 
-from mobilerun_agents.agent.workflows.core.state import AgentState, PlanningState
-
-from ..utils.schema.arguments import argument_model
-
-RunContext = Context[AgentState] | Context[PlanningState]
+from mobilerun_agents.models.tools.run_context import RunContext
+from mobilerun_agents.utils.tools.arguments import argument_model
 
 
 @dataclass(frozen=True)

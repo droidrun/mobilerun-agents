@@ -11,12 +11,9 @@ from opentelemetry.sdk.resources import Resource
 from opentelemetry.sdk.trace import SpanProcessor, TracerProvider
 from pydantic import SecretStr
 
-from mobilerun_agents.config.settings import (
-    DEFAULT_LANGFUSE_BASE_URL,
-    get_agent_secrets,
-    get_agent_settings,
-)
-from mobilerun_agents.config.user_config import TracingConfig
+from mobilerun_agents.config import DEFAULT_LANGFUSE_BASE_URL
+from mobilerun_agents.config.settings import get_agent_secrets, get_agent_settings
+from mobilerun_agents.models.config import TracingConfig
 
 from .processor import PrivateSpanProcessor
 from .sampler import RunSampler
@@ -84,7 +81,12 @@ class TracePipeline:
             if not key or not secret:
                 _log.warning("Langfuse credentials missing; skipping trace")
                 return None
-            url = config.langfuse_host or settings.langfuse_url or DEFAULT_LANGFUSE_BASE_URL
+            url = (
+                config.langfuse_host
+                or settings.LANGFUSE_BASE_URL
+                or settings.LANGFUSE_HOST
+                or DEFAULT_LANGFUSE_BASE_URL
+            )
             destination = (backend, url, key)
         else:
             _log.warning("Unknown tracing provider; skipping trace")

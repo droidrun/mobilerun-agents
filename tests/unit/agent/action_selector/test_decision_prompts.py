@@ -8,20 +8,17 @@ from jinja2.sandbox import ImmutableSandboxedEnvironment
 from mobilerun_core import Action
 
 from mobilerun_agents.agent.action_selector import DecisionSelector
-from mobilerun_agents.agent.action_selector.decision_model.base import (
-    ActionCandidate,
-    DecisionInput,
-)
 from mobilerun_agents.agent.action_selector.decision_model.typesafe import TypeSafeDecisionModel
 from mobilerun_agents.agent.memory.blocks.last_subgoal import LastSubgoalBlock
-from mobilerun_agents.agent.workflows.core.state import (
+from mobilerun_agents.models.config import AgentConfig, DecisionConfig
+from mobilerun_agents.models.selection.input import ActionCandidate, DecisionInput
+from mobilerun_agents.models.workflows.state import (
     JevAbstention,
     PlanningState,
     SubgoalResult,
     TerminalStatus,
 )
-from mobilerun_agents.config.prompts import render_prompt
-from mobilerun_agents.config.user_config import AgentConfig, DecisionConfig
+from mobilerun_agents.utils.prompts.rendering import render_prompt
 
 
 def test_decision_defaults():

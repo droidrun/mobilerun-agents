@@ -2,7 +2,13 @@ import asyncio
 from dataclasses import replace
 
 import pytest
-from mobilerun_core import AsyncDevice, AsyncMobilerun, HitlDenied, Secret, UnsupportedOperation
+from mobilerun_core import (
+    ActionHookError,
+    AsyncDevice,
+    AsyncMobilerun,
+    Secret,
+    UnsupportedOperation,
+)
 
 
 def test_driver_routes_calls_without_retaining_input() -> None:
@@ -71,25 +77,23 @@ def test_provider_replays_script_and_distinct_final_state() -> None:
     asyncio.run(run())
 
 
-def test_fake_device_passes_through_hitl_gate() -> None:
+def test_fake_device_hook_vetoes_before_dispatch() -> None:
     from tests.unit.device_fixtures import FakeDriver, fake_device
 
     async def run() -> None:
         driver = FakeDriver()
+
+        async def veto(device, call):
+            assert call.action.name == "tap"
+            raise ValueError("test approval refused")
+
         async with fake_device(driver=driver) as device:
-            with pytest.raises(HitlDenied):
-                await device.uninstall_app("example.app")
-        assert not driver.calls
-
-        async def approve(action: str, args: dict[str, object]) -> bool:
-            return action == "device.uninstall_app" and args == {
-                "device_id": "memory",
-                "app_id": "example.app",
-            }
-
-        async with fake_device(driver=driver, hitl_gate=approve) as device:
-            await device.uninstall_app("example.app")
-        assert driver.calls == [("uninstall_app", ("example.app",), {})]
+            async with device.use_action_hooks(before=veto):
+                with pytest.raises(ActionHookError):
+                    await device.tap(10, 20)
+            assert not driver.calls
+            await device.tap(10, 20)
+        assert driver.calls == [("tap", (10, 20), {})]
 
     asyncio.run(run())
 
@@ -99,11 +103,11 @@ def test_cli_guard_blocks_attachment_and_can_be_overridden(monkeypatch: pytest.M
 
     async def run() -> None:
         async with AsyncMobilerun() as owner:
-            assert await owner.list_devices(scope="all") == []
+            assert [device async for device in owner.devices.list(scope="all")] == []
             with pytest.raises(AssertionError, match="unpatched device attachment"):
                 await owner.connect("fixture")
             with pytest.raises(AssertionError, match="unpatched device attachment"):
-                await owner.local.ensure_portal_ready("fixture", client_version="test")
+                await owner.local_setup.ensure_portal_ready("fixture", client_version="test")
 
             async def connect(self: AsyncMobilerun, device_id: str) -> AsyncDevice:
                 assert device_id == "fixture"

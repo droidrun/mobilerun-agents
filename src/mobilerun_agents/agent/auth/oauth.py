@@ -9,16 +9,10 @@ from collections.abc import Callable
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from urllib.parse import parse_qs, urlencode, urlsplit
 
-import httpx
-from pydantic import BaseModel, SecretStr, ValidationError
+from httpx import BaseTransport
 
-
-class OAuthError(Exception):
-    """Safe to display; never includes request or response contents."""
-
-
-class _Key(BaseModel):
-    key: SecretStr
+from mobilerun_agents.clients.openrouter import exchange_key
+from mobilerun_agents.errors.oauth import OAuthError
 
 
 def _callback(make_url: Callable[[str], str]) -> dict[str, list[str]]:
@@ -57,7 +51,7 @@ def _callback(make_url: Callable[[str], str]) -> dict[str, list[str]]:
 
 def browser_key(
     callback: Callable[[Callable[[str], str]], dict[str, list[str]]] = _callback,
-    transport: httpx.BaseTransport | None = None,
+    transport: BaseTransport | None = None,
 ) -> str:
     verifier, state = secrets.token_urlsafe(48), secrets.token_urlsafe(32)
     challenge = (
@@ -76,18 +70,9 @@ def browser_key(
 
     try:
         response = callback(auth_url)
-        codes = response.get("code", [])
-        if response.get("state") != [state] or len(codes) != 1 or not codes[0]:
-            raise OAuthError("Browser sign-in cancelled or invalid callback.")
-        with httpx.Client(transport=transport, timeout=5, trust_env=False) as client:
-            reply = client.post(
-                "https://openrouter.ai/api/v1/auth/keys",
-                json=dict(code=codes[0], code_verifier=verifier, code_challenge_method="S256"),
-            )
-            reply.raise_for_status()
-            key = _Key.model_validate_json(reply.content).key.get_secret_value().strip()
-            if not key:
-                raise OAuthError("No key returned by OpenRouter.")
-            return key
-    except (OSError, httpx.HTTPError, ValidationError):
+    except OSError:
         raise OAuthError("Browser sign-in failed. Try again or use an API key.") from None
+    codes = response.get("code", [])
+    if response.get("state") != [state] or len(codes) != 1 or not codes[0]:
+        raise OAuthError("Browser sign-in cancelled or invalid callback.")
+    return exchange_key(codes[0], verifier, transport=transport)

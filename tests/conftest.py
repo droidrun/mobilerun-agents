@@ -94,7 +94,7 @@ def pytest_collection_modifyitems(config, items):
 
 @pytest.fixture
 def real_env(monkeypatch, isolate_user_configuration, request):
-    smoke_dir = Path(__file__).parent / "smoke"
+    smoke_dir = Path(__file__).parent / "unit/smoke"
     is_smoke = request.node.get_closest_marker("smoke") or request.node.path.is_relative_to(
         smoke_dir
     )
@@ -139,7 +139,8 @@ def isolate_device_discovery(
 
     if importlib.util.find_spec("mobilerun_core") is None:
         return
-    from mobilerun_core import AsyncMobilerun, LocalDevices
+    from mobilerun_core import AsyncMobilerun, Devices
+    from mobilerun_core.local import LocalSetup
 
     async def empty_inventory(*args: object, **kwargs: object) -> list[object]:
         return []
@@ -150,8 +151,13 @@ def isolate_device_discovery(
     async def refuse_attachment(*args: object, **kwargs: object) -> NoReturn:
         raise AssertionError("unpatched device attachment in test")
 
-    monkeypatch.setattr(AsyncMobilerun, "list_devices", empty_inventory)
-    monkeypatch.setattr(AsyncMobilerun, "list_cloud_devices", empty_inventory)
-    monkeypatch.setattr(LocalDevices, "discover_ios", no_ios)
-    monkeypatch.setattr(LocalDevices, "ensure_portal_ready", refuse_attachment)
+    async def empty_device_listing(*args: object, **kwargs: object):
+        for device in ():
+            yield device
+
+    monkeypatch.setattr(Devices, "list", empty_device_listing)
+    monkeypatch.setattr(Devices, "list_cloud", empty_inventory)
+    monkeypatch.setattr(LocalSetup, "discover_ios", no_ios)
+    monkeypatch.setattr(LocalSetup, "ensure_portal_ready", refuse_attachment)
     monkeypatch.setattr(AsyncMobilerun, "connect", refuse_attachment)
+    monkeypatch.setattr(Devices, "connect", refuse_attachment)

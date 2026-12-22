@@ -1,42 +1,93 @@
 import asyncio
+import json
 from contextlib import AsyncExitStack, asynccontextmanager
-from importlib import import_module
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, Mock, create_autospec
 
+import click
 import pytest
 from click.testing import CliRunner
 from llama_index.core.llms import MockLLM
 from mobilerun.cli.base import menu, prompts
 from mobilerun.cli.devices.base import device as device_cli
-from mobilerun.cli.devices.utils.connection import device as connection_cli
+from mobilerun.cli.utils.connection import device as connection_cli
 from mobilerun.clients.local.login_store import LoginStore
-from mobilerun.models.results import ExecutionResult
-from mobilerun_core import DeviceDescriptor, HitlDenied
+from mobilerun_core import ActionHookError, AsyncDevice, DeviceDescriptor
+from mobilerun_core.models.results import ExecutionResult
 
-from mobilerun_agents import AgentOperator, PlanningOperator
+from mobilerun_agents import LocalAgentOperator, PlanningOperator
 from mobilerun_agents.agent.action_selector import loader
 from mobilerun_agents.agent.action_selector.decision_model.base import DecisionSelector
 from mobilerun_agents.agent.action_selector.delegating import DelegatingSelector
 from mobilerun_agents.agent.action_selector.llm.llama_index import LlamaIndexLLMSelector
+from mobilerun_agents.agent.operators import external
+from mobilerun_agents.cli.agent.helpers import local_run as module
 from mobilerun_agents.cli.agent.run import run
-from mobilerun_agents.config.loader import ConfigLoader
+from mobilerun_agents.storage.config_file import ConfigLoader
 from tests.unit.device_fixtures import FakeDriver, fake_device
+
+
+def test_local_json_does_not_require_cloud_consent(monkeypatch, connection):
+    monkeypatch.setattr(module, "build_setup", AsyncMock(return_value=Mock(planner=None)))
+    monkeypatch.setattr(
+        LocalAgentOperator,
+        "do",
+        AsyncMock(return_value=ExecutionResult(success=True, answer="done", device="memory")),
+    )
+
+    result = CliRunner().invoke(run, ["goal", "serial", "--local", "--json"])
+
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.stdout) == {"success": True, "answer": "done", "device": "memory"}
+
+
+def test_local_yes_reaches_nested_command_context(monkeypatch, connection):
+    async def build(*args):
+        assert click.get_current_context().params["yes"] is True
+        return Mock(planner=None)
+
+    monkeypatch.setattr(module, "build_setup", build)
+    monkeypatch.setattr(
+        LocalAgentOperator,
+        "do",
+        AsyncMock(return_value=ExecutionResult(success=True, device="memory")),
+    )
+    result = CliRunner().invoke(run, ["--local", "goal", "serial", "--yes"])
+    assert result.exit_code == 0, result.exception
+
+
+def test_backend_picker_can_choose_local_without_cloud_consent(monkeypatch, connection):
+    def pick(label, choices):
+        assert label == "Agent"
+        assert [choice.value for choice in choices] == ["cloud", "local"]
+        return "local"
+
+    monkeypatch.setattr(menu, "is_interactive", lambda: True)
+    monkeypatch.setattr(prompts, "select_prompt", pick)
+    monkeypatch.setattr(module, "build_setup", AsyncMock(return_value=Mock(planner=None)))
+    monkeypatch.setattr(
+        LocalAgentOperator,
+        "do",
+        AsyncMock(return_value=ExecutionResult(success=True, device="memory")),
+    )
+    result = CliRunner().invoke(run, ["goal", "serial"])
+    assert result.exit_code == 0, result.output
+    connection.connect.assert_awaited_once()
 
 
 @pytest.fixture
 def connection(monkeypatch):
     driver = FakeDriver()
-    run_client = SimpleNamespace(driver=driver, list_devices=AsyncMock(), connect=AsyncMock())
+    run_client = SimpleNamespace(
+        driver=driver, devices=SimpleNamespace(list=AsyncMock()), connect=AsyncMock()
+    )
 
     @asynccontextmanager
-    async def opened(*, base_url, cloud, hitl_gate):
+    async def opened(**_):
         async with AsyncExitStack() as stack:
 
             async def connect(identifier, **options):
-                run_client.device = await stack.enter_async_context(
-                    fake_device(driver=driver, hitl_gate=hitl_gate)
-                )
+                run_client.device = await stack.enter_async_context(fake_device(driver=driver))
                 return run_client.device
 
             run_client.connect.side_effect = connect
@@ -47,103 +98,111 @@ def connection(monkeypatch):
 
 
 def test_keyboard_interrupt_exits_with_130_without_traceback(monkeypatch, connection):
-    module = import_module("mobilerun_agents.cli.agent.run")
     monkeypatch.setattr(module, "build_setup", AsyncMock(side_effect=KeyboardInterrupt))
-    result = CliRunner().invoke(run, ["do something", "serial"])
+    result = CliRunner().invoke(run, ["--local", "do something", "serial"])
     assert result.exit_code == 130
     assert "Traceback" not in result.output
 
 
 def test_failed_operator_result_exits_one(monkeypatch, connection):
-    module = import_module("mobilerun_agents.cli.agent.run")
     monkeypatch.setattr(module, "build_setup", AsyncMock(return_value=Mock(planner=None)))
 
     monkeypatch.setattr(
-        AgentOperator,
+        LocalAgentOperator,
         "do",
         AsyncMock(return_value=ExecutionResult(success=False, answer="failed", device="memory")),
     )
-    result = CliRunner().invoke(run, ["goal", "serial"])
+    result = CliRunner().invoke(run, ["--local", "goal", "serial"])
     assert result.exit_code == 1
     assert isinstance(result.exception, SystemExit)
 
 
-def test_installed_operator_can_be_selected(monkeypatch, connection):
-    module = import_module("mobilerun_agents.cli.agent.run")
-    plugin = Mock(do=AsyncMock(return_value=Mock(success=True)))
+@pytest.mark.parametrize("valid", [True, False])
+def test_installed_operator_result_is_checked(monkeypatch, connection, valid):
+    plugin = create_autospec(external.Operator, instance=True)
+    plugin.do = AsyncMock(
+        return_value=ExecutionResult(success=True, device="memory") if valid else Mock(success=True)
+    )
     factory = Mock(return_value=plugin)
     loader = Mock(return_value=factory)
-    monkeypatch.setattr(module, "load_operator", loader, raising=False)
-    result = CliRunner().invoke(run, ["goal", "serial", "--operator", "custom"])
-    assert result.exit_code == 0, result.output
+    monkeypatch.setattr(external, "load_operator", loader)
+    result = CliRunner().invoke(run, ["--local", "goal", "serial", "--operator", "custom"])
+    assert result.exit_code == (0 if valid else 1), result.output
+    if not valid:
+        assert "invalid result" in result.output
     loader.assert_called_once_with("custom")
-    factory.assert_called_once_with(extensions=())
-    plugin.do.assert_awaited_once_with(connection.device, "goal", max_steps=None)
-
-
-def test_plugin_constructor_type_error_is_reported_without_traceback(monkeypatch, connection):
-    module = import_module("mobilerun_agents.cli.agent.run")
-    monkeypatch.setattr(
-        module, "load_operator", Mock(return_value=Mock(side_effect=TypeError("bad constructor")))
+    factory.assert_called_once_with(resources=(), registry=None)
+    plugin.do.assert_awaited_once_with(
+        connection.device, "goal", output=None, max_steps=None, timeout=None
     )
-    result = CliRunner().invoke(run, ["goal", "serial", "--operator", "custom"])
+
+
+def test_local_operator_never_receives_authenticated_run(monkeypatch, connection):
+    constructed = []
+
+    class CloudPlugin:
+        def __init__(self, run, *, resources, registry):
+            constructed.append(run)
+
+    monkeypatch.setattr(external, "load_operator", lambda _: CloudPlugin)
+    result = CliRunner().invoke(run, ["--local", "goal", "serial", "--operator", "cloud"])
+    assert result.exit_code == 1
+    assert not constructed
+    assert "requires a cloud run" in result.output
+
+
+@pytest.mark.parametrize("goal", ["", "   "])
+def test_blank_local_goal_is_rejected_before_connection(monkeypatch, goal):
+    client = Mock(side_effect=AssertionError("opened client"))
+    monkeypatch.setattr(device_cli, "open_client", client)
+    result = CliRunner().invoke(run, ["--local", goal, "serial"])
+    assert result.exit_code != 0
+    client.assert_not_called()
+
+
+def test_missing_local_goal_is_rejected_before_connection(monkeypatch):
+    client = Mock(side_effect=AssertionError("opened client"))
+    monkeypatch.setattr(menu, "is_interactive", lambda: False)
+    monkeypatch.setattr(device_cli, "open_client", client)
+    result = CliRunner().invoke(run, ["--local"])
+    assert result.exit_code == 2
+    assert "GOAL" in result.output
+    client.assert_not_called()
+
+
+@pytest.mark.parametrize("error_type", [TypeError, ValueError])
+def test_plugin_constructor_failure_is_reported_without_traceback(
+    monkeypatch, connection, error_type
+):
+    monkeypatch.setattr(
+        external,
+        "load_operator",
+        Mock(return_value=Mock(side_effect=error_type("bad constructor"))),
+    )
+    result = CliRunner().invoke(run, ["--local", "goal", "serial", "--operator", "custom"])
     assert result.exit_code == 1
     assert "custom" in result.output
-    assert "bad constructor" in result.output
+    assert "could not be constructed" in result.output
+    assert "bad constructor" not in result.output
     assert "Traceback" not in result.output
 
 
-@pytest.mark.parametrize("setting", ["agent", "recording"])
-def test_plugin_rejects_config_mask_options(monkeypatch, connection, setting):
-    from mobilerun_agents.config.user_config import MobileConfig
+def test_plugin_rejects_config_mask_options(monkeypatch, connection):
+    from mobilerun_agents.models.config import MobileConfig
 
-    module = import_module("mobilerun_agents.cli.agent.run")
     config = MobileConfig()
-    if setting == "agent":
-        config.agent.mask_screens = True
-    else:
-        config.recording.mask_recordings = True
+    config.agent.mask_screens = True
     monkeypatch.setattr(module, "load_config", lambda _: config)
     loader = Mock()
-    monkeypatch.setattr(module, "load_operator", loader)
-    result = CliRunner().invoke(run, ["goal", "serial", "--operator", "custom"])
+    monkeypatch.setattr(external, "load_operator", loader)
+    result = CliRunner().invoke(run, ["--local", "goal", "serial", "--operator", "custom"])
     assert result.exit_code == 2
     assert "--operator cannot be combined" in result.output
     loader.assert_not_called()
 
 
-@pytest.mark.parametrize("no_record", [False, True])
-def test_cli_loads_operator_entry_point(monkeypatch, connection, tmp_path, no_record):
-    from importlib.metadata import EntryPoint
-
-    from mobilerun.core.operator.helpers import plugins
-    from mobilerun.core.runs import recording_policy
-
-    (tmp_path / "custom_operator.py").write_text(
-        "PLUGIN_API_VERSION = 1\n"
-        "from mobilerun.core.operator import Operator\n"
-        "from mobilerun.core.runs import recording_policy\n"
-        "from mobilerun.models.results import ExecutionResult\n"
-        "class CustomOperator(Operator):\n"
-        "    async def _execute(self, device, instruction, **kwargs):\n"
-        "        assert recording_policy()[0] == (instruction == 'record')\n"
-        "        return ExecutionResult(success=True, answer=instruction, device='fake')\n"
-    )
-    monkeypatch.syspath_prepend(str(tmp_path))
-    entry = EntryPoint(
-        name="custom", value="custom_operator:CustomOperator", group="mobilerun.operators"
-    )
-    monkeypatch.setattr(plugins, "discover", lambda group: {"custom": entry})
-    goal = "do not record" if no_record else "record"
-    flags = ["--no-record"] if no_record else []
-    result = CliRunner().invoke(run, [goal, "serial", "--operator", "custom", *flags])
-    assert result.exit_code == 0, result.exception
-    assert recording_policy()[0]
-
-
 @pytest.mark.parametrize("flag,value", [("--setup", "named"), ("--vision", "off")])
 def test_plugin_options_conflict_before_loading_config_or_connecting(monkeypatch, flag, value):
-    module = import_module("mobilerun_agents.cli.agent.run")
     config = Mock(side_effect=AssertionError("loaded agent config"))
     device_config = Mock(side_effect=AssertionError("loaded device config"))
     client = Mock(side_effect=AssertionError("opened client"))
@@ -151,126 +210,19 @@ def test_plugin_options_conflict_before_loading_config_or_connecting(monkeypatch
     monkeypatch.setattr(device_cli.ConfigLoader, "load", device_config)
     monkeypatch.setattr(device_cli, "open_client", client)
 
-    result = CliRunner().invoke(run, ["goal", "serial", flag, value, "--operator", "custom"])
+    result = CliRunner().invoke(
+        run, ["--local", "goal", "serial", flag, value, "--operator", "custom"]
+    )
 
     assert result.exit_code == 2, result.exception
-    assert "--operator cannot be combined with --setup, --vision, --mask" in result.output
+    assert "--operator cannot be combined with --setup, --vision, or --mask" in result.output
     config.assert_not_called()
     device_config.assert_not_called()
     client.assert_not_called()
 
 
-@pytest.mark.parametrize("planner", [None, object()])
-@pytest.mark.parametrize("flags", [[], ["--no-record"]])
-def test_recording_override_is_forwarded_to_the_selected_operator(
-    monkeypatch, connection, planner, flags
-):
-    module = import_module("mobilerun_agents.cli.agent.run")
-    spec = Mock(planner=planner)
-    monkeypatch.setattr(module, "build_setup", AsyncMock(return_value=spec))
-    operator = Mock(do=AsyncMock(return_value=Mock(success=True)))
-    agent, planning = Mock(return_value=operator), Mock(return_value=operator)
-    monkeypatch.setattr(module, "AgentOperator", agent)
-    monkeypatch.setattr(module, "PlanningOperator", planning)
-
-    result = CliRunner().invoke(run, ["goal", "serial", *flags])
-
-    assert result.exit_code == 0, result.output
-    if planner is None:
-        agent.assert_called_once_with(
-            selector=spec.selector,
-            full_evidence=False,
-            mask_screens=False,
-            mask_recordings=False,
-        )
-        planning.assert_not_called()
-    else:
-        planning.assert_called_once_with(
-            planner=planner,
-            executor=spec.executor,
-            full_evidence=False,
-            mask_screens=False,
-            mask_recordings=False,
-        )
-        agent.assert_not_called()
-
-
-@pytest.mark.parametrize(
-    ("flags", "screen_mask", "recording_mask"),
-    [
-        ([], False, False),
-        (["--mask"], True, False),
-        (["--mask-recording"], False, True),
-        (["--mask", "--mask-recording"], True, True),
-    ],
-)
-def test_agent_run_flags_independently_mask_tree_and_image(
-    monkeypatch, connection, tmp_path, flags, screen_mask, recording_mask
-):
-    from io import BytesIO
-
-    from mobilerun.core.credentials import DictCredentials
-    from PIL import Image
-
-    from mobilerun_agents.agent.operators import consumers
-
-    monkeypatch.setenv("MOBILERUN_RUNS_DIR", str(tmp_path))
-    monkeypatch.setenv("MOBILERUN_RUN_SETTLE_SECONDS", "0")
-    image = BytesIO()
-    Image.new("RGB", (100, 200), "white").save(image, format="PNG")
-    driver = connection.driver
-    driver.screenshot_bytes = image.getvalue()
-    driver.ui_tree["a11y_tree"][0].update(
-        text="private-password",
-        contentDescription="password description",
-        hint="password hint",
-        isPassword=True,
-    )
-    driver.ui_tree["a11y_tree"].append(
-        {
-            "className": "TextView",
-            "text": "vault-value",
-            "boundsInScreen": {"left": 40, "top": 20, "right": 70, "bottom": 40},
-        }
-    )
-    values = ("private-password", "password description", "password hint", "vault-value")
-
-    module = import_module("mobilerun_agents.cli.agent.run")
-    monkeypatch.setattr(module, "build_setup", AsyncMock(return_value=Mock(planner=None)))
-    monkeypatch.setattr(
-        module,
-        "AgentOperator",
-        lambda **kw: AgentOperator(extensions=[DictCredentials({"login": "vault-value"})], **kw),
-    )
-
-    async def consume(config, workflow, folder, goal, output, max_steps, session, timeout, **_):
-        step = await session.observe(screenshot=True)
-        live = session.screen.current(step)
-        assert live is not None
-        for value in values:
-            assert (value in step.ui.model_dump_json()) is not screen_mask
-        with Image.open(BytesIO(live.render_screenshot(normalized=True))) as pixels:
-            expected = (0, 0, 0) if screen_mask else (255, 255, 255)
-            pixels = pixels.convert("RGB")
-            assert pixels.getpixel((15, 25)) == pixels.getpixel((45, 25)) == expected
-        await session.device.tap(50, 50)
-        return ExecutionResult(success=True, device="fake")
-
-    monkeypatch.setattr(consumers, "_consume", consume)
-    result = CliRunner().invoke(run, ["goal", "serial", "--full-evidence", *flags])
-    assert result.exit_code == 0, (result.output, result.exception)
-    screens = list(tmp_path.glob("*/screens/1.*.json"))
-    assert len(screens) == 2
-    for screen in screens:
-        for value in values:
-            assert (value in screen.read_text()) is not recording_mask
-        with Image.open(screen.with_suffix(".png")) as pixels:
-            expected = (0, 0, 0) if recording_mask else (255, 255, 255)
-            assert pixels.getpixel((15, 25)) == pixels.getpixel((45, 25)) == expected
-
-
 def test_unknown_setup_reports_error_after_device_connects(connection):
-    result = CliRunner().invoke(run, ["goal", "serial", "--setup", "missing"])
+    result = CliRunner().invoke(run, ["--local", "goal", "serial", "--setup", "missing"])
     assert result.exit_code == 1 and "Unknown setup 'missing'" in result.output
     connection.connect.assert_awaited_once_with(
         "serial", backend="local-android-adb", portal_mode="auto", use_tcp=False
@@ -278,7 +230,6 @@ def test_unknown_setup_reports_error_after_device_connects(connection):
 
 
 def test_run_loads_device_and_agent_config_separately(monkeypatch, connection, tmp_path):
-    module = import_module("mobilerun_agents.cli.agent.run")
     device_config = tmp_path / "config.yaml"
     device_config.write_text("device: {serial: configured-device}\n")
     agent_config = tmp_path / "agents.yaml"
@@ -290,10 +241,15 @@ def test_run_loads_device_and_agent_config_separately(monkeypatch, connection, t
 
     monkeypatch.delenv("ANDROID_SERIAL", raising=False)
     monkeypatch.setattr(module, "build_setup", build)
-    monkeypatch.setattr(AgentOperator, "do", AsyncMock(return_value=Mock(success=True)))
+    monkeypatch.setattr(
+        LocalAgentOperator,
+        "do",
+        AsyncMock(return_value=ExecutionResult(success=True, device="memory")),
+    )
 
     result = CliRunner().invoke(
-        run, ["goal", "--config", str(device_config), "--agent-config", str(agent_config)]
+        run,
+        ["--local", "goal", "--config", str(device_config), "--agent-config", str(agent_config)],
     )
 
     assert result.exit_code == 0, result.exception
@@ -302,23 +258,23 @@ def test_run_loads_device_and_agent_config_separately(monkeypatch, connection, t
     )
 
 
-def test_goal_prompt_runs_after_device_picker_on_command_loop(monkeypatch, connection):
-    module = import_module("mobilerun_agents.cli.agent.run")
+def test_goal_prompt_runs_before_device_picker(monkeypatch, connection):
     events = []
 
     def entry(serial):
-        return SimpleNamespace(
-            info=lambda: DeviceDescriptor(serial, "local-android-adb", "android", state="device")
+        device = create_autospec(AsyncDevice, instance=True)
+        device.info.return_value = DeviceDescriptor(
+            serial, "local-android-adb", "android", state="device"
         )
+        return device
 
     async def pick(label, choices):
         events.append((label, asyncio.get_running_loop()))
         return choices[1].value
 
-    async def prompt(label):
-        connection.connect.assert_awaited_once()
-        assert connection.connect.await_args.args == ("second",)
-        events.append((label, asyncio.get_running_loop()))
+    def prompt(label):
+        connection.connect.assert_not_awaited()
+        events.append((label, None))
         return "read settings"
 
     async def build(*args):
@@ -336,41 +292,42 @@ def test_goal_prompt_runs_after_device_picker_on_command_loop(monkeypatch, conne
     monkeypatch.setattr(LoginStore, "resolve_api_key", lambda self: None)
     monkeypatch.setattr(connection_cli, "select_prompt_async", pick)
     monkeypatch.setattr(menu, "is_interactive", lambda: True)
-    monkeypatch.setattr(prompts, "text_prompt_async", prompt)
-    connection.list_devices.return_value = [entry("first"), entry("second")]
-    monkeypatch.setattr(module, "build_setup", build)
-    monkeypatch.setattr(AgentOperator, "do", do)
+    monkeypatch.setattr(prompts, "text_prompt", prompt)
 
-    result = CliRunner().invoke(run, [])
+    async def list_devices(*, scope):
+        assert scope == "local"
+        yield entry("first")
+        yield entry("second")
+
+    connection.devices.list = list_devices
+    monkeypatch.setattr(module, "build_setup", build)
+    monkeypatch.setattr(LocalAgentOperator, "do", do)
+
+    result = CliRunner().invoke(run, ["--local"])
 
     assert result.exit_code == 0, result.exception
-    loop = events[0][1]
-    assert events == [("Select a device", loop), ("goal", loop), ("validate", loop), ("run", loop)]
+    loop = events[1][1]
+    assert events == [("Goal", None), ("Select a device", loop), ("validate", loop), ("run", loop)]
     assert loop.is_closed()
 
 
-@pytest.mark.parametrize("approve", [False, True])
-def test_device_mutation_uses_core_cli_approval(monkeypatch, connection, approve):
-    module = import_module("mobilerun_agents.cli.agent.run")
+def test_device_hook_can_veto_an_agent_action(monkeypatch, connection):
     monkeypatch.setattr(module, "build_setup", AsyncMock(return_value=Mock(planner=None)))
 
+    async def veto(device, call):
+        assert call.action.name == "tap"
+        raise ValueError("test approval refused")
+
     async def do(operator, device, goal, *, max_steps):
-        await device.uninstall_app("example.app")
-        return ExecutionResult(success=True, answer="done", device="memory")
+        async with device.use_action_hooks(before=veto):
+            await device.tap(10, 20)
+        pytest.fail("vetoed action completed")
 
-    monkeypatch.setattr(AgentOperator, "do", do)
-
-    flags = ["--yes"] if approve else []
-    result = CliRunner().invoke(run, ["remove test app", "serial", *flags])
-
-    if approve:
-        assert result.exit_code == 0, result.exception
-        assert connection.driver.calls == [("uninstall_app", ("example.app",), {})]
-    else:
-        assert result.exit_code == 1
-        assert isinstance(result.exception, HitlDenied)
-        assert "pass --yes" in str(result.exception)
-        assert not connection.driver.calls
+    monkeypatch.setattr(LocalAgentOperator, "do", do)
+    result = CliRunner().invoke(run, ["--local", "tap the screen", "serial"])
+    assert result.exit_code == 1
+    assert isinstance(result.exception, ActionHookError)
+    assert not connection.driver.calls
 
 
 @pytest.mark.parametrize("name", [None, "fast", "deep", "jev-only"])
@@ -398,11 +355,21 @@ def test_run_selects_setup_and_overrides_vision_without_writing(monkeypatch, nam
         calls.append((operator, device, goal, options))
         return ExecutionResult(success=True, answer="finished", device="memory")
 
-    monkeypatch.setattr(AgentOperator, "do", do)
+    monkeypatch.setattr(LocalAgentOperator, "do", do)
     monkeypatch.setattr(PlanningOperator, "do", do)
     setup_args = [] if name is None else ["--setup", name]
     result = CliRunner().invoke(
-        run, ["count things", "emulator-5554", *setup_args, "--vision", "only", "--steps", "2"]
+        run,
+        [
+            "--local",
+            "count things",
+            "emulator-5554",
+            *setup_args,
+            "--vision",
+            "only",
+            "--steps",
+            "2",
+        ],
     )
     assert result.exit_code == 0, result.output
     [(op, device, goal, options)] = calls
@@ -414,6 +381,6 @@ def test_run_selects_setup_and_overrides_vision_without_writing(monkeypatch, nam
         assert [call.args[1] for call in build.await_args_list] == ["planner", "local"]
     else:
         expected = DecisionSelector if name == "jev-only" else LlamaIndexLLMSelector
-        assert type(op) is AgentOperator and type(op._selector) is expected
+        assert type(op) is LocalAgentOperator and type(op._selector) is expected
         assert op._selector.vision == "only"
     assert path.read_bytes() == saved

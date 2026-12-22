@@ -1,33 +1,32 @@
 """Observe, select, execute and finish one agent invocation."""
 
-from contextlib import AbstractContextManager, nullcontext
 from typing import Any
 
-from mobilerun.core.runs import recording_scope
 from mobilerun_core import Action
 from pydantic import BaseModel, ValidationError
 from workflows import Context, Workflow, step
-from workflows.events import Event, StartEvent, StopEvent
+from workflows.events import Event, StopEvent
 
 from mobilerun_agents.agent.action_selector.base import ActionSelector
-from mobilerun_agents.agent.action_selector.llm.calls import InvalidResponse
 from mobilerun_agents.agent.action_selector.llm.memory import LlamaIndexPromptMemory
-from mobilerun_agents.agent.events import Acted, Finished, Observed, Repaired, Selected
-from mobilerun_agents.agent.models.selection import SelectedCall, Selection
 from mobilerun_agents.agent.progress.guard import check
 from mobilerun_agents.agent.tools.atomic.scope import action_scope
+from mobilerun_agents.agent.tools.dispatcher import RunToolDispatcher
 from mobilerun_agents.agent.tools.helpers.errors import tool_error_summary
-from mobilerun_agents.agent.tools.models.results import ActionResult, Completion
-from mobilerun_agents.agent.tools.registry import ToolRegistry
-from mobilerun_agents.config.user_config import AgentConfig
-
-from .core.state import ActionRecord, AgentState, Outcome, TerminalStatus
-from .resources import MemoryResource, SessionResource, screen_location
-
-
-class Begin(StartEvent):
-    goal: str
-    max_steps: int | None = None
+from mobilerun_agents.errors.invalid_response import InvalidResponse
+from mobilerun_agents.models.agent.selection import SelectedCall, Selection
+from mobilerun_agents.models.config import AgentConfig
+from mobilerun_agents.models.events import Acted, Finished, Observed, Repaired, Selected
+from mobilerun_agents.models.tools.results import ActionResult, Completion
+from mobilerun_agents.models.workflows.agent_start import Begin
+from mobilerun_agents.models.workflows.resources import MemoryResource, SessionResource
+from mobilerun_agents.models.workflows.state import (
+    ActionRecord,
+    AgentState,
+    Outcome,
+    TerminalStatus,
+)
+from mobilerun_agents.utils.screen.location import screen_location
 
 
 class Observe(Event):
@@ -53,7 +52,7 @@ class AgentWorkflow(Workflow):
         selector: ActionSelector,
         config: AgentConfig | None = None,
         output: type[BaseModel] | None = None,
-        registry: ToolRegistry | None = None,
+        registry: RunToolDispatcher | None = None,
         **options: Any,
     ) -> None:
         self.selector = selector
@@ -63,7 +62,7 @@ class AgentWorkflow(Workflow):
         options.setdefault("timeout", self.config.workflow_timeout)
         super().__init__(**options)
 
-    def _invalid_selection(self, selection: Selection, registry: ToolRegistry) -> str | None:
+    def _invalid_selection(self, selection: Selection, registry: RunToolDispatcher) -> str | None:
         if not selection.calls:
             return "No tool selected; choose an available tool."
         if not self.config.parallel_tools and len(selection.calls) != 1:
@@ -88,11 +87,10 @@ class AgentWorkflow(Workflow):
                         max_steps=self.config.max_steps if max_steps is None else max_steps,
                     )
                 )
-        with recording_scope(enabled=False):
-            match ev:
-                case Observe() if self.config.settle_delay:
-                    await session.device.wait(self.config.settle_delay)
-            snapshot = await session.observe()
+        match ev:
+            case Observe() if self.config.settle_delay:
+                await session.device.wait(self.config.settle_delay)
+        snapshot = await session.observe()
         async with ctx.store.edit_state() as state:
             number = state.step_count
             for record in reversed(state.actions):
@@ -131,8 +129,7 @@ class AgentWorkflow(Workflow):
         reason: str | None
         try:
             prompt = LlamaIndexPromptMemory(memory)
-            with recording_scope(enabled=False):
-                selection = await self.selector.select(ctx, session.device, prompt, registry)
+            selection = await self.selector.select(ctx, session.device, prompt, registry)
             if selection.abstained:
                 abstention = selection.jev_abstention
                 if abstention is None:
@@ -212,20 +209,14 @@ class AgentWorkflow(Workflow):
         assert before is not None
         number = state.step_count + 1
         registry = self.registry if self.registry is not None else session.registry
-        rec = session.recorder
         outcome = None
         output_rejections = sum(
             record.action.name == "complete" and not record.ok for record in state.actions
         )
         try:
             for call in ev.calls:
-                steps: AbstractContextManager[list[int]] = (
-                    rec.collect_steps() if rec is not None else nullcontext([])
-                )
-                step_ids: list[int] = []
                 try:
-                    with steps as step_ids:
-                        raw = await registry.execute(call, ctx)
+                    raw = await registry.execute(call, ctx)
                     match raw:
                         case Completion(success=success, message=message, output=output):
                             outcome = Outcome.completed(success, message, output, self.output)
@@ -256,7 +247,7 @@ class AgentWorkflow(Workflow):
                 )
                 async with ctx.store.edit_state() as state:
                     state.actions.append(record)
-                ctx.write_event_to_stream(Acted(action=record, step_ids=step_ids))
+                ctx.write_event_to_stream(Acted(action=record))
                 if outcome is None and call.tool_name == "complete" and not record.ok:
                     output_rejections += 1
                     if output_rejections >= self.config.max_output_validation_attempts:
