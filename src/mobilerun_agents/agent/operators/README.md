@@ -80,7 +80,7 @@ Pass an individual credential or a bound method such as `extensions=[box.wait_fo
   screen-only values. This grants no tools. A borrowed screen recorder must cover
   the same vault instance. Legacy cloud vaults cannot supply local values for masking.
 
-Direct and planning operators borrow the caller's `Device` and explicit `extensions=`. Use `do()` for instructions and `expect()` for typed verification. Framework tools are compiled once per run; add-on `@tool` declarations still go in `tools=`. The caller keeps ownership of the device and extensions.
+Direct and planning operators borrow the caller's `Device` and explicit `extensions=`. Use `do()` for instructions and `expect()` for typed verification. Framework tools are compiled once per run. Pass plain async functions with docstrings and typed parameters or add-on `@tool` declarations in `tools=`. The caller keeps ownership of the device and extensions.
 
 Tools supplied through `tools=` appear with their arguments in `tool_call` recording rows, which macros omit.
 Pass credential references as arguments. The built-in `complete` and memory tools produce no recording rows.

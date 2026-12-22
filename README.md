@@ -19,19 +19,33 @@ Use the paired Framework and Core 3 sources for this branch. The caller owns the
 
 ### Local tasks
 
-With a default agent setup, bind a configured operator to an open phone. Keep the phone open until the task finishes. This example grants only the tap action on the device.
+Use a default agent setup, an open emulator, and an existing mailbox.
 
 ```python
 from mobilerun import Tasks
 from mobilerun_agents import AgentOperator
-from mobilerun_core import LocalDevices
+from mobilerun_core import LocalDevices, Mailboxes
 
-async with await LocalDevices().get("emulator-5554", backend="local-android-adb") as phone:
-    tasks = Tasks(device=phone, operator=AgentOperator(extensions=[phone.tap]))
-    started = await tasks.run(task="Tap Settings and report what you see")
-    status = await started.wait()
-    print(status.message)
+
+async def lookup_order(email: str) -> str:
+    """Find the newest order for an email address."""
+    return "A-17"
+
+
+async with Mailboxes() as mailboxes, await LocalDevices().get("emulator-5554") as phone:
+    mailbox = await mailboxes.get("MAILBOX_ID")
+    agent = AgentOperator(
+        tools=[lookup_order],
+        extensions=[phone.tap, phone.type, mailbox.wait_for_otp],
+    )
+    task = await Tasks(device=phone, operator=agent).run(task="Sign in and open the newest order")
+    result = await task.wait()
+    print(result.message)
 ```
+
+The agent can look up an order, tap and type on the phone, and wait for a mailbox code, alongside its built-in completion and configured memory tools.
+`AgentOperator()` alone uses the phone's standard actions.
+For typed output, pass a Pydantic model class as `output_schema=` to `run()` and read the validated data from `result.output`.
 
 To choose an installed operator by name, import `load_operator` from `mobilerun.core.operator` and pass `operator=load_operator("agent")(extensions=[phone.tap])`. Replace `"agent"` with `"planning"` or a [third-party registration](#external-operators) that supports the selected tools. The same `run` and `wait` calls work with each operator. Local task IDs belong to the `Tasks` instance that started them.
 
@@ -41,7 +55,7 @@ To choose an installed operator by name, import `load_operator` from `mobilerun.
 from mobilerun_agents import AgentOperator, MacroAgentOperator, PlanningOperator
 from mobilerun_core import LocalDevices
 
-async with await LocalDevices().get("emulator-5554", backend="local-android-adb") as device:
+async with await LocalDevices().get("emulator-5554") as device:
     result = await AgentOperator().do(device, "Read the battery level")
 
     # Requires a default planning setup.
