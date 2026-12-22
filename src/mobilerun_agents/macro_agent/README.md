@@ -27,12 +27,10 @@ result = await MacroAgentOperator(extensions=()).do(device, "inbox", max_steps=3
 Use a folder for its latest version or `./macros/inbox/v3.jsonl` to pin a file.
 Use `--dry-run` to inspect the selected actions without a device or model.
 Live repair can consume LLM tokens; known SMS actions require confirmation
-before dispatch in the CLI. `--yes` covers only SMS charges. The replay CLI
-allows indexed taps on the selected device only during agent handoff and only
-when the repair selector is configured to offer them. Ordinary replay does not
-get that grant. Agent repair and output extraction cannot dispatch
-decorated extension tools, including aliases and nested calls: tools do not yet
-declare whether they can charge. The default model is not offered these tools.
+before dispatch in the CLI. Pass `--yes` to confirm non-interactively. The default repair
+agent uses only native actions, subject to the selector and `tools.exclude`.
+Agent repair and output extraction block decorated extension tools, including
+aliases and nested calls.
 Supply extensions for authored replay. A supplied repair agent keeps its native selection. For example, `agent=AgentOperator(extensions=[login], native_names={"tap"})` allows taps during repair while credential calls remain blocked.
 Assisted replay checks the entire file for credential and argument safety before
 dispatching any action, even when a subset is requested. Macros recorded with an
@@ -68,9 +66,8 @@ after a credential dispatch refuses agent repair, and output extraction is also
 disabled. A dispatched attempt (`action` or `after`) counts toward the step limit;
 a before-guard refusal does not.
 Built-in direct and planning agents, including a caller-supplied `agent=`, borrow
-the active replay recorder only for the handoff. The replay grant
-does not arm for an injected operator, whose selector policy is not known. An
-injected agent is trusted host code, not sandboxed against direct services.
+the active replay recorder only for the handoff. An injected agent is trusted
+host code with direct access to services.
 
 Set `macro_file` at construction to pass a separate goal to `do` for
 optional structured output extraction after replay. That goal is not used for

@@ -11,7 +11,7 @@ from mobilerun.cli.devices.base import device as device_cli
 from mobilerun.cli.devices.utils.connection import device as connection_cli
 from mobilerun.clients.local.login_store import LoginStore
 from mobilerun.models.results import ExecutionResult
-from mobilerun_core import DeviceInfo, HitlDenied
+from mobilerun_core import DeviceInfo
 
 from mobilerun_agents import AgentOperator, PlanningOperator
 from mobilerun_agents.agent.action_selector import loader
@@ -29,9 +29,9 @@ def connection(monkeypatch):
     run_client = SimpleNamespace(driver=driver, list_devices=AsyncMock(), connect=AsyncMock())
 
     class Local:
-        def __init__(self, *, hitl_gate):
+        def __init__(self):
             async def connect(identifier, **options):
-                run_client.device = fake_device(driver=driver, hitl_gate=hitl_gate)
+                run_client.device = fake_device(driver=driver)
                 return run_client.device
 
             run_client.connect.side_effect = connect
@@ -349,30 +349,6 @@ def test_goal_prompt_runs_after_device_picker_on_command_loop(monkeypatch, conne
     loop = events[0][1]
     assert events == [("Select a device", loop), ("goal", loop), ("validate", loop), ("run", loop)]
     assert loop.is_closed()
-
-
-@pytest.mark.parametrize("approve", [False, True])
-def test_device_mutation_uses_core_cli_approval(monkeypatch, connection, approve):
-    module = import_module("mobilerun_agents.cli.agent.run")
-    monkeypatch.setattr(module, "build_setup", AsyncMock(return_value=Mock(planner=None)))
-
-    async def do(operator, device, goal, *, max_steps):
-        await device.uninstall_app("example.app")
-        return ExecutionResult(success=True, answer="done", device="memory")
-
-    monkeypatch.setattr(AgentOperator, "do", do)
-
-    flags = ["--yes"] if approve else []
-    result = CliRunner().invoke(run, ["remove test app", "serial", *flags])
-
-    if approve:
-        assert result.exit_code == 0, result.exception
-        assert connection.driver.calls == [("uninstall_app", ("example.app",), {})]
-    else:
-        assert result.exit_code == 1
-        assert isinstance(result.exception, HitlDenied)
-        assert "pass --yes" in str(result.exception)
-        assert not connection.driver.calls
 
 
 @pytest.mark.parametrize("name", [None, "fast", "deep", "jev-only"])

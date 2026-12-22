@@ -27,7 +27,6 @@ PUBLIC = {
         "InvalidOperation",
     },
     "mobilerun.core.operator.recording": {"check_recorder", "recording_session"},
-    "mobilerun.core.operator.approval": {"IndexedTapApproval"},
     "mobilerun.core.extensions": {
         "Extension",
         "Tool",

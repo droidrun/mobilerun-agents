@@ -4,7 +4,7 @@ import asyncio
 import json
 import logging
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
-from contextlib import AsyncExitStack, ExitStack, asynccontextmanager, nullcontext
+from contextlib import AsyncExitStack, asynccontextmanager, nullcontext
 from datetime import datetime, timezone
 from itertools import pairwise
 from pathlib import Path
@@ -39,8 +39,6 @@ from mobilerun.models.results import ExecutionResult
 from mobilerun.utils.prompts import PromptLoader
 from pydantic import BaseModel, ValidationError
 
-from mobilerun_agents.agent.action_selector.loader import default_setup
-from mobilerun_agents.agent.approval import IndexedTapApproval
 from mobilerun_agents.agent.operators.recording import RecordingOperator
 from mobilerun_agents.config.loader import ConfigLoader
 from mobilerun_agents.config.settings import get_agent_settings
@@ -125,7 +123,6 @@ class MacroAgentOperator(MacroOperator):
         *,
         extensions: Sequence[object] | None = None,
         recorder: ActionRecording | None = None,
-        indexed_tap_approval: IndexedTapApproval | None = None,
         mask_screens: bool = False,
         mask_recordings: bool = False,
         **player_options: Unpack[PlayerOptions],
@@ -140,7 +137,6 @@ class MacroAgentOperator(MacroOperator):
         self._config = config
         self._record = record
         self._recorder = recorder
-        self._indexed_tap_approval = indexed_tap_approval
         self._mask_screens = mask_screens
         self._mask_recordings = mask_recordings
 
@@ -174,11 +170,8 @@ class MacroAgentOperator(MacroOperator):
         effective_config = self._config or ConfigLoader.load()
         mask_screens = self._mask_screens or effective_config.agent.mask_screens
         mask_recordings = self._mask_recordings or effective_config.recording.mask_recordings
-        approval = self._indexed_tap_approval
         config = self._config if agent is None else None
-        if agent is None and approval is not None and config is None:
-            config = ConfigLoader.load()
-        elif agent is not None and agent.extensions:
+        if agent is not None and agent.extensions:
             excluded = {name for tool in agent.tools() for name in (tool.name, tool.canonical_name)}
             config = ConfigLoader.load()
             tools = config.tools.model_copy(
@@ -189,24 +182,12 @@ class MacroAgentOperator(MacroOperator):
             ConfigLoader.override(config) if config is not None else nullcontext(),
             recording_scope(by="agent"),
             tool_dispatch_guard(_deny_handoff_commerce),
-            ExitStack() as scopes,
         ):
-            if agent is None:
-                from mobilerun_agents.agent.operators import AgentOperator
-
-                selector = None
-                if approval is not None:
-                    # Use exactly the selector whose tap policy we checked.
-                    setup = await default_setup()
-                    selector = setup.selector or setup.executor
-                    if selector is None:
-                        raise ValueError("The default setup has no action selector.")
-                    if approval.offers_indexed_taps(selector, ConfigLoader.load().tools):
-                        scopes.enter_context(approval.arm(device))
-                # The replay catalog is not the handoff catalog; do not pass extensions.
-                agent = AgentOperator(selector=selector, record=recorder is not None)
             from mobilerun_agents.agent.operators import AgentOperator, PlanningOperator
 
+            if agent is None:
+                # The replay catalog is not the handoff catalog; do not pass extensions.
+                agent = AgentOperator(record=recorder is not None)
             if credentials or mask_screens or mask_recordings:
                 if type(agent) not in (AgentOperator, PlanningOperator):
                     return ExecutionResult(

@@ -7,7 +7,6 @@
 **Contents:**
 
 - `__init__.py` — package marker; import the public API from `mobilerun_agents`.
-- `approval.py` — checks whether the selector configuration offers indexed taps and scopes consent to one active run on the selected device handle.
 - `events.py` — shared raw events written by workflows and selectors and consumed at the output boundary.
 - `operators/` — agent and external plugin operators.
 - `workflows/` — observation, action and completion steps.

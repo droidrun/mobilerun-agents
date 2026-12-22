@@ -37,10 +37,7 @@ def driver_for(children):
 
 
 async def pick(driver, label, normalized=False):
-    async def approve(action, args):
-        return action == "device.tap_element"
-
-    async with fake_device(driver=driver, hitl_gate=approve) as device:
+    async with fake_device(driver=driver) as device:
         screen = StepScreen(
             ScreenProvider(device, options=ScreenOptions(normalized=normalized)).observe
         )
@@ -100,12 +97,9 @@ def test_normalized_indexed_actions_tap_native_pixels():
 
 
 def test_normalized_indexed_tap_records_native_pixels(tmp_path):
-    async def approve(action, args):
-        return action == "device.tap_element"
-
     async def check():
         driver = driver_for([node("send", (930, 2150, 1050, 2270))])
-        async with fake_device(driver=driver, hitl_gate=approve) as device:
+        async with fake_device(driver=driver) as device:
             opts = ScreenOptions(normalized=True)
             async with ActionRecording(device, runs_dir=tmp_path) as recorder:
                 screen = StepScreen(ScreenProvider(device, options=opts).observe)

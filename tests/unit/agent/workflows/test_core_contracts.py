@@ -108,7 +108,7 @@ async def test_credential_screen_remains_visible_and_later_taps_still_work(monke
             "boundsInScreen": {"left": 40, "top": 80, "right": 80, "bottom": 120},
         }
     )
-    phone = fake_device(driver=driver, hitl_gate=lambda action, args: True)
+    phone = fake_device(driver=driver)
     vault = await DictCredentials({"example.app": {"example": {"password": canary}}}).get(
         "example.app/example"
     )

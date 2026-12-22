@@ -1,15 +1,11 @@
 import importlib
-from contextlib import nullcontext
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock
 
 import pytest
 from click.testing import CliRunner
-from mobilerun.cli.devices.base import selection
-from mobilerun.cli.devices.cloud.resume import resume as resume_command
 from mobilerun.cli.devices.utils import approval
 from mobilerun.cli.devices.utils.connection import device as connection
-from mobilerun_core import HitlDenied
 from mobilerun_core.domains import CloudDevices
 
 from mobilerun_agents import AgentOperator
@@ -57,19 +53,9 @@ def test_local_agent_does_not_require_consent(monkeypatch, isolate_device_discov
     events = []
 
     class FakeClient:
-        def __init__(self, *, hitl_gate, **options):
-            self.gate = hitl_gate
-            self.local = self
-
-        async def __aenter__(self):
-            return self
-
-        async def __aexit__(self, *args):
-            pass
-
         async def get(self, serial, **options):
             events.append(("connect", serial))
-            return fake_device(hitl_gate=self.gate)
+            return fake_device()
 
     monkeypatch.setattr(connection, "LocalDevices", FakeClient)
     run = AsyncMock(return_value=SimpleNamespace(success=True, error=None, answer="ok"))
@@ -79,45 +65,3 @@ def test_local_agent_does_not_require_consent(monkeypatch, isolate_device_discov
     assert events == [("connect", "serial")]
     run.assert_awaited_once()
     prompt.assert_not_awaited()
-
-
-@pytest.mark.parametrize(
-    ("flags", "interactive", "answer", "allowed"),
-    [
-        ([], False, False, False),
-        ([], True, False, False),
-        ([], True, True, True),
-        (["--yes"], False, False, True),
-        (["-y"], True, False, True),
-    ],
-    ids=["noninteractive-denial", "prompt-refused", "prompt-approved", "yes", "short-yes"],
-)
-def test_potentially_paid_cloud_resume_requires_consent(
-    monkeypatch, flags, interactive, answer, allowed
-):
-    monkeypatch.setattr(approval, "is_interactive", lambda: interactive)
-    prompt = AsyncMock(return_value=answer)
-    monkeypatch.setattr(approval, "confirm_prompt_async", prompt)
-    resume = AsyncMock()
-    client = Mock()
-    client.with_options.return_value.devices.resume = resume
-    monkeypatch.setattr(selection, "cloud_client", lambda **kwargs: nullcontext(client))
-    result = CliRunner().invoke(resume_command, ["phone-id", *flags])
-
-    assert result.exit_code == (0 if allowed else 1), (result.output, result.exception)
-    if allowed:
-        client.with_options.assert_called_once_with(max_retries=0)
-        resume.assert_awaited_once_with("phone-id")
-    else:
-        client.with_options.assert_not_called()
-        resume.assert_not_called()
-        assert isinstance(result.exception, HitlDenied)
-        assert ("not approved" if interactive else "pass --yes") in str(result.exception)
-    if interactive and not flags:
-        prompt.assert_awaited_once_with(
-            "Approve device resume?\n"
-            "Phone time uses included credits first, then prepaid credits and permitted paid overage.",
-            default=True,
-        )
-    else:
-        prompt.assert_not_awaited()
