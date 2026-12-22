@@ -263,6 +263,70 @@ async def test_tools_credential_survives_copy_and_masks_screen(config):
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize("planning", [False, True], ids=["direct", "planning"])
+@pytest.mark.parametrize("parameter", ["extensions", "tools"])
+async def test_framework_vault_is_masked_in_actions_only_run(config, planning, parameter):
+    from mobilerun.core.credentials import DictCredentials as FrameworkVault
+
+    marker = "fixture-visible-vault-value"
+    seen = []
+
+    class EchoDriver(FakeDriver):
+        async def input_text(self, text, **kwargs):
+            self.ui_tree["a11y_tree"][0]["text"] = text
+            return await super().input_text(text, **kwargs)
+
+    class Probe(Script):
+        async def select(self, ctx, device, memory, registry):
+            state = await ctx.store.get_state()
+            if state.actions:
+                assert state.actions[-1].ok
+                ui = state.current.ui
+                seen.append(("***" in ui.formatted_text, marker in ui.model_dump_json()))
+            return await super().select(ctx, device, memory, registry)
+
+    driver = EchoDriver()
+    async with fake_device(driver=driver) as phone:
+        vault = FrameworkVault({"login": marker}, device=phone)
+        selector = Probe(
+            ("vault__type_secret_login", {}), ("complete", {"success": True, "message": "done"})
+        )
+        options = {parameter: [vault], "mask_screens": True, "record": True}
+        agent = (
+            PlanningOperator(ScriptPlanner(), selector, **options)
+            if planning
+            else MobilerunAgent(selector, **options)
+        )
+        with ConfigLoader.override(config):
+            result = await agent.do(phone, "Enter the saved value")
+    assert result.success
+    assert [verb for verb, *_ in driver.calls].count("input_text") == 1
+    assert seen == [(True, False)]
+
+
+@pytest.mark.anyio
+async def test_borrowed_screen_recorder_must_cover_framework_vault(config, tmp_path):
+    from mobilerun.core.credentials import DictCredentials as FrameworkVault
+
+    async with fake_device() as phone:
+        vault = FrameworkVault({"login": "fixture-value"}, device=phone)
+        agent = MobilerunAgent(
+            Script(("complete", {"success": True, "message": "done"})),
+            tools=[vault],
+            mask_screens=True,
+            record=True,
+        )
+        with ConfigLoader.override(config):
+            async with ScreenRecording(phone, runs_dir=tmp_path) as recorder:
+                with pytest.raises(ValueError, match="does not cover credential extension"):
+                    await agent.do(phone, "Finish", recorder=recorder)
+            async with ScreenRecording(
+                phone, runs_dir=tmp_path, extensions=[vault], mask=True
+            ) as recorder:
+                assert (await agent.do(phone, "Finish", recorder=recorder)).success
+
+
+@pytest.mark.anyio
 @pytest.mark.parametrize("planning", [False, True])
 async def test_python_operators_honor_config_mask_settings(monkeypatch, planning):
     from mobilerun_agents.agent.operators import agent

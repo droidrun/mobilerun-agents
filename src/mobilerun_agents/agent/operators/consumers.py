@@ -141,9 +141,13 @@ async def execute_workflow(
     mask_screens: bool = False,
     mask_recordings: bool = False,
 ) -> ExecutionResult[T]:
+    masking_resources = (
+        *resources,
+        *(extension for extension in extensions if isinstance(extension, CredentialProvider)),
+    )
     if isinstance(recorder, ScreenRecording):
         covered = (*recorder.extensions, *recorder.resources)
-        for resource in resources:
+        for resource in masking_resources:
             if not isinstance(resource, CredentialProvider):
                 continue
             if not any(resource is item for item in covered):
@@ -171,7 +175,7 @@ async def execute_workflow(
                         resources=(
                             (*active.resources, *active.extensions)
                             if isinstance(active, ScreenRecording)
-                            else resources
+                            else masking_resources
                         ),
                     )
                 )
