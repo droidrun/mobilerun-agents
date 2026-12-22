@@ -114,6 +114,9 @@ By default the agent uses framework action hooks without wrapping the core devic
 
 The framework writes `run.json`, `steps.jsonl`, and, for full recording, `screens/` under `<MOBILERUN_RUNS_DIR>/<run_id>/`. The agent adds `agent.json` with reasoning linked to step IDs; when recording masking is enabled, it omits free-form reasoning, plans and memory that could repeat raw screens. Published macros use `<MOBILERUN_MACRO_DIRECTORY>/<name>/vN.jsonl`. Actions-only macros replay without screen guards; repair needs a recorded after fingerprint. Treat run records, screenshots and macros as private device data.
 
+Tools supplied through `tools=` appear with their arguments in `tool_call` recording rows, which macros omit.
+Pass credential references as arguments. The built-in `complete` and memory tools produce no recording rows.
+
 Use `mobilerun --debug agent run …` for selector choices, model-call diagnostics, run details and tracebacks. Treat run data, screenshots and macros as private device data.
 
 ### Telemetry

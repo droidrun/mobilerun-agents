@@ -758,12 +758,12 @@ async def test_sensitive_tool_payload_is_in_action_evidence(config, caplog, monk
     assert marker not in caplog.text
     action = next(event for event in acted if event.action.action.name == "record_sensitive")
     assert action.action.action.arguments == {"text": marker}
-    assert action.step_ids == [1]
+    assert action.step_ids == [1, 2]
     folder = Path(result.trajectory_path)
     evidence = (folder / "agent.json").read_text()
     assert marker in evidence
     assert [entry["step_ids"] for entry in json.loads(evidence) if entry["kind"] == "tool"] == [
-        [1],
+        [1, 2],
         [],
     ]
     steps = folder / "steps.jsonl"
@@ -1002,10 +1002,17 @@ async def test_cancelled_batch_keeps_evidence_for_completed_call(config):
             task.cancel()
             with pytest.raises(asyncio.CancelledError):
                 await task
-    assert recorder.step_index == 1
+    rows = [
+        json.loads(line) for line in (recorder.run_dir / "steps.jsonl").read_text().splitlines()
+    ]
+    assert [(row["action"], row["ok"]) for row in rows] == [
+        ("type", True),
+        ("tool_call", True),
+        ("tool_call", False),
+    ]
     entries = json.loads((recorder.run_dir / "agent.json").read_text())
     assert [entry for entry in entries if entry["kind"] == "tool"] == [
-        {"kind": "tool", "text": "write_first", "step_ids": [1]}
+        {"kind": "tool", "text": "write_first", "step_ids": [1, 2]}
     ]
 
 
@@ -1062,7 +1069,7 @@ async def test_overlapping_agents_link_only_their_own_tool_rows(config):
         entry["text"]: entry["step_ids"]
         for entry in entries
         if entry["kind"] == "tool" and entry["text"] != "complete"
-    } == {"first": [1, 3], "second": [2]}
+    } == {"first": [1, 4, 5], "second": [2, 3]}
 
 
 @pytest.mark.anyio
@@ -1100,12 +1107,14 @@ async def test_agent_links_only_rows_committed_in_the_tool_task(config, child_ta
     rows = [
         json.loads(line) for line in (recorder.run_dir / "steps.jsonl").read_text().splitlines()
     ]
-    assert [row["args"]["text"] for row in rows] == ["first", "host", "last"]
+    assert [row["action"] for row in rows] == ["type", "type", "type", "tool_call"]
+    assert [row["args"]["text"] for row in rows[:3]] == ["first", "host", "last"]
+    assert rows[-1]["args"] == {"name": "write_twice", "arguments": {}}
     entries = json.loads((recorder.run_dir / "agent.json").read_text())
     [entry] = [
         entry for entry in entries if entry["kind"] == "tool" and entry["text"] == "write_twice"
     ]
-    assert entry["step_ids"] == [1, 3]
+    assert entry["step_ids"] == [1, 3, 4]
 
 
 @pytest.mark.anyio

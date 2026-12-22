@@ -1,4 +1,5 @@
 from collections.abc import Iterable
+from dataclasses import replace
 from typing import Any
 
 from llama_index.core.memory import BaseMemoryBlock
@@ -14,5 +15,5 @@ def block_tools(blocks: Iterable[BaseMemoryBlock[Any]]) -> list[Tool]:
     for block in blocks:
         match block:
             case ToolProvider():
-                tools.extend(block.tools())
+                tools.extend(replace(tool, internal=True) for tool in block.tools())
     return tools
