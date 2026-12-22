@@ -70,8 +70,6 @@ Pass an individual credential with `tools=[login]` to add its credential tools a
 
 Existing selectors that read `device.info().platform` and `device.state_provider.tree_supported` work unchanged. The selector receives read-only `RunFacts`, also available as `registry.facts`. Keep device actions in tools.
 
-Everything you pass adds to the phone's standard actions. Name single phone actions, such as `phone.tap`, to limit the phone to these. Use `native_names=()` for an agent without phone actions.
-
 Use `with_masking(screen_extensions=[vault], mask_screens=True)` for extra screen-only values. A borrowed screen recorder must cover the same vault instance.
 
 Direct and planning operators borrow the caller's `Device` and selected resources. Use `do()` for instructions and `expect()` for typed verification. Framework tools are compiled once per run. Pass plain async functions with docstrings and typed parameters or add-on `@tool` declarations in `tools=`. The caller keeps ownership of the device and extensions.
