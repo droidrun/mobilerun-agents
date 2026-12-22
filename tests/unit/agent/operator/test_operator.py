@@ -120,7 +120,9 @@ async def test_plain_tool_runs_with_device_and_context_injected(config, planning
 
 
 @pytest.mark.parametrize("operator", [AgentOperator, PlanningOperator])
-@pytest.mark.parametrize("invalid", ["sync", "no-docstring", "mailbox", "bound-method"])
+@pytest.mark.parametrize(
+    "invalid", ["sync", "no-docstring", "no-type-hint", "mailbox", "bound-method"]
+)
 def test_invalid_tools_fail_at_construction(operator, invalid):
     def sync_tool() -> str:
         """Return a fixture value."""
@@ -129,16 +131,25 @@ def test_invalid_tools_fail_at_construction(operator, invalid):
     async def undocumented_tool() -> str:
         return "order"
 
+    async def untyped_tool(email) -> str:
+        """Return a fixture value."""
+        return "order"
+
     item = {
         "sync": sync_tool,
         "no-docstring": undocumented_tool,
+        "no-type-hint": untyped_tool,
         "mailbox": FakeMailbox(),
         "bound-method": FakeDevice.build().tap,
     }[invalid]
-    message = (
-        "Tools must be async functions with a docstring"
-        if invalid in {"sync", "no-docstring"}
-        else "tools= takes async functions. Pass devices, mailboxes and other domain objects in extensions=."
+    message = {
+        "sync": "Tools must be async functions with a docstring",
+        "no-docstring": "Tools must be async functions with a docstring",
+        "no-type-hint": "Tool parameter 'email' needs a type hint",
+    }.get(
+        invalid,
+        "tools= takes async functions. Wrap a method of your own object with tool(...). "
+        "Pass devices, mailboxes and other domain objects in extensions=.",
     )
     with pytest.raises(TypeError, match=f"^{re.escape(message)}$"):
         operator(tools=[item])

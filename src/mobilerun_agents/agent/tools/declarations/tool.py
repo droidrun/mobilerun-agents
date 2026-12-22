@@ -41,6 +41,8 @@ class Tool:
         for p in inspect.signature(function).parameters.values():
             if p.kind not in (p.POSITIONAL_OR_KEYWORD, p.KEYWORD_ONLY):
                 raise TypeError("Tool parameters must accept named arguments")
+            if p.name not in hints:
+                raise TypeError(f"Tool parameter {p.name!r} needs a type hint")
             annotation = hints[p.name]
             if annotation is Context or get_origin(annotation) is Context:
                 injected[p.name] = "context"

@@ -42,6 +42,7 @@ class RecordingOperator(Operator):
                 else:
                     raise TypeError(
                         "tools= takes async functions. "
+                        "Wrap a method of your own object with tool(...). "
                         "Pass devices, mailboxes and other domain objects in extensions=."
                     )
         self._local_tools = None if tools is None else tuple(local_tools)
