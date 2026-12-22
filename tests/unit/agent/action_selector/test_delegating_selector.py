@@ -7,7 +7,7 @@ from mobilerun_agents.agent.action_selector import ActionSelector, DelegatingSel
 from mobilerun_agents.agent.action_selector.decision_model.base import Decision, DecisionSelector
 from mobilerun_agents.agent.action_selector.llm.calls import InvalidResponse
 from mobilerun_agents.agent.models.selection import SelectedCall
-from mobilerun_agents.agent.operators import AgentOperator
+from mobilerun_agents.agent.operators import MobilerunAgent
 from mobilerun_agents.agent.operators.consumers import prepare_tools
 from mobilerun_agents.agent.workflows.core.snapshot import StepSnapshot
 from mobilerun_agents.config.loader import ConfigLoader
@@ -207,7 +207,7 @@ async def test_bare_selector_rejects_typed_output_before_asking_model():
 
 @pytest.mark.anyio
 async def test_agent_operator_surfaces_bare_selector_typed_output_error():
-    operator = AgentOperator(selector=DecisionSelector(Model(("wait", 0.9)), "off"))
+    operator = MobilerunAgent(selector=DecisionSelector(Model(("wait", 0.9)), "off"))
     async with fake_device() as device:
         with ConfigLoader.override(MobileConfig()):
             with pytest.raises(

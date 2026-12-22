@@ -13,7 +13,7 @@ from mobilerun.clients.local.login_store import LoginStore
 from mobilerun.models.results import ExecutionResult
 from mobilerun_core import DeviceInfo
 
-from mobilerun_agents import AgentOperator, PlanningOperator
+from mobilerun_agents import MobilerunAgent, PlanningOperator
 from mobilerun_agents.agent.action_selector import loader
 from mobilerun_agents.agent.action_selector.decision_model.base import DecisionSelector
 from mobilerun_agents.agent.action_selector.delegating import DelegatingSelector
@@ -58,7 +58,7 @@ def test_failed_operator_result_exits_one(monkeypatch, connection):
     monkeypatch.setattr(module, "build_setup", AsyncMock(return_value=Mock(planner=None)))
 
     monkeypatch.setattr(
-        AgentOperator,
+        MobilerunAgent,
         "do",
         AsyncMock(return_value=ExecutionResult(success=False, answer="failed", device="memory")),
     )
@@ -169,7 +169,7 @@ def test_recording_override_is_forwarded_to_the_selected_operator(
     monkeypatch.setattr(module, "build_setup", AsyncMock(return_value=spec))
     operator = Mock(do=AsyncMock(return_value=Mock(success=True)))
     agent, planning = Mock(return_value=operator), Mock(return_value=operator)
-    monkeypatch.setattr(module, "AgentOperator", agent)
+    monkeypatch.setattr(module, "MobilerunAgent", agent)
     monkeypatch.setattr(module, "PlanningOperator", planning)
 
     result = CliRunner().invoke(run, ["goal", "serial", *flags])
@@ -241,8 +241,8 @@ def test_agent_run_flags_independently_mask_tree_and_image(
     monkeypatch.setattr(module, "build_setup", AsyncMock(return_value=Mock(planner=None)))
     monkeypatch.setattr(
         module,
-        "AgentOperator",
-        lambda **kw: AgentOperator(extensions=[vault], **kw),
+        "MobilerunAgent",
+        lambda **kw: MobilerunAgent(extensions=[vault], **kw),
     )
 
     async def consume(config, workflow, folder, goal, output, max_steps, session, timeout, **_):
@@ -292,7 +292,7 @@ def test_run_loads_device_and_agent_config_separately(monkeypatch, connection, t
 
     monkeypatch.delenv("ANDROID_SERIAL", raising=False)
     monkeypatch.setattr(module, "build_setup", build)
-    monkeypatch.setattr(AgentOperator, "do", AsyncMock(return_value=Mock(success=True)))
+    monkeypatch.setattr(MobilerunAgent, "do", AsyncMock(return_value=Mock(success=True)))
 
     result = CliRunner().invoke(
         run, ["goal", "--config", str(device_config), "--agent-config", str(agent_config)]
@@ -341,7 +341,7 @@ def test_goal_prompt_runs_after_device_picker_on_command_loop(monkeypatch, conne
     monkeypatch.setattr(prompts, "text_prompt_async", prompt)
     connection.list_devices.return_value = [entry("first"), entry("second")]
     monkeypatch.setattr(module, "build_setup", build)
-    monkeypatch.setattr(AgentOperator, "do", do)
+    monkeypatch.setattr(MobilerunAgent, "do", do)
 
     result = CliRunner().invoke(run, [])
 
@@ -376,7 +376,7 @@ def test_run_selects_setup_and_overrides_vision_without_writing(monkeypatch, nam
         calls.append((operator, device, goal, options))
         return ExecutionResult(success=True, answer="finished", device="memory")
 
-    monkeypatch.setattr(AgentOperator, "do", do)
+    monkeypatch.setattr(MobilerunAgent, "do", do)
     monkeypatch.setattr(PlanningOperator, "do", do)
     setup_args = [] if name is None else ["--setup", name]
     result = CliRunner().invoke(
@@ -392,6 +392,6 @@ def test_run_selects_setup_and_overrides_vision_without_writing(monkeypatch, nam
         assert [call.args[1] for call in build.await_args_list] == ["planner", "local"]
     else:
         expected = DecisionSelector if name == "jev-only" else LlamaIndexLLMSelector
-        assert type(op) is AgentOperator and type(op._selector) is expected
+        assert type(op) is MobilerunAgent and type(op._selector) is expected
         assert op._selector.vision == "only"
     assert path.read_bytes() == saved

@@ -33,6 +33,7 @@ PUBLIC = {
         "ToolArgumentsError",
         "ToolCall",
         "ToolCallInfo",
+        "is_resource",
         "run_tool",
         "tool_dispatch_guard",
     },

@@ -23,7 +23,7 @@ from mobilerun_core.domains import DictCredentials
 from mobilerun_core.models.elements import PhoneState
 from pydantic import BaseModel
 
-from mobilerun_agents import AgentOperator, Selection
+from mobilerun_agents import MobilerunAgent, Selection
 from mobilerun_agents.agent.action_selector import ActionSelector
 from mobilerun_agents.agent.models.selection import SelectedCall
 from mobilerun_agents.config.loader import ConfigLoader
@@ -198,9 +198,9 @@ async def test_supplied_agent_records_repair_in_macro_run(write_macro, restricte
     phone, driver = await screen_phone()
     standalone_run = False
     agent = (
-        AgentOperator(selector=Selector(), extensions=[credential], native_names={"tap"})
+        MobilerunAgent(selector=Selector(), extensions=[credential], native_names={"tap"})
         if restricted
-        else AgentOperator(selector=Selector())
+        else MobilerunAgent(selector=Selector())
     )
     config = MobileConfig(tracing={"enabled": False})
     with ConfigLoader.override(config):
@@ -389,9 +389,9 @@ async def test_replay_masks_password_and_handoff_vault_in_owned_evidence(write_m
     source = write_macro([tap(1, 50, expected, expected)])
     async with fake_device(driver=driver) as phone:
         vault = await DictCredentials({"login": "handoff-secret"}).get("/login")
-        result = await operator(source, AgentOperator(extensions=[vault]), mask_recordings=True).do(
-            phone, "replay"
-        )
+        result = await operator(
+            source, MobilerunAgent(extensions=[vault]), mask_recordings=True
+        ).do(phone, "replay")
     assert result.success
     screens = list((Path(result.trajectory_path) / "screens").glob("1.*.json"))
     assert len(screens) == 2
@@ -426,7 +426,7 @@ async def test_recording_mask_propagates_to_builtin_handoff_evidence(write_macro
     source = write_macro([tap(1, 1)])
     phone, _ = await screen_phone(after_one="ready")
     async with phone:
-        result = await operator(source, AgentOperator(Selector()), mask_recordings=True).do(
+        result = await operator(source, MobilerunAgent(Selector()), mask_recordings=True).do(
             phone, "read", output=Output
         )
     assert result.success
@@ -777,7 +777,7 @@ async def test_extraction_masks_replay_vault_without_offering_vault_tools(write_
         source = write_macro([extension(1, "fill.run")])
         result = await operator(
             source,
-            AgentOperator(CheckPrompt()),
+            MobilerunAgent(CheckPrompt()),
             extensions=[Fill(name="fill"), vault],
             mask_screens=True,
         ).do(phone, "read", output=Output)

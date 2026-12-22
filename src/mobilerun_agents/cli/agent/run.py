@@ -14,7 +14,7 @@ from pydantic import BaseModel
 from mobilerun_agents.agent.action_selector.loader import build_setup
 from mobilerun_agents.agent.auth import CredentialMissing
 from mobilerun_agents.agent.logs import configure_cli_logging
-from mobilerun_agents.agent.operators.agent import AgentOperator
+from mobilerun_agents.agent.operators.agent import MobilerunAgent
 from mobilerun_agents.agent.operators.planning import PlanningOperator
 from mobilerun_agents.cli.agent.configuration import VISION_MODES, load_config
 from mobilerun_agents.config.loader import ConfigLoader
@@ -118,7 +118,7 @@ async def run(
                             mask_recordings=mask_recordings,
                         )
                         if spec.planner is not None
-                        else AgentOperator(
+                        else MobilerunAgent(
                             selector=spec.selector,
                             full_evidence=full_evidence,
                             mask_screens=mask_screens,

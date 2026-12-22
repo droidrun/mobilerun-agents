@@ -345,9 +345,9 @@ async def test_stale_vault_catalog_cannot_dispatch_on_either_device():
         assert phone is not other and phone.device_id == other.device_id
         from mobilerun.errors.operators import ExtensionBindError
 
-        from mobilerun_agents import AgentOperator
+        from mobilerun_agents import MobilerunAgent
 
-        owner = AgentOperator(extensions=[await DictCredentials(data).get("/work")])
+        owner = MobilerunAgent(extensions=[await DictCredentials(data).get("/work")])
         owner.preflight(other)
         with pytest.raises(ExtensionBindError):
             await owner.do(phone, "check")

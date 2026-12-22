@@ -7,7 +7,7 @@ from mobilerun.models.results import ExecutionResult
 from mobilerun_core import LocalDevices
 from pydantic import BaseModel
 
-from mobilerun_agents import AgentOperator
+from mobilerun_agents import MobilerunAgent
 
 # --- edit me ---
 DEVICE_ID = "emulator-5554"
@@ -28,8 +28,8 @@ async def main() -> None:
     async with await LocalDevices().get(DEVICE_ID, backend="local-android-adb") as device:
         bench = Bench()
         try:
-            result: ExecutionResult[BaseModel] = await AgentOperator(
-                extensions=(bench,), native_names=()
+            result: ExecutionResult[BaseModel] = await MobilerunAgent(
+                tools=(bench,), native_names=()
             ).do(device, GOAL)
             print(result.success, result.answer)
         finally:

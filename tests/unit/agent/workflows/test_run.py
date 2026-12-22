@@ -490,7 +490,7 @@ async def test_recorded_operator_keeps_internal_tool_arguments_out_of_hooks(
 ):
     from mobilerun.core.extensions import tool_hooks
 
-    from mobilerun_agents import AgentOperator, tool
+    from mobilerun_agents import MobilerunAgent, tool
     from mobilerun_agents.agent.tools import complete as builtin_complete
     from mobilerun_agents.config.loader import ConfigLoader
     from mobilerun_agents.config.user_config import MobileConfig
@@ -518,7 +518,7 @@ async def test_recorded_operator_keeps_internal_tool_arguments_out_of_hooks(
     config = MobileConfig(tracing={"enabled": False})
     config.memory.executor.blocks.append("notes")
     tools = [lookup, builtin_complete] if internal == "explicit_complete" else [lookup]
-    agent = AgentOperator(Selector(choices, lambda state: None), tools=tools, record=True)
+    agent = MobilerunAgent(Selector(choices, lambda state: None), tools=tools, record=True)
     with ConfigLoader.override(config):
         async with tool_hooks(before=before):
             result = await agent.do(fake_device(), "fixture goal")
@@ -531,7 +531,7 @@ async def test_recorded_operator_keeps_internal_tool_arguments_out_of_hooks(
 
 @pytest.mark.anyio
 async def test_tool_only_run_links_row_without_publishing_a_macro(tmp_path, monkeypatch):
-    from mobilerun_agents import AgentOperator, tool
+    from mobilerun_agents import MobilerunAgent, tool
     from mobilerun_agents.config.loader import ConfigLoader
     from mobilerun_agents.config.user_config import MobileConfig
 
@@ -545,7 +545,7 @@ async def test_tool_only_run_links_row_without_publishing_a_macro(tmp_path, monk
         return ref
 
     choices = [call("lookup", ref="fixture-ref"), complete()]
-    agent = AgentOperator(Selector(choices, lambda state: None), tools=[lookup], record=True)
+    agent = MobilerunAgent(Selector(choices, lambda state: None), tools=[lookup], record=True)
     with ConfigLoader.override(MobileConfig(tracing={"enabled": False})):
         result = await agent.do(fake_device(), "fixture goal")
 
@@ -924,7 +924,7 @@ def test_run_tool_feedback_only_exposes_value_safe_messages(tmp_path, monkeypatc
 
 
 def test_untracked_tool_exception_text_is_not_in_public_artifacts(tmp_path, monkeypatch, caplog):
-    from mobilerun_agents import AgentOperator, tool
+    from mobilerun_agents import MobilerunAgent, tool
     from mobilerun_agents.config.loader import ConfigLoader
     from mobilerun_agents.config.user_config import MobileConfig
 
@@ -943,7 +943,7 @@ def test_untracked_tool_exception_text_is_not_in_public_artifacts(tmp_path, monk
     caplog.set_level(logging.DEBUG, logger="mobilerun_agents.agent.logs.console")
     selector = Selector([call("lookup"), complete()], lambda state: None)
     with ConfigLoader.override(cfg):
-        result = asyncio.run(AgentOperator(selector, [lookup]).do(fake_device(), "fake"))
+        result = asyncio.run(MobilerunAgent(selector, [lookup]).do(fake_device(), "fake"))
 
     assert result.success
     [evidence] = (tmp_path / "runs").glob("*/agent.json")
@@ -952,7 +952,7 @@ def test_untracked_tool_exception_text_is_not_in_public_artifacts(tmp_path, monk
 
 
 def test_rejected_output_is_not_echoed_in_public_answer(tmp_path, monkeypatch):
-    from mobilerun_agents import AgentOperator
+    from mobilerun_agents import MobilerunAgent
     from mobilerun_agents.config.loader import ConfigLoader
     from mobilerun_agents.config.user_config import MobileConfig
 
@@ -964,14 +964,14 @@ def test_rejected_output_is_not_echoed_in_public_answer(tmp_path, monkeypatch):
     )
     with ConfigLoader.override(cfg):
         result = asyncio.run(
-            AgentOperator(selector, record=False).do(fake_device(), "fake", output=Output)
+            MobilerunAgent(selector, record=False).do(fake_device(), "fake", output=Output)
         )
 
     assert not result.success and result.answer == "count: Input should be a valid integer"
 
 
 def test_rejected_output_mapping_key_is_kept_in_live_memory_but_not_feedback():
-    from mobilerun_agents import AgentOperator
+    from mobilerun_agents import MobilerunAgent
     from mobilerun_agents.config.loader import ConfigLoader
     from mobilerun_agents.config.user_config import MobileConfig
 
@@ -989,7 +989,7 @@ def test_rejected_output_mapping_key_is_kept_in_live_memory_but_not_feedback():
     selector = Selector([rejected, rejected], lambda _: None)
     with ConfigLoader.override(cfg):
         result = asyncio.run(
-            AgentOperator(selector, record=False).do(fake_device(), "fake", output=TypedOutput)
+            MobilerunAgent(selector, record=False).do(fake_device(), "fake", output=TypedOutput)
         )
 
     assert not result.success

@@ -32,12 +32,12 @@ from workflows import Context, Workflow, step
 from workflows.events import StartEvent, StopEvent
 
 from mobilerun_agents import (
-    AgentOperator,
     AgentState,
     DecisionSelector,
     DelegatingSelector,
     LlamaIndexLLMSelector,
     LlamaIndexPlanner,
+    MobilerunAgent,
     PlanningOperator,
     tool,
 )
@@ -162,7 +162,7 @@ async def reset_phone(phone: Device) -> None:
 
 # Run a plain LLM with the UI tree and no screenshot.
 async def llm(phone: Device, goal: str = EASY_GOAL, provider: str = DEFAULT) -> Result:
-    return await execute(AgentOperator(await llm_selector(provider, vision="off")), phone, goal)
+    return await execute(MobilerunAgent(await llm_selector(provider, vision="off")), phone, goal)
 
 
 # Run tree + screenshot, then screenshot only, on the same goal.
@@ -172,24 +172,24 @@ async def llm_vision(phone: Device) -> str:
     for mode in modes:
         if mode == "only":
             await reset_phone(phone)
-        operator = AgentOperator(await llm_selector(*VISION_MODEL, vision=mode))
+        operator = MobilerunAgent(await llm_selector(*VISION_MODEL, vision=mode))
         results.append(f"{mode}: {summary(await execute(operator, phone, VISION_GOAL))}")
     return "\n".join(results)
 
 
 # Low-confidence Jev choices end the run without retrying or calling an LLM.
 async def jev(phone: Device, goal: str = JEV_GOAL) -> Result:
-    return await execute(AgentOperator(decision_selector()), phone, goal)
+    return await execute(MobilerunAgent(decision_selector()), phone, goal)
 
 
 # Hide the key tool from Jev.
 async def jev_exclude(phone: Device) -> Result:
-    return await execute(AgentOperator(decision_selector(exclude={"key"})), phone, JEV_GOAL)
+    return await execute(MobilerunAgent(decision_selector(exclude={"key"})), phone, JEV_GOAL)
 
 
 # Call the LLM only when Jev explicitly chooses delegate.
 async def delegation(phone: Device, goal: str = DELEGATION_GOAL) -> Result:
-    return await execute(AgentOperator(await delegated_selector()), phone, goal)
+    return await execute(MobilerunAgent(await delegated_selector()), phone, goal)
 
 
 # Give the LLM planner a separate LLM executor.
@@ -218,7 +218,7 @@ async def with_resource(
     *,
     native_names: Collection[str] = (),
 ) -> ExecutionResult[T]:
-    operator = AgentOperator(await llm_selector(), extensions=[resource], native_names=native_names)
+    operator = MobilerunAgent(await llm_selector(), tools=[resource], native_names=native_names)
     return await execute(operator, phone, goal, output)
 
 
@@ -285,7 +285,7 @@ async def mailbox(phone: Device) -> str:
 
 # Ask the operator to validate the result against a Pydantic model.
 async def structured(phone: Device) -> str:
-    result = await execute(AgentOperator(await llm_selector()), phone, STRUCTURED_GOAL, Battery)
+    result = await execute(MobilerunAgent(await llm_selector()), phone, STRUCTURED_GOAL, Battery)
     return result.output.model_dump_json() if result.output else summary(result)
 
 
@@ -300,7 +300,7 @@ async def note(ctx: Context[AgentState], text: str) -> str:
 # Register a custom tool with a workflow-injected Context.
 async def custom_tool(phone: Device) -> Result:
     return await execute(
-        AgentOperator(
+        MobilerunAgent(
             await llm_selector(), tools=[note], native_names={"start_app", "tap_element"}
         ),
         phone,

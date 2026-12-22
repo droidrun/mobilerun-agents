@@ -1,11 +1,11 @@
 """Select run-local recording without taking ownership of the phone."""
 
 from abc import abstractmethod
-from collections.abc import Awaitable, Callable, Collection, Sequence
+from collections.abc import Collection, Sequence
 from copy import copy
-from inspect import isfunction
-from typing import Any, Self, TypeVar
+from typing import Self, TypeVar
 
+from mobilerun.core.extensions import is_resource
 from mobilerun.core.operator import Operator
 from mobilerun.core.operator.bindings import Device
 from mobilerun.core.runs import ActionRecording
@@ -28,24 +28,22 @@ class RecordingOperator(Operator):
         self,
         *,
         extensions: Sequence[object] | None = None,
-        tools: Sequence[Tool | Callable[..., Awaitable[Any]]] | None = None,
+        tools: Sequence[object] | None = None,
         native_names: Collection[str] | None = None,
     ) -> None:
-        super().__init__(extensions=extensions)
+        selection = None if extensions is None else list(extensions)
         local_tools: list[Tool] = []
-        if tools is not None:
-            for item in tools:
-                if isinstance(item, Tool):
-                    local_tools.append(item)
-                elif isfunction(item):
-                    local_tools.append(Tool.from_callable(item))
-                else:
-                    raise TypeError(
-                        "tools= takes async functions. "
-                        "Wrap a method of your own object with tool(...). "
-                        "Pass devices, mailboxes and other domain objects in extensions=."
-                    )
-        self._local_tools = None if tools is None else tuple(local_tools)
+        for item in tools or ():
+            if isinstance(item, Tool):
+                local_tools.append(item)
+            elif is_resource(item):
+                if selection is None:
+                    selection = []
+                selection.append(item)
+            else:
+                local_tools.append(Tool.from_callable(item))
+        super().__init__(extensions=selection)
+        self._local_tools = tuple(local_tools)
         self._native_names = None if native_names is None else tuple(native_names)
 
     def with_masking(

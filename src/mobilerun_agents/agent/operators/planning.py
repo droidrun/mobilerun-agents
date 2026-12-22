@@ -1,6 +1,5 @@
-from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from functools import partial
-from typing import Any
 
 from mobilerun.core.operator.bindings import Device
 from mobilerun.core.runs import ActionRecording
@@ -12,7 +11,6 @@ from mobilerun_agents.agent.memory import BlockFactory
 from mobilerun_agents.agent.memory.memory import RunMemory
 from mobilerun_agents.agent.memory.models import NO_MEMORY_BLOCKS
 from mobilerun_agents.agent.planner import Planner
-from mobilerun_agents.agent.tools import Tool
 from mobilerun_agents.agent.workflows.core.state import PlanningState
 from mobilerun_agents.agent.workflows.planning import PlanningWorkflow, executor_kind
 from mobilerun_agents.config.loader import ConfigLoader
@@ -28,7 +26,7 @@ class PlanningOperator(RecordingOperator):
         self,
         planner: Planner | None = None,
         executor: ActionSelector | None = None,
-        tools: Sequence[Tool | Callable[..., Awaitable[Any]]] | None = None,
+        tools: Sequence[object] | None = None,
         memory_blocks: Mapping[str, BlockFactory] = NO_MEMORY_BLOCKS,
         record: bool | None = None,
         *,
@@ -39,6 +37,10 @@ class PlanningOperator(RecordingOperator):
         mask_screens: bool = False,
         mask_recordings: bool = False,
     ) -> None:
+        """Add async functions and extensions to the phone's standard actions.
+
+        Selecting a domain object or method makes the domain selection explicit.
+        """
         super().__init__(extensions=extensions, tools=tools, native_names=native_names)
         self._planner = planner
         self._executor = executor

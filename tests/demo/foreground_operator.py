@@ -26,9 +26,7 @@ class ForegroundOperator(Operator):
         if output is not None:
             raise ValueError("This example accepts only an app ID and returns plain text")
 
-        actions = self.bound_actions(
-            device, native_names=None, tools_supplied=False, wait_duration=1
-        )
+        actions = self.bound_actions(device, native_names=None, wait_duration=1)
         start = next((action for action in actions if action.name == "start_app"), None)
         limit = 2 if max_steps is None else max_steps
         steps = 0

@@ -89,7 +89,6 @@ def prepare_tools(
         operator.bound_actions(
             device,
             native_names=native_names,
-            tools_supplied=tools is not None,
             wait_duration=tool_config.wait_duration,
         )
     )
