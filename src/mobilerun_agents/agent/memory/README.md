@@ -100,7 +100,7 @@ memory:
 ```
 
 For code-only registration, pass `memory_blocks={"price_watch": price_watch}`
-to `AgentOperator` or `PlanningOperator`, and enable it using the same config.
+to `MobilerunAgent` or `PlanningOperator`, and enable it using the same config.
 The mapping applies only to that operator's runs, including planning children.
 Names cannot shadow built-ins or installed entry points.
 

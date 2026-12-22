@@ -12,6 +12,6 @@
 - `cli/` — agent and macro-agent command groups.
 - `config/`, `errors/`, `assets/` — settings, exceptions, prompts and app cards.
 
-**Examples:** `from mobilerun_agents import AgentOperator`; pass `AgentOperator()` to your device code. See the [quickstart](../../README.md).
+**Examples:** `from mobilerun_agents import MobilerunAgent`; pass `MobilerunAgent()` to your device code. See the [quickstart](../../README.md).
 
 **Depends on / used by:** The Python API and CLI compose the operators. `macro_agent` depends on `agent`, never the reverse.

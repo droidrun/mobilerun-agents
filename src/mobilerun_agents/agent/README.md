@@ -21,22 +21,22 @@
 Run one instruction on a caller-owned `Device`. This can use LLM tokens.
 
 ```python
-from mobilerun_agents import AgentOperator
+from mobilerun_agents import MobilerunAgent
 
-result = await AgentOperator().do(device, "Read the battery level", max_steps=10)
+result = await MobilerunAgent().do(device, "Read the battery level", max_steps=10)
 ```
 
-Pass standalone extensions with `extensions=[service]`. For a login screen already open, select a single credential and explicitly allow taps to focus the field.
+Pass standalone extensions with `tools=[service]`. For a login screen already open, select a single credential and explicitly allow taps to focus the field.
 
 ```python
 from mobilerun_core.domains import DictCredentials
 
 login = await DictCredentials(values).get("com.example.app/login")
-operator = AgentOperator(extensions=[login], native_names={"tap_element"}, mask_screens=True)
+operator = MobilerunAgent(tools=[login], native_names={"tap_element"}, mask_screens=True)
 result = await operator.do(device, "Focus the password field and enter the saved login password.")
 ```
 
-Here `values` is a package-scoped mapping supplied by the caller. An empty extension list, any domain or method selection, or an explicit `tools=` list disables implicit native actions. Select a native action directly with `extensions=[device.tap]` or `native_names={"tap"}`. Nonempty lists of standalone `Extension` instances retain the standard actions unless restricted with `native_names=`. See [tool selection](operators/README.md#tool-selection-and-compatibility).
+Here `values` is a package-scoped mapping supplied by the caller. Own functions and standalone extensions add to the standard actions. Select a domain object or method to make those grants explicit. Use `tools=[device.tap]` to select a tap, or `native_names={"tap"}` to limit the standard actions. See [tool selection](operators/README.md#tool-selection-and-compatibility).
 
 The agent only writes `agent.json` alongside an active recording; prompt screenshots stay in memory. Actions-only recording installs hooks on the same device. Use `full_evidence=True` for before/after evidence, or pass an already-entered recorder for the same device. Both outputs are raw by default. Use `mask_screens=True` / `--mask` for model input and `mask_recordings=True` / `--mask-recording` for operator-owned full evidence (`--full-evidence` on `agent run`). Each replaces password and held vault values in its UI tree text, descriptions and hints with `***` and blacks out their screenshot areas. Borrowed recordings keep their own `ScreenRecording(mask=...)` setting. See [recording options](../../../README.md#saved-data-and-diagnostics).
 

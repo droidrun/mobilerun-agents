@@ -12,7 +12,7 @@
 - `resources.py` — nonserializable run resources.
 - `core/` — shared state and result models.
 
-**Examples:** `await AgentOperator().do(device, goal)` runs the observation/action loop on the exact core `Device` supplied by the caller.
+**Examples:** `await MobilerunAgent().do(device, goal)` runs the observation/action loop on the exact core `Device` supplied by the caller.
 
 For a device-free run, build `ToolRegistry.from_tools([report], ToolsConfig(), facts=facts)`, then `RunSession(facts, StepScreen(observe), registry)`. The async callback takes `screenshot=` and returns a Framework `ScreenSnapshot`. Supply the session and memory through `run_resources` to `AgentWorkflow`. No tool is added implicitly. A tool can return `Completion` to finish. See `tests/unit/agent/workflows/test_supplied_tools.py` for a complete offline example.
 
@@ -32,7 +32,7 @@ Observations and bookkeeping reads do not enter the journal.
 
 Model and verification images stay in run-local memory, outside workflow state and traces. The agent passes resources to its screen provider and operator-owned screen recorder, which records extension calls. Both outputs are raw by default. Use `mask_screens=True` / `--mask` for model input and `mask_recordings=True` / `--mask-recording` for operator-owned full evidence (`--full-evidence` on `agent run`). Each replaces password and held vault values in its UI tree text, descriptions and hints with `***` and blacks out their screenshot areas. Borrowed recordings keep their own `ScreenRecording(mask=...)` setting. See [masking limits](../../../../README.md#secrets). `ActionRecording` is the default. To use a caller-owned recording, enter it with the same extension instances first and pass it as `recorder=` to the operator. It must use the same exact device; the operator does not install a second pair of hooks or finish it. Use `record=False` or a surrounding `recording_scope(enabled=False)` to suppress recording, including on an explicitly borrowed recorder.
 
-**Depends on / used by:** Workflows use services and core state. `AgentOperator` consumes the ordered event stream for reasoning evidence, logs and analytics.
+**Depends on / used by:** Workflows use services and core state. `MobilerunAgent` consumes the ordered event stream for reasoning evidence, logs and analytics.
 
 The [progress guard](../progress/README.md) stops the workflow on the step limit, on five consecutive calls with the same tool, target and other arguments (`stuck_fail_after`), or on five consecutive unchanged steps. Repeated targets count even when the screen changes. Unknown comparisons break the unchanged streak. The cycle guard counts visits to the same screen, not consecutive observations of it; discovering a new screen resets its streak.
 
