@@ -38,7 +38,7 @@ PUBLIC = {
         "tool_dispatch_guard",
     },
     "mobilerun.core.mailbox": {"CloudMailbox", "Mailbox"},
-    "mobilerun.core.operator": {"Operator", "load_operator"},
+    "mobilerun.core.operator": {"CloudAgentOperator", "Operator", "load_operator"},
     "mobilerun.core.runs": {
         "ActionRecording",
         "ScreenRecording",

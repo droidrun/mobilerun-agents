@@ -36,7 +36,7 @@ operator = MobilerunAgent(tools=[login], native_names={"tap_element"}, mask_scre
 result = await operator.do(device, "Focus the password field and enter the saved login password.")
 ```
 
-Here `values` is a package-scoped mapping supplied by the caller. Own functions and standalone extensions add to the standard actions. Select a domain object or method to make those grants explicit. Use `tools=[device.tap]` to select a tap, or `native_names={"tap"}` to limit the standard actions. See [tool selection](operators/README.md#tool-selection-and-compatibility).
+Here `values` is a package-scoped mapping supplied by the caller. Everything you pass adds to the phone's standard actions. Name single phone actions, such as `phone.tap`, to limit the phone to these. Use `native_names=()` for an agent without phone actions. See [tool selection](operators/README.md#tool-selection-and-compatibility).
 
 The agent only writes `agent.json` alongside an active recording; prompt screenshots stay in memory. Actions-only recording installs hooks on the same device. Use `full_evidence=True` for before/after evidence, or pass an already-entered recorder for the same device. Both outputs are raw by default. Use `mask_screens=True` / `--mask` for model input and `mask_recordings=True` / `--mask-recording` for operator-owned full evidence (`--full-evidence` on `agent run`). Each replaces password and held vault values in its UI tree text, descriptions and hints with `***` and blacks out their screenshot areas. Borrowed recordings keep their own `ScreenRecording(mask=...)` setting. See [recording options](../../../README.md#saved-data-and-diagnostics).
 

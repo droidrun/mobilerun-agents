@@ -10,6 +10,7 @@ from mobilerun.cli.base import menu, prompts
 from mobilerun.cli.devices.base import device as device_cli
 from mobilerun.cli.devices.utils.connection import device as connection_cli
 from mobilerun.clients.local.login_store import LoginStore
+from mobilerun.core.operator import CloudAgentOperator, Operator
 from mobilerun.models.results import ExecutionResult
 from mobilerun_core import DeviceInfo
 
@@ -67,24 +68,35 @@ def test_failed_operator_result_exits_one(monkeypatch, connection):
     assert isinstance(result.exception, SystemExit)
 
 
-def test_installed_operator_can_be_selected(monkeypatch, connection):
+@pytest.mark.parametrize(("base", "expected"), [(Operator, ()), (CloudAgentOperator, None)])
+def test_installed_operator_can_be_selected(monkeypatch, connection, base, expected):
     module = import_module("mobilerun_agents.cli.agent.run")
-    plugin = Mock(do=AsyncMock(return_value=Mock(success=True)))
-    factory = Mock(return_value=plugin)
-    loader = Mock(return_value=factory)
+    constructed = Mock()
+    execute = AsyncMock(return_value=Mock(success=True))
+
+    class Plugin(base):
+        def __init__(self, *, extensions):
+            constructed(extensions=extensions)
+
+        do = execute
+
+    loader = Mock(return_value=Plugin)
     monkeypatch.setattr(module, "load_operator", loader, raising=False)
     result = CliRunner().invoke(run, ["goal", "serial", "--operator", "custom"])
     assert result.exit_code == 0, result.output
     loader.assert_called_once_with("custom")
-    factory.assert_called_once_with(extensions=None)
-    plugin.do.assert_awaited_once_with(connection.device, "goal", max_steps=None)
+    constructed.assert_called_once_with(extensions=expected)
+    execute.assert_awaited_once_with(connection.device, "goal", max_steps=None)
 
 
 def test_plugin_constructor_type_error_is_reported_without_traceback(monkeypatch, connection):
     module = import_module("mobilerun_agents.cli.agent.run")
-    monkeypatch.setattr(
-        module, "load_operator", Mock(return_value=Mock(side_effect=TypeError("bad constructor")))
-    )
+
+    class Plugin(Operator):
+        def __init__(self, *, extensions):
+            raise TypeError("bad constructor")
+
+    monkeypatch.setattr(module, "load_operator", Mock(return_value=Plugin))
     result = CliRunner().invoke(run, ["goal", "serial", "--operator", "custom"])
     assert result.exit_code == 1
     assert "custom" in result.output

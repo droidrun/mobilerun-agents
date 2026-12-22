@@ -20,7 +20,7 @@ mobilerun plugins list
 mobilerun agent run --operator inventory "Open inventory"
 ```
 
-The CLI loads the selected class with `extensions=None` to preserve its defaults.
+The CLI passes `extensions=()` to operator plugins. For `CloudAgentOperator` plugins it passes `None` to select the hosted defaults.
 `--operator` cannot be combined with `--setup`, `--vision`, `--mask`,
 `--mask-recording`, or `--full-evidence`; the plugin owns those behaviors.
 Configured `agent.mask_screens` or `recording.mask_recordings` also conflicts
@@ -38,7 +38,7 @@ The workflow streams live data; the operator writes only `agent.json` into the r
 
 ### Tool selection and compatibility
 
-`MobilerunAgent().do(device, goal)` and `PlanningOperator().do(device, goal)` use the standard supported native actions. Own functions and standalone `Extension` instances add to those actions. Selecting a domain object or method makes the domain selection explicit. For example, `tools=[service, box.wait_for_otp]` exposes the custom service and the selected mailbox method together. Both operators accept `native_names=` to specify native actions. Use `native_names=()` to disable the standard actions. Completion and configured memory tools remain available.
+Everything you pass adds to the phone's standard actions. Name single phone actions, such as `phone.tap`, to limit the phone to these. Use `native_names=()` for an agent without phone actions. For example, `tools=[service, box.wait_for_otp]` exposes the custom service and the selected mailbox method alongside the phone actions. Completion and configured memory tools remain available.
 
 Select a device method using the same handle you pass to `do()`. For example, `MobilerunAgent(tools=[phone.tap], native_names={"wait"})` offers `tap` and `wait` when supported. Selecting `tools=[phone]` requests the full supported native catalog. Overlapping grants appear once. Framework applies the same checks to both forms and rejects raw reads such as `phone.screenshot_bytes` and methods from another handle. Replace old `device_tap` calls with `tap`. There is no generic `device_*` catalog.
 
@@ -48,37 +48,31 @@ An operator with `tasks` or `tasks.run` stays bound to the first device handle i
 
 Pass SDK handles through `tools=` instead of legacy phone number or proxy extensions. A number from `await AsyncPhoneNumberManager(client).get(number_id)` offers `phone_number_messages` and `phone_number_wait_for_code` for inbound SMS. The agent cannot send SMS. Keep the SDK client open during the run.
 
-An account proxy from `await AsyncConnectProxyManager(client).get(proxy_id)` grants only `proxy_status`, which reads cached account status. Import `apply_proxy` to grant permission to apply that proxy to the run device.
+An account proxy from `await AsyncConnectProxyManager(client).get(proxy_id)` adds `proxy_status`, which reads cached account status. Import `apply_proxy` to grant permission to apply that proxy to the run device.
 
 ```python
 from mobilerun.core.proxy import apply_proxy
 
-status_only = MobilerunAgent(tools=[proxy])
-apply_only = MobilerunAgent(tools=[apply_proxy(proxy)])
+status_only = MobilerunAgent(tools=[proxy], native_names=())
+apply_only = MobilerunAgent(tools=[apply_proxy(proxy)], native_names=())
 both = MobilerunAgent(tools=[number, proxy, apply_proxy(proxy)])
 ```
 
 The `proxy_apply` grant covers only the selected account ID on the device handle checked at preflight. With `tools=[first, apply_proxy(second)]`, the agent can read status for `first` and apply only `second`. To inspect the device's current routing, call `await device.proxy_status()` in the host. Phone number and proxy grants require a local operator and are unavailable in hosted runs.
 
-Pass an individual credential or a bound method such as `tools=[box.wait_for_otp]`. Only that method is exposed. To borrow a screen recorder, enter it with the operator's extensions and the same resources that contribute masking values. Mailbox resources need no masking entry. Legacy vault macro references are resolved by Framework.
+Pass an individual credential with `tools=[login]` to add its credential tools alongside the phone actions. A bound mailbox method such as `tools=[box.wait_for_otp]` adds only that mailbox operation. To borrow a screen recorder, enter it with the operator's extensions and the same resources that contribute masking values. Mailbox resources need no masking entry. Legacy vault macro references are resolved by Framework.
 
-### Migrating plugins from 0.1.0
+### Migrating from 0.1.0
 
-- Implement `select(ctx, facts, memory, registry)`. The second argument is immutable
-  `RunFacts`. Replace `device.info().platform` with `facts.platform` and use
-  `facts.tree_supported` for prompt choices. Use `registry.facts` in place of
-  `registry.device`. Keep device actions in explicitly selected tools.
-- For custom registries, pass `facts=` to `ToolRegistry.from_tools(tools, tool_config, ...)`.
-  Supply the operator's bound actions, compiled tools and blocked sends through
-  `actions=`, `compiled=` and `blocked_sends=`. Include completion explicitly when
-  constructing a registry yourself. For device injection, pass decorated tools to the
-  operator. Direct calls keep `await tool.invoke(ctx, device, arguments)`. Use
-  `device=None` only when the tool needs no device injection.
-- Omit `tools` and `extensions` to keep default device actions. Explicit empty lists
-  disable those defaults. To add back individual actions, pass `native_names=`.
-- Keep using `with_masking(screen_extensions=[vault], mask_screens=True)` for extra
-  screen-only values. This grants no tools. A borrowed screen recorder must cover
-  the same vault instance. Legacy cloud vaults cannot supply local values for masking.
+- Replace `mobilerun_core.AsyncMobilerun` with Core 3's `LocalDevices` for local devices or `Devices` for cloud devices. Get a device with `await LocalDevices().get(serial)` or `await Devices().get(device_id)`.
+- For custom registries, call `ToolRegistry.from_tools(tools, tool_config, facts=...)` and use `registry.facts` in place of `registry.device`. Supply the operator's bound native actions, compiled extension tools, and blocked sends through `actions=`, `compiled=`, and `blocked_sends=`. Include completion explicitly when constructing a registry yourself.
+- Remove `indexed_tap_approval=` and imports from `mobilerun_agents.agent.approval`. Supply a repair agent to `MacroAgentOperator(agent=...)` to use the current screen to repair an indexed tap. Supply the phone actions the repair agent may use through its tool selection.
+
+Existing selectors that read `device.info().platform` and `device.state_provider.tree_supported` work unchanged. The selector receives read-only `RunFacts`, also available as `registry.facts`. Keep device actions in tools.
+
+Everything you pass adds to the phone's standard actions. Name single phone actions, such as `phone.tap`, to limit the phone to these. Use `native_names=()` for an agent without phone actions.
+
+Use `with_masking(screen_extensions=[vault], mask_screens=True)` for extra screen-only values. A borrowed screen recorder must cover the same vault instance.
 
 Direct and planning operators borrow the caller's `Device` and selected resources. Use `do()` for instructions and `expect()` for typed verification. Framework tools are compiled once per run. Pass plain async functions with docstrings and typed parameters or add-on `@tool` declarations in `tools=`. The caller keeps ownership of the device and extensions.
 

@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 import pytest
 from mobilerun.core.extensions import Extension, function
+from mobilerun.core.extensions import tool as extension_tool
 from mobilerun.core.runs import ActionRecording, ScreenRecording, recording_scope
 from mobilerun.macro import load_macro
 from mobilerun.macro.settings import get_macro_settings
@@ -127,7 +128,17 @@ def test_agent_operator_is_the_legacy_name():
 
 @pytest.mark.parametrize("operator", [MobilerunAgent, PlanningOperator])
 @pytest.mark.parametrize(
-    "invalid", ["sync", "no-docstring", "no-type-hint", "class", "object", "domain-method"]
+    "invalid",
+    [
+        "sync",
+        "no-docstring",
+        "no-type-hint",
+        "class",
+        "object",
+        "domain-method",
+        "extension-method",
+        "collection-method",
+    ],
 )
 def test_invalid_tools_fail_at_construction(operator, invalid):
     def sync_tool() -> str:
@@ -141,6 +152,14 @@ def test_invalid_tools_fail_at_construction(operator, invalid):
         """Return a fixture value."""
         return "order"
 
+    class Mail(Extension):
+        cloud_native = True
+
+        @extension_tool
+        async def send(self, to: str) -> None:
+            """Send a fixture message."""
+            pytest.fail("A rejected method must not run")
+
     item = {
         "sync": sync_tool,
         "no-docstring": undocumented_tool,
@@ -148,10 +167,22 @@ def test_invalid_tools_fail_at_construction(operator, invalid):
         "class": FakeDevice,
         "object": object(),
         "domain-method": FakeDevice.build().screenshot_bytes,
+        "extension-method": Mail(name="mail").send,
+        "collection-method": DictCredentials({"login": "fixture"}).get,
     }[invalid]
     message = {
         "no-type-hint": "Tool parameter 'email' needs a type hint",
         "domain-method": "Method is outside the native action set",
+        "extension-method": (
+            "extensions= takes devices, mailboxes and other domain objects, "
+            "their methods, or Extension instances. Pass your own functions in tools=. "
+            "Pass the extension itself, not one of its methods."
+        ),
+        "collection-method": (
+            "extensions= takes devices, mailboxes and other domain objects, "
+            "their methods, or Extension instances. Pass your own functions in tools=. "
+            "Pass the extension itself, not one of its methods."
+        ),
     }.get(
         invalid,
         "tools= takes async functions with a docstring, devices, "
@@ -236,7 +267,10 @@ async def test_tools_credential_survives_copy_and_masks_screen(config):
 
     class Probe(Script):
         async def select(self, ctx, device, memory, registry):
-            assert set(registry.by_name) == {"credential_type_field", "complete"}
+            assert set(registry.by_name) == _DEFAULT_DRIVER_ACTIONS | {
+                "credential_type_field",
+                "complete",
+            }
             state = await ctx.store.get_state()
             if state.actions:
                 assert state.actions[-1].ok
@@ -589,6 +623,23 @@ async def test_stock_operator_keeps_extension_tool_order_and_exclusions(config, 
             result = await operator.do(phone, "Read the status", max_steps=5)
     assert result.success
     assert compiled == dispatched == [service]
+
+
+@pytest.mark.anyio
+async def test_legacy_selector_can_read_device_platform_and_tree_support(config):
+    seen = []
+
+    class LegacySelector(Script):
+        async def select(self, ctx, device, memory, registry):
+            seen.append((device.info().platform, device.state_provider.tree_supported))
+            return await super().select(ctx, device, memory, registry)
+
+    selector = LegacySelector(("complete", {"success": True, "message": "done"}))
+    with ConfigLoader.override(config):
+        async with fake_device() as phone:
+            result = await MobilerunAgent(selector, record=False).do(phone, "Finish")
+    assert result.success
+    assert seen == [("android", True)]
 
 
 @pytest.mark.anyio
@@ -1955,6 +2006,8 @@ async def test_public_operator_native_grants(config, planning, mode):
         "extension_empty_tuple",
         "local_and_extension",
         "local_extension",
+        "resource",
+        "extension_mixed",
     }
     expected = {"complete"}
     if mode in default_actions:
@@ -2155,7 +2208,11 @@ async def test_resource_send_stays_blocked(config, planning, extra):
 
     class Probe(Script):
         async def select(self, ctx, facts, memory, registry):
-            expected = {"none": set(), "tap": {"tap"}, "tasks": {"tasks_run"}}[extra]
+            expected = {
+                "none": _DEFAULT_DRIVER_ACTIONS,
+                "tap": {"tap"},
+                "tasks": _DEFAULT_DRIVER_ACTIONS | {"tasks_run"},
+            }[extra]
             assert set(registry.by_name) == expected | {"complete"}
             for name in ("phone_number_send", "extensions.phone_number_send"):
                 call = SelectedCall(tool_id="blocked", tool_name=name, tool_kwargs={"text": "test"})

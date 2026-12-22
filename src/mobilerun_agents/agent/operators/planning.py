@@ -37,9 +37,10 @@ class PlanningOperator(RecordingOperator):
         mask_screens: bool = False,
         mask_recordings: bool = False,
     ) -> None:
-        """Add async functions and extensions to the phone's standard actions.
+        """Everything you pass adds to the phone's standard actions.
 
-        Selecting a domain object or method makes the domain selection explicit.
+        Name single phone actions, such as `phone.tap`, to limit the phone to these.
+        Use `native_names=()` for an agent without phone actions.
         """
         super().__init__(extensions=extensions, tools=tools, native_names=native_names)
         self._planner = planner

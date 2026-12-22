@@ -465,7 +465,7 @@ async def test_borrowed_screen_requires_only_masking_resources(tmp_path, bound):
             assert "***" in state.current.ui.formatted_text
             assert "mailbox_wait_for_otp" in registry.by_name
             assert ("mailbox_messages" in registry.by_name) is not bound
-            assert "tap" not in registry.by_name
+            assert "tap" in registry.by_name
             return Selection(
                 calls=[
                     SelectedCall(
