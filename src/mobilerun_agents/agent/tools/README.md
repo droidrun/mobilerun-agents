@@ -4,8 +4,7 @@
 `@tool` functions to the model.
 
 **What belongs here / what doesn't:** Tool schemas, validation and dispatch belong
-here. The registry borrows the run's `AsyncDevice`; it does not attach extensions
-to the phone or close the phone.
+here. The registry receives prepared callables and immutable facts. It never binds a device or discovers operations.
 
 **Contents:**
 
@@ -29,13 +28,12 @@ to the phone or close the phone.
   apps by default; pass `include_system: true` to include system apps. No app
   installation, file changes, provisioning, or other paid or destructive native
   operations are offered.
-- `@tool` injects parameters annotated `Context` or `AsyncDevice` instead of exposing
+- `@tool` injects parameters annotated `Context` or `Device` instead of exposing
   them in the schema. Framework tools use their own public schemas and `Tool.invoke()`.
   Mailbox and phone-number outbound `send` methods are reserved for the host, not
   the model. Unrelated extensions can expose a `send` tool.
-  The registry compiles tools from the same extension instances it checks.
-  A bound vault must use the agent's exact device handle. Unbound vaults still
-  provide metadata, but typing fails because no device is bound.
+  The operator compiles tools from the selected extensions.
+  Pass individual credentials through `extensions=` to type by reference.
 - A borrowed recorder must use the same phone. Replayable extension calls group
   their core actions and keep validated input keys (including wire aliases).
   Vault input records its credential reference. Opaque extension aliases have
@@ -61,6 +59,6 @@ operator = AgentOperator(tools=(warehouse_label,))
 result = await operator.do(device, "Find the shelf marked with the label for aisle 4")
 ```
 
-**Depends on / used by:** Uses the core device and framework extension contracts.
+**Depends on / used by:** Uses bound actions and framework extension tools.
 See the [workflow guide](../workflows/README.md) and the
 [selector guide](../action_selector/README.md) for dispatch and selection.

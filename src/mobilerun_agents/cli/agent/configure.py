@@ -19,7 +19,10 @@ from mobilerun_agents.config.user_config import (
 from .configuration import load_config, pick, pick_choice, update_config
 
 
-class _SetupGroup(click.Group):
+class _SetupGroup(menu.MenuGroup):
+    # Bare configure opens its own setup wizard instead of a subcommand picker.
+    parse_args = click.Group.parse_args
+
     def get_command(self, ctx: click.Context, cmd_name: str) -> click.Command | None:
         return super().get_command(ctx, cmd_name) or (
             None if cmd_name.startswith("-") else _edit_setup

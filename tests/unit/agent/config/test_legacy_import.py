@@ -4,10 +4,12 @@ from pathlib import Path
 
 import pytest
 import yaml
-from mobilerun.core.credentials import DictCredentials
+from mobilerun.core.operator import Operator
+from mobilerun.core.operator.bindings import NATIVE_NAMES
 from mobilerun.core.screen import ScreenProvider
+from mobilerun_core.domains import DictCredentials
 
-from mobilerun_agents.agent.tools.registry import ToolRegistry
+from mobilerun_agents.agent.operators.consumers import prepare_tools
 from mobilerun_agents.agent.workflows.core.snapshot import StepScreen
 from mobilerun_agents.config.loader import ConfigLoader
 from mobilerun_agents.config.user_config import ToolsConfig
@@ -240,21 +242,34 @@ def test_imported_exclusion_removes_the_model_tool(source_field, old_name, model
     write_source({"tools": {source_field: [old_name]}})
     config = ConfigLoader.load()
     phone = fake_device()
-    screen = StepScreen(ScreenProvider(phone))
-    assert model_name in ToolRegistry.from_tools(phone, (), ToolsConfig(), screen=screen).by_name
-    assert model_name not in ToolRegistry.from_tools(phone, (), config.tools, screen=screen).by_name
+    screen = StepScreen(ScreenProvider(phone).observe)
+    assert (
+        model_name
+        in prepare_tools(phone, (), ToolsConfig(), screen=screen, native_names=NATIVE_NAMES).by_name
+    )
+    assert (
+        model_name
+        not in prepare_tools(
+            phone, (), config.tools, screen=screen, native_names=NATIVE_NAMES
+        ).by_name
+    )
 
 
-def test_imported_type_secret_exclusion_removes_default_vault_aliases():
+@pytest.mark.anyio
+async def test_imported_type_secret_exclusion_removes_default_vault_aliases():
     write_source({"tools": {"disabled_tools": ["type_secret"]}})
     config = ConfigLoader.load()
     phone = fake_device()
-    extensions = (DictCredentials({"work": "SYNTHETIC_VALUE"}, device=phone),)
-    default = ToolRegistry.from_tools(phone, (), ToolsConfig(), extensions=extensions)
-    assert "vault__type_secret_work" in default.by_name
-    offered = ToolRegistry.from_tools(phone, (), config.tools, extensions=extensions).by_name
-    assert "vault__type_secret_work" not in offered
-    assert "vault__list" in offered
+    extensions = (await DictCredentials({"work": "SYNTHETIC_VALUE"}).get("/work"),)
+    owner = Operator(extensions=extensions)
+    owner.preflight(phone)
+    default = prepare_tools(phone, (), ToolsConfig(), operator=owner, native_names=NATIVE_NAMES)
+    assert "credential_type_field" in default.by_name
+    offered = prepare_tools(
+        phone, (), config.tools, operator=owner, native_names=NATIVE_NAMES
+    ).by_name
+    assert "credential_type_field" not in offered
+    assert "complete" in offered
 
 
 def test_existing_agent_file_excludes_type_for_input_text(tmp_path):
@@ -262,8 +277,8 @@ def test_existing_agent_file_excludes_type_for_input_text(tmp_path):
     path.write_text("tools: {exclude: [input_text]}\n")
     phone = fake_device()
     config = ConfigLoader.load(str(path))
-    assert "type" in ToolRegistry.from_tools(phone, (), ToolsConfig()).by_name
-    offered = ToolRegistry.from_tools(phone, (), config.tools).by_name
+    assert "type" in prepare_tools(phone, (), ToolsConfig(), native_names=NATIVE_NAMES).by_name
+    offered = prepare_tools(phone, (), config.tools, native_names=NATIVE_NAMES).by_name
     assert "type" not in offered
     assert "tap" in offered
 

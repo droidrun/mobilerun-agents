@@ -3,9 +3,10 @@
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
+from mobilerun.core.operator.bindings import BoundAction, InvalidOperation
 from mobilerun.models.screen import ScreenView
-from mobilerun_core import Action, AsyncDevice, UnsupportedOperation
 
+from mobilerun_agents.agent.workflows.core.state import Action
 from mobilerun_agents.config.prompts import render_prompt
 from mobilerun_agents.config.user_config import DecisionConfig, ToolsConfig
 
@@ -15,7 +16,8 @@ from .schema import AtomicTool
 
 @dataclass(frozen=True, repr=False)
 class _AtomicInput:
-    device: AsyncDevice
+    buttons: tuple[str, ...]
+    list_apps: BoundAction | None
     ui: ScreenView | None
     goal: str
     tools: ToolsConfig
@@ -33,14 +35,17 @@ async def _elements(inputs: _AtomicInput) -> list[AtomicTool]:
 
 async def _apps(inputs: _AtomicInput) -> list[AtomicTool]:
     goal = inputs.goal.casefold()
+    if inputs.list_apps is None:
+        return []
     try:
-        records = await inputs.device.list_apps(include_system_apps=True)
-    except UnsupportedOperation:
+        records = await inputs.list_apps.invoke({"include_system": True}, None)
+        assert isinstance(records, list)
+    except InvalidOperation:
         return []
     apps: dict[str, str] = {}
     for record in records:
-        if identifier := record.identity.app_id:
-            apps.setdefault(identifier, record.name or identifier)
+        if identifier := record["identity"]["app_id"]:
+            apps.setdefault(identifier, record["name"] or identifier)
     return [
         AtomicTool(
             Action("start_app", {"app_id": identifier}, "device"),
@@ -99,7 +104,7 @@ async def _keys(inputs: _AtomicInput) -> list[AtomicTool]:
                 inputs.decision.candidate_prompt, kind="schema", name="key", arguments=[name]
             ),
         )
-        for name in inputs.device.capabilities["buttons"]
+        for name in inputs.buttons
     ]
 
 

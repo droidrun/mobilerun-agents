@@ -1,32 +1,41 @@
 """Run an operator registered by an installed package."""
 
 from collections.abc import Sequence
+from copy import copy
 from functools import cached_property
-from typing import TypeVar
+from typing import Self, TypeVar
 
-from mobilerun.core.extensions import Extension
 from mobilerun.core.operator import Operator, load_operator
+from mobilerun.core.operator.bindings import Device
 from mobilerun.models.results import ExecutionResult
-from mobilerun_core import AsyncDevice
 from pydantic import BaseModel
 
 T = TypeVar("T", bound=BaseModel)
 
 
 class ExternalOperator(Operator):
-    """Borrow extensions and delegate to one lazily loaded operator instance."""
+    """Borrow extensions and delegate to one installed operator instance."""
 
-    def __init__(self, plugin: str, *, extensions: Sequence[Extension] = ()) -> None:
+    def __init__(self, plugin: str, *, extensions: Sequence[object] | None = None) -> None:
         super().__init__(extensions=extensions)
         self._plugin = plugin
+        # Bind mutable domain handles now, before the caller can retarget them.
+        if self.resources:
+            _ = self._operator
+
+    def __copy__(self) -> Self:
+        clone = super().__copy__()
+        if "_operator" in self.__dict__:
+            clone._operator = copy(self._operator)
+        return clone
 
     @cached_property
     def _operator(self) -> Operator:
-        return load_operator(self._plugin)(extensions=self.extensions)
+        return load_operator(self._plugin)(extensions=self.selection)
 
     async def _execute(
         self,
-        device: AsyncDevice,
+        device: Device,
         instruction: str,
         *,
         output: type[T] | None = None,

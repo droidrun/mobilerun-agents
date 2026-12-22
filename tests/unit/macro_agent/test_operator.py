@@ -4,7 +4,6 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from mobilerun.core.credentials import DictCredentials
 from mobilerun.core.extensions import Extension, compile_tools, function, tool_dispatch_guard
 from mobilerun.core.operator import Operator
 from mobilerun.core.runs import ActionRecording, ScreenRecording, recording_scope
@@ -13,7 +12,8 @@ from mobilerun.macro import MacroError, MacroOperator, build_macro, load_macro
 from mobilerun.macro.errors import MacroSecretError
 from mobilerun.macro.player import MacroPlayer
 from mobilerun.models.results import ExecutionResult
-from mobilerun_core import PhoneState
+from mobilerun_core.domains import DictCredentials
+from mobilerun_core.models.elements import PhoneState
 from pydantic import BaseModel
 
 from mobilerun_agents import AgentOperator, Selection
@@ -161,7 +161,12 @@ async def test_repair_splices_next_version_and_does_not_redispatch(write_macro, 
 
 
 @pytest.mark.anyio
-async def test_supplied_agent_records_repair_in_macro_run(write_macro):
+@pytest.mark.parametrize("restricted", [False, True])
+async def test_supplied_agent_records_repair_in_macro_run(write_macro, restricted):
+    from mobilerun.core.operator.bindings import NATIVE_NAMES
+
+    credential = await DictCredentials({"login": "fixture-marker"}).get("/login")
+
     class Selector(ActionSelector):
         def __init__(self):
             self.calls = iter(
@@ -174,6 +179,9 @@ async def test_supplied_agent_records_repair_in_macro_run(write_macro):
             )
 
         async def select(self, ctx, device, memory, registry):
+            if restricted:
+                assert set(registry.by_name).intersection(NATIVE_NAMES) == {"tap"}
+                assert ("credential_type_field" in registry.by_name) == standalone_run
             name, arguments = next(self.calls)
             return Selection(
                 calls=[SelectedCall(tool_id=name, tool_name=name, tool_kwargs=arguments)]
@@ -181,11 +189,17 @@ async def test_supplied_agent_records_repair_in_macro_run(write_macro):
 
     source = write_macro([tap(1, 1, fp("original"), fp("ready"))])
     phone, driver = await screen_phone()
-    agent = AgentOperator(selector=Selector())
+    standalone_run = False
+    agent = (
+        AgentOperator(selector=Selector(), extensions=[credential], native_names={"tap"})
+        if restricted
+        else AgentOperator(selector=Selector())
+    )
     config = MobileConfig(tracing={"enabled": False})
     with ConfigLoader.override(config):
         async with phone:
-            result = await operator(source, agent).do(phone, "goal")
+            result = await operator(source, agent, mask_screens=restricted).do(phone, "goal")
+            standalone_run = True
             standalone = await agent.do(phone, "next goal")
 
     assert result.success and standalone.success
@@ -270,22 +284,22 @@ async def test_replay_owned_recording_receives_credentials_without_changing_borr
 
     class CapturedScreenRecording(ScreenRecording):
         def __init__(self, *args, **kwargs):
-            created.append(kwargs.get("extensions", ()))
+            created.append(kwargs.get("resources", ()))
             super().__init__(*args, **kwargs)
 
     monkeypatch.setattr(operator_module, "ScreenRecording", CapturedScreenRecording)
     monkeypatch.setenv("MOBILERUN_RUNS_DIR", str(tmp_path))
     source = write_macro([tap(1, 1, fp("home"), fp("ready"))])
     phone, _ = await screen_phone(after_one="ready")
-    vault = DictCredentials({"login": "synthetic-value"}, device=phone)
-    other_vault = DictCredentials({"other": "other-value"}, device=phone)
+    vault = await DictCredentials({"login": "synthetic-value"}).get("/login")
+    other_vault = await DictCredentials({"other": "other-value"}).get("/other")
     async with phone:
         if borrowed:
-            async with ScreenRecording(phone, extensions=[other_vault, vault]) as recorder:
+            async with ScreenRecording(phone, resources=[other_vault, vault]) as recorder:
                 result = await operator(source, Repair(), extensions=[vault], recorder=recorder).do(
                     phone, "goal"
                 )
-                assert recorder._extensions == (other_vault, vault)
+                assert recorder.resources == (other_vault, vault)
             assert created == []
         else:
             result = await operator(source, Repair(), extensions=[vault]).do(phone, "goal")
@@ -313,7 +327,7 @@ async def test_replay_masks_password_and_handoff_vault_in_owned_evidence(write_m
     expected = dict(fp("example.app"), elements=["class:EditText", "class:TextView"])
     source = write_macro([tap(1, 50, expected, expected)])
     async with fake_device(driver=driver) as phone:
-        vault = DictCredentials({"login": "handoff-secret"}, device=phone)
+        vault = await DictCredentials({"login": "handoff-secret"}).get("/login")
         result = await operator(source, AgentOperator(extensions=[vault]), mask_recordings=True).do(
             phone, "replay"
         )
@@ -412,9 +426,9 @@ async def test_macro_python_config_enables_masked_recording(write_macro, monkeyp
 async def test_macro_borrowed_recorder_requires_replay_vault(write_macro, tmp_path):
     source = write_macro([tap(1, 1)])
     phone, _ = await screen_phone()
-    vault = DictCredentials({"login": "synthetic-value"}, device=phone)
-    async with phone, ActionRecording(phone, runs_dir=tmp_path) as recorder:
-        with pytest.raises(ValueError, match="vault"):
+    vault = await DictCredentials({"login": "synthetic-value"}).get("/login")
+    async with phone, ScreenRecording(phone, runs_dir=tmp_path) as recorder:
+        with pytest.raises(ValueError, match="credential"):
             await operator(source, Repair(), extensions=[vault], recorder=recorder).do(
                 phone, "goal"
             )
@@ -463,10 +477,11 @@ async def test_refused_handoff_finalizes_owned_recording_as_failed(write_macro):
             tap(2, 1, fp("original"), fp("ready")),
         ]
     )
-    phone, driver = await screen_phone()
+    driver = FakeDriver()
+    phone = fake_device(driver=driver)
     repair = Repair()
     async with phone:
-        vault = DictCredentials({"login": "synthetic-value"}, device=phone)
+        vault = await DictCredentials({"login": "synthetic-value"}).get("/login")
         result = await operator(source, repair, extensions=(vault,)).do(phone, "goal")
         async with ActionRecording(phone):
             pass
@@ -483,7 +498,7 @@ async def test_whole_file_credential_preflight_still_raises(write_macro):
     phone, driver = await screen_phone()
     repair = Repair()
     async with phone:
-        vault = DictCredentials({}, device=phone)
+        vault = await DictCredentials({"different": "fixture"}).get("/different")
         with pytest.raises(MacroSecretError, match="step 2"):
             await operator(source, repair, extensions=[vault]).do(phone, "goal", max_steps=1)
     assert not repair.calls and not taps(driver)
@@ -654,7 +669,7 @@ async def test_handoff_denies_aliased_and_nested_unknown_commerce(write_macro, e
 async def test_custom_handoff_is_refused_when_replay_has_vault(write_macro):
     source = write_macro([tap(1, 1)])
     phone, _ = await screen_phone(after_one="ready")
-    vault = DictCredentials({"login": "synthetic-value"}, device=phone)
+    vault = await DictCredentials({"login": "synthetic-value"}).get("/login")
     repair = Repair()
     async with phone:
         result = await operator(source, repair, extensions=[vault]).do(phone, "read", output=Output)
@@ -688,19 +703,21 @@ async def test_extraction_masks_replay_vault_without_offering_vault_tools(write_
 
     driver = EchoDriver()
     async with fake_device(driver=driver) as phone:
-        vault = DictCredentials({"login": marker}, device=phone)
+        vault = await DictCredentials({"login": marker}).get("/login")
 
         class Fill(Extension):
             @function
             async def run(self) -> None:
                 """Enter a stored credential."""
-                await vault.type_secret("login")
+                from mobilerun_core.domains import type_credential
+
+                await type_credential(phone, vault, "password")
 
         source = write_macro([extension(1, "fill.run")])
         result = await operator(
             source,
             AgentOperator(CheckPrompt()),
-            extensions=[vault, Fill(name="fill")],
+            extensions=[Fill(name="fill"), vault],
             mask_screens=True,
         ).do(phone, "read", output=Output)
     assert result.success
@@ -711,7 +728,7 @@ async def test_credential_replay_blocks_extraction(write_macro):
     source = write_macro([extension(1, "vault.type_secret", {"name": "login"})])
     driver = FakeDriver()
     async with fake_device(driver=driver) as phone:
-        vault = DictCredentials({"login": "synthetic-value"}, device=phone)
+        vault = await DictCredentials({"login": "synthetic-value"}).get("/login")
         repair = Repair()
         result = await operator(source, repair, extensions=(vault,)).do(
             phone, "goal", output=Output

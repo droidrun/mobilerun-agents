@@ -139,19 +139,16 @@ def isolate_device_discovery(
 
     if importlib.util.find_spec("mobilerun_core") is None:
         return
-    from mobilerun_core import AsyncMobilerun, LocalDevices
+    from mobilerun_core import LocalDevices
+    from mobilerun_core.domains import CloudDevices
 
-    async def empty_inventory(*args: object, **kwargs: object) -> list[object]:
-        return []
-
-    async def no_ios(*args: object, **kwargs: object) -> NoReturn:
-        raise ValueError("No iOS device found")
+    async def empty_inventory(*args: object, **kwargs: object):
+        for item in ():
+            yield item
 
     async def refuse_attachment(*args: object, **kwargs: object) -> NoReturn:
         raise AssertionError("unpatched device attachment in test")
 
-    monkeypatch.setattr(AsyncMobilerun, "list_devices", empty_inventory)
-    monkeypatch.setattr(AsyncMobilerun, "list_cloud_devices", empty_inventory)
-    monkeypatch.setattr(LocalDevices, "discover_ios", no_ios)
-    monkeypatch.setattr(LocalDevices, "ensure_portal_ready", refuse_attachment)
-    monkeypatch.setattr(AsyncMobilerun, "connect", refuse_attachment)
+    for collection in (LocalDevices, CloudDevices):
+        monkeypatch.setattr(collection, "list", empty_inventory)
+        monkeypatch.setattr(collection, "get", refuse_attachment)

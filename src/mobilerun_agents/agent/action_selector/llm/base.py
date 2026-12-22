@@ -7,7 +7,7 @@ from typing import Any
 from uuid import uuid4
 
 from llama_index.core.base.llms.types import ChatMessage, ChatResponse, ImageBlock, TextBlock
-from mobilerun_core import AsyncDevice
+from mobilerun.core.operator.bindings import RunFacts
 
 from mobilerun_agents.agent.action_selector.base import ActionSelector
 from mobilerun_agents.agent.models.selection import ChatTurn, SelectedCall, Selection
@@ -59,7 +59,7 @@ class LLMSelector(ActionSelector):
     async def select(
         self,
         ctx: TurnContext[AgentState],
-        device: AsyncDevice,
+        facts: RunFacts,
         memory: PromptMemory[AgentState],
         registry: ToolRegistry,
     ) -> Selection:
@@ -81,7 +81,7 @@ class LLMSelector(ActionSelector):
             vision_screen,
             self._image_limits,
         )
-        screenshot_only = self.vision == "only" or not device.state_provider.tree_supported
+        screenshot_only = self.vision == "only" or not facts.tree_supported
         geometry = image.geometry
         if (
             vision_screen is None
@@ -102,7 +102,7 @@ class LLMSelector(ActionSelector):
         decision = config.decision
         system = render_prompt(
             config.system_prompt,
-            platform=device.info().platform,
+            platform=facts.platform,
             native_tools=self.supports_native_tool_calls,
             parallel_tools=config.parallel_tools,
             screenshot_only=screenshot_only,

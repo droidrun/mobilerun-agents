@@ -1,5 +1,4 @@
 import asyncio
-from contextlib import AsyncExitStack, asynccontextmanager
 from importlib import import_module
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
@@ -12,7 +11,7 @@ from mobilerun.cli.devices.base import device as device_cli
 from mobilerun.cli.devices.utils.connection import device as connection_cli
 from mobilerun.clients.local.login_store import LoginStore
 from mobilerun.models.results import ExecutionResult
-from mobilerun_core import DeviceDescriptor, HitlDenied
+from mobilerun_core import DeviceInfo, HitlDenied
 
 from mobilerun_agents import AgentOperator, PlanningOperator
 from mobilerun_agents.agent.action_selector import loader
@@ -29,20 +28,20 @@ def connection(monkeypatch):
     driver = FakeDriver()
     run_client = SimpleNamespace(driver=driver, list_devices=AsyncMock(), connect=AsyncMock())
 
-    @asynccontextmanager
-    async def opened(*, base_url, cloud, hitl_gate):
-        async with AsyncExitStack() as stack:
-
+    class Local:
+        def __init__(self, *, hitl_gate):
             async def connect(identifier, **options):
-                run_client.device = await stack.enter_async_context(
-                    fake_device(driver=driver, hitl_gate=hitl_gate)
-                )
+                run_client.device = fake_device(driver=driver, hitl_gate=hitl_gate)
                 return run_client.device
 
             run_client.connect.side_effect = connect
-            yield run_client
+            self.get = run_client.connect
 
-    monkeypatch.setattr(device_cli, "open_client", opened)
+    async def discover(**options):
+        return [entry.info() for entry in await run_client.list_devices()]
+
+    monkeypatch.setattr(connection_cli, "LocalDevices", Local)
+    monkeypatch.setattr(connection_cli, "discover_devices", discover)
     return run_client
 
 
@@ -77,7 +76,7 @@ def test_installed_operator_can_be_selected(monkeypatch, connection):
     result = CliRunner().invoke(run, ["goal", "serial", "--operator", "custom"])
     assert result.exit_code == 0, result.output
     loader.assert_called_once_with("custom")
-    factory.assert_called_once_with(extensions=())
+    factory.assert_called_once_with(extensions=None)
     plugin.do.assert_awaited_once_with(connection.device, "goal", max_steps=None)
 
 
@@ -207,9 +206,12 @@ def test_recording_override_is_forwarded_to_the_selected_operator(
 def test_agent_run_flags_independently_mask_tree_and_image(
     monkeypatch, connection, tmp_path, flags, screen_mask, recording_mask
 ):
+    import asyncio
     from io import BytesIO
 
-    from mobilerun.core.credentials import DictCredentials
+    from mobilerun_core.domains import DictCredentials
+
+    vault = asyncio.run(DictCredentials({"login": "vault-value"}).get("/login"))
     from PIL import Image
 
     from mobilerun_agents.agent.operators import consumers
@@ -240,7 +242,7 @@ def test_agent_run_flags_independently_mask_tree_and_image(
     monkeypatch.setattr(
         module,
         "AgentOperator",
-        lambda **kw: AgentOperator(extensions=[DictCredentials({"login": "vault-value"})], **kw),
+        lambda **kw: AgentOperator(extensions=[vault], **kw),
     )
 
     async def consume(config, workflow, folder, goal, output, max_steps, session, timeout, **_):
@@ -253,7 +255,7 @@ def test_agent_run_flags_independently_mask_tree_and_image(
             expected = (0, 0, 0) if screen_mask else (255, 255, 255)
             pixels = pixels.convert("RGB")
             assert pixels.getpixel((15, 25)) == pixels.getpixel((45, 25)) == expected
-        await session.device.tap(50, 50)
+        await connection.device.tap(50, 50)
         return ExecutionResult(success=True, device="fake")
 
     monkeypatch.setattr(consumers, "_consume", consume)
@@ -308,7 +310,7 @@ def test_goal_prompt_runs_after_device_picker_on_command_loop(monkeypatch, conne
 
     def entry(serial):
         return SimpleNamespace(
-            info=lambda: DeviceDescriptor(serial, "local-android-adb", "android", state="device")
+            info=lambda: DeviceInfo(serial, "local-android-adb", "android", state="device")
         )
 
     async def pick(label, choices):

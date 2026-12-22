@@ -1,7 +1,7 @@
 # Agent-assisted macro replay
 
 **Purpose:** Replay a macro using the base `MacroPlayer`. On a mismatch, an agent takes
-over on the same caller-owned core `AsyncDevice` to reach only that step's recorded after
+over on the same caller-owned core `Device` to reach only that step's recorded after
 screen. Replay checks the screen independently, then resumes at the next
 original step. Replay and the repair agent share any supplied step limit and
 deadline; a failed action that may have dispatched also uses a step.
@@ -33,7 +33,7 @@ when the repair selector is configured to offer them. Ordinary replay does not
 get that grant. Agent repair and output extraction cannot dispatch
 decorated extension tools, including aliases and nested calls: tools do not yet
 declare whether they can charge. The default model is not offered these tools.
-Supply explicit extensions for authored replay, not for the default repair model.
+Supply extensions for authored replay. A supplied repair agent keeps its native selection. For example, `agent=AgentOperator(extensions=[login], native_names={"tap"})` allows taps during repair while credential calls remain blocked.
 Assisted replay checks the entire file for credential and argument safety before
 dispatching any action, even when a subset is requested. Macros recorded with an
 older Mobilerun must be re-recorded; there is no conversion. Handoff refuses after

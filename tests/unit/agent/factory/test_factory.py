@@ -14,8 +14,9 @@ from llama_index.core.llms import ChatMessage
 from llama_index.llms.anthropic import Anthropic
 from llama_index.llms.openai.responses import OpenAIResponses
 from mobilerun.cli.app import cli
+from mobilerun.core.operator.bindings import NATIVE_NAMES
 from mobilerun.models.screen import ScreenView
-from mobilerun_core import AsyncMobilerun
+from mobilerun_core import LocalDevices
 from openai import RateLimitError
 
 from mobilerun_agents.agent.action_selector import LlamaIndexLLMSelector
@@ -23,7 +24,7 @@ from mobilerun_agents.agent.action_selector.llm.calls import achat
 from mobilerun_agents.agent.action_selector.llm.factory import build_llm, capabilities
 from mobilerun_agents.agent.action_selector.loader import default_setup
 from mobilerun_agents.agent.auth import store
-from mobilerun_agents.agent.tools.registry import ToolRegistry
+from mobilerun_agents.agent.operators.consumers import prepare_tools
 from mobilerun_agents.agent.workflows.core.snapshot import StepSnapshot
 from mobilerun_agents.config.loader import ConfigLoader
 from mobilerun_agents.config.user_config import (
@@ -338,7 +339,7 @@ def test_cli_reports_unknown_model_after_device_selection(stale_openai_metadata,
     async def connect(*args, **options):
         return fake_device()
 
-    monkeypatch.setattr(AsyncMobilerun, "connect", connect)
+    monkeypatch.setattr(LocalDevices, "get", connect)
     monkeypatch.setenv("OPENAI_API_KEY", "fake")
     ConfigLoader.save(
         MobileConfig(
@@ -457,7 +458,7 @@ async def test_native_registry_roundtrip(monkeypatch, provider, model, api):
         driver=FakeDriver(supported={"tap", "input_text", "swipe", "start_app", "press_button"})
     )
     async with device:
-        registry = ToolRegistry.from_tools(device, (), ToolsConfig())
+        registry = prepare_tools(device, (), ToolsConfig(), native_names=NATIVE_NAMES)
         turn = Turn(
             goal="open battery and check status",
             device=device,

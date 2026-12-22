@@ -4,11 +4,11 @@ import click
 from mobilerun.cli.base import menu, prompts
 from mobilerun.cli.devices.base.device import device_command
 from mobilerun.core.operator import load_operator
+from mobilerun.core.operator.bindings import Device
 from mobilerun.core.runs import recording_scope
 from mobilerun.errors import PluginAPIVersionError
 from mobilerun.errors.operator_plugins import OperatorPluginError
 from mobilerun.models.results import ExecutionResult
-from mobilerun_core import AsyncDevice
 from pydantic import BaseModel
 
 from mobilerun_agents.agent.action_selector.loader import build_setup
@@ -78,7 +78,7 @@ async def run(
     mask: bool,
     mask_recording: bool,
     vision: Vision | None,
-    device: AsyncDevice,
+    device: Device,
 ) -> None:
     """Run GOAL on a mobile device."""
     configure_cli_logging(debug=bool(click.get_current_context().find_root().params.get("debug")))
@@ -100,7 +100,7 @@ async def run(
                 if operator_name:
                     factory = load_operator(operator_name)
                     try:
-                        operator = factory(extensions=())
+                        operator = factory(extensions=None)
                     except TypeError as exc:
                         raise click.ClickException(
                             f"Operator '{operator_name}' could not be constructed: {exc}"

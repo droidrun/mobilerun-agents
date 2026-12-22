@@ -1,11 +1,11 @@
 """Bind the latest model projection to its live device observation."""
 
-from collections.abc import Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from uuid import UUID, uuid4
 
-from mobilerun.core.screen import ScreenProvider, ScreenSnapshot
+from mobilerun.core.operator.bindings import ObservationUnavailable
+from mobilerun.core.screen import ScreenSnapshot
 from mobilerun.models.context import ContextItem
-from mobilerun_core import UnsupportedOperation
 
 from .step import StepSnapshot
 
@@ -13,8 +13,8 @@ from .step import StepSnapshot
 class StepScreen:
     """Run-local binding between the latest prompt and its native evidence."""
 
-    def __init__(self, provider: ScreenProvider) -> None:
-        self._provider = provider
+    def __init__(self, observe: Callable[..., Awaitable[ScreenSnapshot]]) -> None:
+        self._observe = observe
         self._binding: UUID | None = None
         self._live: ScreenSnapshot | None = None
         self._image_attempted = False
@@ -22,7 +22,7 @@ class StepScreen:
     async def observe(
         self, *, screenshot: bool | None = None, device_context: Sequence[ContextItem] = ()
     ) -> StepSnapshot:
-        live = await self._provider.observe(screenshot=screenshot)
+        live = await self._observe(screenshot=screenshot)
         snapshot = StepSnapshot.from_screen(live, device_context=device_context)
         self._live = live
         self._binding = snapshot._binding = uuid4()
@@ -44,7 +44,7 @@ class StepScreen:
             return snapshot, live
         try:
             fresh = await self.observe(screenshot=True, device_context=snapshot.device_context)
-        except UnsupportedOperation:
+        except ObservationUnavailable:
             if live is not None and self.current(snapshot) is live:
                 self._image_attempted = True
             return snapshot, self.current(snapshot)

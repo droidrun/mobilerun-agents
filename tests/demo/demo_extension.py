@@ -4,7 +4,7 @@ import asyncio
 
 from mobilerun.core.extensions import Extension, function
 from mobilerun.models.results import ExecutionResult
-from mobilerun_core import AsyncMobilerun
+from mobilerun_core import LocalDevices
 from pydantic import BaseModel
 
 from mobilerun_agents import AgentOperator
@@ -25,13 +25,12 @@ class Bench(Extension):
 
 
 async def main() -> None:
-    async with AsyncMobilerun() as run:
-        device = await run.connect(DEVICE_ID, backend="local-android-adb")
+    async with await LocalDevices().get(DEVICE_ID, backend="local-android-adb") as device:
         bench = Bench()
         try:
-            result: ExecutionResult[BaseModel] = await AgentOperator(extensions=(bench,)).do(
-                device, GOAL
-            )
+            result: ExecutionResult[BaseModel] = await AgentOperator(
+                extensions=(bench,), native_names=()
+            ).do(device, GOAL)
             print(result.success, result.answer)
         finally:
             await bench.close()

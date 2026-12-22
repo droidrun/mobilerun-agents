@@ -7,7 +7,7 @@ import pytest
 from mobilerun.core.runs import ActionRecording
 from mobilerun.core.screen import ScreenOptions, ScreenProvider
 
-from mobilerun_agents.agent.tools.registry import ToolRegistry
+from mobilerun_agents.agent.operators.consumers import prepare_tools
 from mobilerun_agents.agent.workflows.core.snapshot import StepScreen
 from mobilerun_agents.config.user_config import ToolsConfig
 from tests.unit.device_fixtures import FakeDriver, device_turn, execute_tool, fake_device
@@ -41,9 +41,11 @@ async def pick(driver, label, normalized=False):
         return action == "device.tap_element"
 
     async with fake_device(driver=driver, hitl_gate=approve) as device:
-        screen = StepScreen(ScreenProvider(device, options=ScreenOptions(normalized=normalized)))
+        screen = StepScreen(
+            ScreenProvider(device, options=ScreenOptions(normalized=normalized)).observe
+        )
         snapshot = await screen.observe()
-        registry = ToolRegistry.from_tools(
+        registry = prepare_tools(
             device, (), ToolsConfig(), screen=screen, native_names={"tap_element"}
         )
         turn = device_turn(device, snapshot, registry)
@@ -106,9 +108,9 @@ def test_normalized_indexed_tap_records_native_pixels(tmp_path):
         async with fake_device(driver=driver, hitl_gate=approve) as device:
             opts = ScreenOptions(normalized=True)
             async with ActionRecording(device, runs_dir=tmp_path) as recorder:
-                screen = StepScreen(ScreenProvider(device, options=opts))
+                screen = StepScreen(ScreenProvider(device, options=opts).observe)
                 snapshot = await screen.observe()
-                registry = ToolRegistry.from_tools(
+                registry = prepare_tools(
                     device,
                     (),
                     ToolsConfig(),

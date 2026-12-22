@@ -4,7 +4,6 @@ from collections.abc import Sequence
 from typing import Unpack
 
 import click
-from mobilerun.core.extensions import Extension
 from mobilerun.macro.cli.replay import ReplayOptions, replay_options, run_replay
 
 from mobilerun_agents.agent.approval import IndexedTapApproval
@@ -49,7 +48,7 @@ def replay_handoff(
     provider: str | None,
     model: str | None,
     *,
-    extensions: Sequence[Extension] = (),
+    extensions: Sequence[object] | None = None,
     mask: bool = False,
     mask_recording: bool = False,
     **options: Unpack[ReplayOptions],

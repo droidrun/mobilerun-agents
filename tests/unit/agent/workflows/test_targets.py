@@ -1,9 +1,8 @@
 import pytest
-from mobilerun_core import Action
 
 from mobilerun_agents.agent.progress.guard import check
 from mobilerun_agents.agent.workflows.core.snapshot import StepSnapshot
-from mobilerun_agents.agent.workflows.core.state import ActionRecord, AgentState
+from mobilerun_agents.agent.workflows.core.state import Action, ActionRecord, AgentState
 from mobilerun_agents.agent.workflows.core.utils.targets.elements import element_at, element_label
 from mobilerun_agents.agent.workflows.core.utils.targets.labels import target
 from mobilerun_agents.config.user_config import AgentConfig

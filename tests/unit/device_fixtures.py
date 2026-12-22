@@ -8,7 +8,7 @@ from copy import deepcopy
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
-from mobilerun_core import AsyncDevice, Observation, StateProvider
+from mobilerun_core import DriverDevice, Observation, StateProvider
 
 if TYPE_CHECKING:
     from mobilerun_agents.agent.tools.registry import ToolRegistry
@@ -159,15 +159,15 @@ class ScriptedStateProvider(StateProvider):
 
 def fake_device(
     *, driver: object | None = None, platform: str = "android", **from_driver_options: Any
-) -> AsyncDevice:
+) -> DriverDevice:
     """Wrap a supplied driver or create a default one without accessing hardware."""
     from_driver_options.setdefault("platform_hint", platform)
-    return AsyncDevice.from_driver(
+    return DriverDevice.from_driver(
         FakeDriver(platform=platform) if driver is None else driver, **from_driver_options
     )
 
 
-def device_turn(device: AsyncDevice, snapshot: StepSnapshot, registry: ToolRegistry) -> Turn:
+def device_turn(device: DriverDevice, snapshot: StepSnapshot, registry: ToolRegistry) -> Turn:
     """Use the lane-provided projection and registry for an already configured device."""
     from tests.unit.agent.action_selector.fixtures import Turn
 

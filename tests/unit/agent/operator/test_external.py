@@ -1,3 +1,4 @@
+from copy import copy
 from importlib.metadata import EntryPoint
 
 import pytest
@@ -76,6 +77,7 @@ async def test_external_operator_passes_extensions_and_checks_once_per_invocatio
     install_plugin(Plugin)
     extension = Extension()
     operator = ExternalOperator("inventory", extensions=[extension])
+    copy(operator)
     assert not instances
     async with fake_device() as device:
         first = await operator.do(device, "Count items", output=Count, max_steps=4, timeout=2.5)
@@ -84,7 +86,7 @@ async def test_external_operator_passes_extensions_and_checks_once_per_invocatio
         [plugin] = instances
         assert first is second is plugin.result
         assert expectation.passed and expectation.reason == "found"
-        assert supplied[0] is operator.extensions is plugin.extensions
+        assert supplied[0] == operator.extensions == plugin.extensions
         assert plugin.extensions == (extension,)
         assert len(plugin.checks) == 3 and all(checked is device for checked in plugin.checks)
         assert all(call[0] is device for call in plugin.calls)
@@ -123,3 +125,90 @@ async def test_external_operator_uses_framework_entry_validation(install_plugin,
     async with fake_device() as device:
         with pytest.raises(OperatorPluginError, match=match):
             await ExternalOperator("inventory").do(device, "Count items")
+
+
+@pytest.mark.anyio
+async def test_external_operator_forwards_original_selection(install_plugin):
+    supplied = []
+
+    class Plugin(InventoryOperator):
+        def __init__(self, *, extensions):
+            supplied.append(extensions)
+            super().__init__(extensions=extensions)
+
+    install_plugin(Plugin)
+    async with fake_device() as device:
+        for selection in (None, [], ()):
+            await ExternalOperator("inventory", extensions=selection).do(device, "Count items")
+        assert supplied == [None, (), ()]
+
+        tap = device.tap
+        grants = [tap]
+        selected = ExternalOperator("inventory", extensions=grants)
+        grants.clear()
+        await copy(selected).do(device, "Tap")
+        assert supplied[-1] is selected.selection
+        [action] = supplied[-1]
+        assert action is tap
+
+
+@pytest.mark.anyio
+async def test_external_copy_binds_plugin_to_its_own_device(install_plugin):
+    from mobilerun_core.testing import FakeTasks
+
+    from tests.unit.device_fixtures import FakeDriver
+
+    class Plugin(InventoryOperator):
+        async def _execute(self, device, instruction, **kwargs):
+            [run] = self.tools()
+            await run.invoke({"task": instruction})
+            return self.result
+
+    install_plugin(Plugin)
+    tasks = FakeTasks()
+    original = ExternalOperator("inventory", extensions=[tasks.run])
+    async with (
+        fake_device(driver=FakeDriver(device_id="first")) as first,
+        fake_device(driver=FakeDriver(device_id="second")) as second,
+    ):
+        first.cloud_resolvable = second.cloud_resolvable = True
+        await original.do(first, "one")
+        await copy(original).do(second, "two")
+        await original.do(first, "three")
+    assert tasks.calls == [
+        {"device_id": "first", "task": "one"},
+        {"device_id": "second", "task": "two"},
+        {"device_id": "first", "task": "three"},
+    ]
+
+
+@pytest.mark.anyio
+async def test_external_operator_snapshots_mixed_grants_before_dispatch(install_plugin):
+    import httpx
+    from mobilerun_sdk import AsyncMobilerun
+    from mobilerun_sdk.sdk import AsyncPhoneNumberManager
+
+    instances = []
+
+    class Plugin(InventoryOperator):
+        def __init__(self, *, extensions):
+            super().__init__(extensions=extensions)
+            instances.append(self)
+
+    install_plugin(Plugin)
+    async with (
+        AsyncMobilerun(
+            api_key="offline",
+            http_client=httpx.AsyncClient(transport=httpx.MockTransport(lambda _: pytest.fail())),
+        ) as client,
+        fake_device() as device,
+    ):
+        number = AsyncPhoneNumberManager(client).from_id("selected")
+        operator = ExternalOperator("inventory", extensions=[Extension(name="bench"), number])
+        number.id = "unselected"
+        await copy(operator).do(device, "Count copy")
+        await operator.do(device, "Count items")
+        [plugin] = instances
+        assert [extension.name for extension in plugin.extensions] == ["bench", "extensions"]
+        messages = next(tool for tool in plugin.tools() if tool.name == "phone_number_messages")
+        assert messages.input_schema["properties"]["id"]["const"] == "selected"

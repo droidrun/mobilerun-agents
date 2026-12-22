@@ -2,7 +2,7 @@ import asyncio
 from dataclasses import replace
 
 import pytest
-from mobilerun_core import AsyncDevice, AsyncMobilerun, HitlDenied, Secret, UnsupportedOperation
+from mobilerun_core import Device, HitlDenied, LocalDevices, Secret, UnsupportedOperation
 
 
 def test_driver_routes_calls_without_retaining_input() -> None:
@@ -98,19 +98,19 @@ def test_cli_guard_blocks_attachment_and_can_be_overridden(monkeypatch: pytest.M
     from tests.unit.device_fixtures import fake_device
 
     async def run() -> None:
-        async with AsyncMobilerun() as owner:
-            assert await owner.list_devices(scope="all") == []
+        for owner in (LocalDevices(),):
+            assert [item async for item in owner.list()] == []
             with pytest.raises(AssertionError, match="unpatched device attachment"):
-                await owner.connect("fixture")
+                await owner.get("fixture")
             with pytest.raises(AssertionError, match="unpatched device attachment"):
-                await owner.local.ensure_portal_ready("fixture", client_version="test")
+                await owner.get("fixture", backend="local-android-adb")
 
-            async def connect(self: AsyncMobilerun, device_id: str) -> AsyncDevice:
+            async def connect(self: LocalDevices, device_id: str) -> Device:
                 assert device_id == "fixture"
                 return fake_device()
 
-            monkeypatch.setattr(AsyncMobilerun, "connect", connect)
-            async with await owner.connect("fixture") as device:
+            monkeypatch.setattr(LocalDevices, "get", connect)
+            async with await owner.get("fixture") as device:
                 assert device.supports("tap")
 
     asyncio.run(run())

@@ -4,14 +4,18 @@ import asyncio
 import json
 import runpy
 import socket
+from contextlib import AsyncExitStack, nullcontext
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 
+import httpx
 import pytest
 from llama_index.core.base.llms.types import ImageBlock, ToolCallBlock
 from llama_index.core.llms import ChatMessage, ChatResponse, MockLLM
-from mobilerun.core.extensions import Extension, function
-from mobilerun_core import AsyncMobilerun
+from mobilerun_core import PhoneNumbers
+from mobilerun_core.domains.cloud import CloudClient
+from mobilerun_core.testing import FakeMailbox
 from pydantic import PrivateAttr
 
 from mobilerun_agents.agent.action_selector.decision_model.base import Decision
@@ -80,12 +84,12 @@ def test_edit_block_is_preserved(demo):
         "CREDENTIAL_PACKAGE": "com.android.chrome",
         "CREDENTIAL_PASSWORD": "test-password-123",
         "CREDENTIAL_GOAL": (
-            "Open Chrome, tap the search bar, then use the vault's type-secret tool to type the password "
+            "Open Chrome, tap the search bar, then use credential_type_field to type the password "
             "of the saved credential {name} into it. Don't press enter. Report whether the field is filled."
         ),
         "PHONE_NUMBER_ID": None,
         "PHONE_NUMBER_GOAL": (
-            "Read the attached phone number and use sms.messages to check the latest inbound SMS "
+            "Use phone_number_messages to check the latest inbound SMS "
             "for a verification code. Report whether you found a code, not the code itself."
         ),
     }
@@ -100,7 +104,7 @@ def test_unknown_run_errors_before_connecting(demo, monkeypatch):
     def unexpected(**kwargs):
         pytest.fail("opened a device for an unknown example")
 
-    monkeypatch.setitem(demo, "AsyncMobilerun", unexpected)
+    monkeypatch.setitem(demo, "Devices", unexpected)
     monkeypatch.setitem(demo, "RUN", ["llm", "typo"])
     with pytest.raises(ValueError, match="Unknown RUN.*typo.*llm"):
         asyncio.run(demo["main"]())
@@ -111,6 +115,7 @@ class DemoDriver(FakeDriver):
         super().__init__(
             supported={
                 "press_button",
+                "start_app",
                 "stop_app",
                 "tap",
                 "input_text",
@@ -155,12 +160,15 @@ class Replies(MockLLM):
         elif "Failure reason: abstained" in prompt and "set_plan" in names:
             args = {"success": False, "message": "No reliable action"}
         elif not self._calls:
-            vault_tools = sorted(name for name in names if name.startswith("vault__type_secret_"))
+
             for name, arguments in (
                 ("note", {"text": "80%"}),
-                *((name, {}) for name in vault_tools),
-                ("sms__messages", {}),
-                ("email__wait_for_code", {"timeout": 1}),
+                (
+                    "credential_type_field",
+                    {"id": "com.android.chrome/demo-login", "field": "password"},
+                ),
+                ("phone_number_messages", {"id": "fake-number"}),
+                ("mailbox_wait_for_otp", {"id": "fake-mailbox", "timeout": 1}),
                 ("key", {"name_or_code": "back"}),
             ):
                 if name in names:
@@ -168,9 +176,9 @@ class Replies(MockLLM):
                     break
         if tool == "complete" and "charging" in prompt:
             args["output"] = {"level": 80, "charging": False}
-        if tool == "complete" and "email__wait_for_code" in names:
+        if tool == "complete" and "mailbox_wait_for_otp" in names:
             args.update(message="314159", output={"found": True})
-        if tool == "complete" and "sms__messages" in names:
+        if tool == "complete" and "phone_number_messages" in names:
             args.update(message="synthetic private SMS body", output={"found": False})
         self._calls.append(tool)
         return ChatResponse(
@@ -191,67 +199,13 @@ class Replies(MockLLM):
         return chunks()
 
 
-class FakeSMS(Extension):
-    default_name = "sms"
-    id = "fake-number"
-    phone_number = None
-    device_id = None
-
-    def __init__(self, expected_device):
-        super().__init__()
-        self.expected_device = expected_device
-        self.events = []
-
-    async def __aenter__(self):
-        return self
-
-    async def __aexit__(self, *exc):
-        self.events.append("close")
-        self.device_id = None
-        await self.close()
-
-    async def attach(self, device, *, replace=False):
-        assert device is self.expected_device and not replace
-        self.device_id = device.device_id
-        self.events.append("attach")
-
-    @function
-    async def messages(self) -> list[str]:
-        """Read synthetic messages."""
-        assert self.device_id is not None
-        self.events.append("messages")
-        return []
-
-    async def send(self, to, text):
-        pytest.fail("demo sent a text")
-
-    async def wait_for_code(self, **kwargs):
-        pytest.fail("SMS demo must read message history")
-
-
-class FakeMail(Extension):
-    default_name = "email"
-    address = "fixture@example.test"
-
-    async def __aenter__(self):
-        return self
-
-    async def __aexit__(self, *exc):
-        await self.close()
-
-    @function
-    async def wait_for_code(self, timeout: float = 60) -> str:
-        """Read a synthetic verification code."""
-        return "314159"
-
-
 @pytest.mark.parametrize("name", CASES)
 def test_catalog_runs_with_fakes(
     demo, monkeypatch, tmp_path, capsys, name, isolate_device_discovery
 ):
     driver = DemoDriver(expected_text=demo["CREDENTIAL_PASSWORD"])
     phone, history, decisions = fake_device(driver=driver), [], []
-    number = FakeSMS(phone)
+    requests = []
     config = MobileConfig()
     config.tracing.enabled = config.agent.streaming = False
     verification = name in {"phone_number", "mailbox"}
@@ -286,27 +240,70 @@ def test_catalog_runs_with_fakes(
                 message="Jev finished",
             )
 
-    def existing_number(resource_id):
-        assert resource_id == "fake-number"
-        return number
+    def respond(request):
+        requests.append((request.method, request.url.path, dict(request.url.params)))
+        if request.method != "GET":
+            pytest.fail("The demo must only read an existing number")
+        if request.url.path == "/v1/numbers/phones/fake-number":
+            return httpx.Response(
+                200,
+                json={
+                    "data": {
+                        "id": "fake-number",
+                        "state": "active",
+                        "phoneNumber": "+12025550123",
+                        "actions": {"bindDevice": False, "cancel": False, "send": True},
+                        "cancelAtPeriodEnd": False,
+                        "cancellable": False,
+                        "canSend": True,
+                        "lineCapabilities": {"sms": {"inbound": True, "outbound": True}},
+                    }
+                },
+            )
+        if request.url.path == "/v1/numbers/phones/fake-number/messages":
+            return httpx.Response(
+                200,
+                json={
+                    "items": [
+                        {
+                            "id": "msg",
+                            "kind": "message",
+                            "direction": "inbound",
+                            "status": "received",
+                            "body": "synthetic private SMS body",
+                            "createdAt": "2026-01-01T00:00:00Z",
+                            "occurredAt": "2026-01-01T00:00:00Z",
+                        }
+                    ],
+                    "pagination": {
+                        "page": 1,
+                        "pages": 1,
+                        "pageSize": 10,
+                        "hasNext": False,
+                        "hasPrev": False,
+                        "total": 1,
+                    },
+                },
+            )
+        pytest.fail("Unexpected cloud request")
 
-    def existing_mailbox(resource_id):
+    async def existing_mailbox(resource_id):
         assert resource_id == "fake-mailbox"
-        return FakeMail()
+        return FakeMailbox(codes=["314159"])
 
-    async def connect(owner, device_id, *, backend):
-        assert device_id == demo["DEVICE"] and backend == "cloud"
+    async def connect(device_id):
+        assert device_id == demo["DEVICE"]
         return phone
 
     info = replace(phone.info(), backend="cloud")
-    monkeypatch.setattr(AsyncMobilerun, "connect", connect)
+
     monkeypatch.setattr(phone, "info", lambda: info)
 
     for key, value in {
         "build_llm": build_llm,
         "TypeSafeDecisionModel": Jev,
-        "CloudPhoneNumber": existing_number,
-        "CloudMailbox": existing_mailbox,
+        "Devices": lambda: nullcontext(SimpleNamespace(get=connect)),
+        "Mailboxes": lambda: nullcontext(SimpleNamespace(get=existing_mailbox)),
         "PHONE_NUMBER_ID": "fake-number",
         "MAILBOX_ID": "fake-mailbox",
         "RUN": ["llm", name] if name == "macro" else [name],
@@ -329,7 +326,15 @@ def test_catalog_runs_with_fakes(
     with ConfigLoader.override(config):
 
         async def run():
-            async with phone:
+            async with phone, AsyncExitStack() as stack:
+                if name == "phone_number":
+                    client = CloudClient(
+                        api_key="offline",
+                        base_url="https://example.test/v1",
+                        http_client=httpx.AsyncClient(transport=httpx.MockTransport(respond)),
+                    )
+                    await stack.enter_async_context(client)
+                    monkeypatch.setitem(demo, "PhoneNumbers", lambda: PhoneNumbers(client=client))
                 await demo["main"]()
 
         asyncio.run(run())
@@ -337,7 +342,8 @@ def test_catalog_runs_with_fakes(
     captured = capsys.readouterr()
     out = captured.out
     assert f"=== {name} ===" in out and CASES[name] in out
-    assert number.events == (["attach", "messages", "close"] if name == "phone_number" else [])
+    if name != "phone_number":
+        assert not requests
     assert demo["CREDENTIAL_PASSWORD"] not in out and "314159" not in out
     if verification:
         assert out.strip().splitlines() == [f"=== {name} ===", CASES[name]]
@@ -358,9 +364,23 @@ def test_catalog_runs_with_fakes(
     if name == "macro":
         assert driver.calls.count(("press_button", ("back",), {})) == 2
     if name == "vault_login":
+        from mobilerun.core.operator.bindings import NATIVE_NAMES
+
+        assert history and all(
+            set(names).intersection(NATIVE_NAMES) == {"start_app", "tap_element"}
+            for _, names, _ in history
+        )
         assert [args for verb, args, _ in driver.calls if verb == "input_text"] == [("[redacted]",)]
     if name == "phone_number":
-        assert all("sms__messages" in names and "sms__send" not in names for _, names, _ in history)
+        assert requests == [
+            ("GET", "/v1/numbers/phones/fake-number", {}),
+            ("GET", "/v1/numbers/phones/fake-number/messages", {"direction": "inbound"}),
+        ]
+        assert "synthetic private SMS body" in history[-1][0]
+        assert all(
+            names == {"phone_number_messages", "phone_number_wait_for_code", "complete"}
+            for _, names, _ in history
+        )
     if name in {"compare_models", "compare_setups"}:
         assert out.count("\tTrue\t") == (2 if name == "compare_models" else 4)
     if name == "custom_tool":

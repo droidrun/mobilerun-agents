@@ -9,9 +9,10 @@ import pytest
 from llama_index.core.base.llms.types import ChatMessage, ChatResponse, ImageBlock
 from llama_index.core.memory import Memory
 from mobilerun.core.extensions import Extension, function
+from mobilerun.core.operator.bindings import NATIVE_NAMES
 from mobilerun.core.runs import ActionRecording, recording_scope
 from mobilerun.core.screen import ScreenProvider
-from mobilerun_core import AsyncDevice, NoFocusedInput
+from mobilerun_core import Device, NoFocusedInput
 from PIL import Image
 from pydantic import BaseModel, field_validator
 
@@ -98,8 +99,8 @@ async def run(
     **settings,
 ):
     from mobilerun_agents.agent.memory.memory import RunMemory
+    from mobilerun_agents.agent.operators.consumers import prepare_tools
     from mobilerun_agents.agent.tools.declarations.decorator import tool
-    from mobilerun_agents.agent.tools.registry import ToolRegistry
     from mobilerun_agents.agent.workflows.agent import AgentWorkflow
     from mobilerun_agents.agent.workflows.core.snapshot import StepScreen
     from mobilerun_agents.agent.workflows.resources import RunSession, run_resources
@@ -120,13 +121,13 @@ async def run(
         return text
 
     @tool
-    async def write_sensitive(text: str, phone: AsyncDevice) -> str:
+    async def write_sensitive(text: str, phone: Device) -> str:
         """Write a sensitive value."""
         await phone.type(text)
         return text
 
     @tool
-    async def tap_twice(phone: AsyncDevice) -> None:
+    async def tap_twice(phone: Device) -> None:
         """Tap two different points."""
         await phone.tap(3, 4)
         await asyncio.create_task(phone.tap(5, 6))
@@ -142,16 +143,19 @@ async def run(
                 )
             stack.enter_context(recording_scope(enabled=not veto))
 
-            screen = StepScreen(ScreenProvider(device))
-            registry = ToolRegistry.from_tools(
+            screen = StepScreen(ScreenProvider(device).observe)
+            registry = prepare_tools(
                 device,
                 [write, write_sensitive, tap_twice],
                 ToolsConfig(),
                 settings.get("output"),
                 extensions=extensions,
                 screen=screen,
+                native_names=NATIVE_NAMES,
             )
-            session = RunSession(device, screen, registry, rec)
+            session = RunSession(
+                registry.facts, screen, registry, rec.collect_steps if rec else None
+            )
             workflow = AgentWorkflow(
                 selector, resource_manager=await run_resources(session, memory), **settings
             )
@@ -176,11 +180,11 @@ def test_observe_settles_after_action_without_charging_a_step(tmp_path, monkeypa
         self.ui_tree["phone_state"]["packageName"] = next(packages)
         return await FakeDriver.get_ui_tree(self, **options)
 
-    async def wait(self, seconds):
+    async def wait(seconds):
         calls.append(("wait", seconds))
 
     monkeypatch.setattr(Phone, "get_ui_tree", refresh)
-    monkeypatch.setattr(AsyncDevice, "wait", wait)
+    monkeypatch.setattr("mobilerun_agents.agent.workflows.agent.sleep", wait)
     config = AgentConfig() if delay is None else AgentConfig(settle_delay=delay)
     result, state, events, phone, _ = asyncio.run(
         run(
@@ -974,8 +978,8 @@ def test_decision_selector_captures_tree_and_reports_change_as_live_context(tmp_
 @pytest.mark.anyio
 async def test_reused_workflow_passes_the_current_registry():
     from mobilerun_agents.agent.action_selector.base import ActionSelector
+    from mobilerun_agents.agent.operators.consumers import prepare_tools
     from mobilerun_agents.agent.tools.declarations.decorator import tool
-    from mobilerun_agents.agent.tools.registry import ToolRegistry
     from mobilerun_agents.agent.workflows.agent import AgentWorkflow
     from mobilerun_agents.agent.workflows.core.snapshot import StepScreen
     from mobilerun_agents.agent.workflows.resources import RunSession, run_resources
@@ -1000,10 +1004,12 @@ async def test_reused_workflow_passes_the_current_registry():
 
     async def resources(member):
 
-        screen = StepScreen(ScreenProvider(phone))
-        registry = ToolRegistry.from_tools(phone, [member], ToolsConfig(), screen=screen)
+        screen = StepScreen(ScreenProvider(phone).observe)
+        registry = prepare_tools(
+            phone, [member], ToolsConfig(), screen=screen, native_names=NATIVE_NAMES
+        )
         return await run_resources(
-            RunSession(phone, screen, registry, None), Memory.from_defaults()
+            RunSession(registry.facts, screen, registry, None), Memory.from_defaults()
         )
 
     manager = await resources(first)

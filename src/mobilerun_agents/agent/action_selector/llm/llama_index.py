@@ -9,9 +9,9 @@ from llama_index.core.llms.llm import LLM
 from llama_index.llms.google_genai import GoogleGenAI
 from llama_index.llms.ollama import Ollama
 from llama_index.llms.openai_like import OpenAILike, OpenAILikeResponses
-from mobilerun_core import Action
 
 from mobilerun_agents.agent.action_selector.llm.base import LLMSelector
+from mobilerun_agents.agent.workflows.core.state import Action
 from mobilerun_agents.config.user_config import AgentConfig, Vision
 
 from .calls import achat

@@ -3,17 +3,18 @@ import json
 from types import SimpleNamespace
 
 import pytest
-from mobilerun.core.credentials import DictCredentials
+from mobilerun.core.operator.recording import recording_session
 from mobilerun.core.runs import ActionRecording, ScreenRecording, recording_scope
 from mobilerun.errors.operators import ExtensionBindError
 from mobilerun.errors.tools import ToolInvocationError
 from mobilerun.models.results import ExecutionResult
 from mobilerun_core import ActionHooksAlreadyInstalledError
+from mobilerun_core.domains import DictCredentials
 from workflows import Workflow, step
 from workflows.events import StartEvent, StopEvent
 
 from mobilerun_agents.agent.operators.consumers import execute_workflow
-from mobilerun_agents.agent.operators.recording import RecordingOperator, recording_session
+from mobilerun_agents.agent.operators.recording import RecordingOperator
 from mobilerun_agents.agent.workflows.resources import SessionResource
 from mobilerun_agents.config.loader import ConfigLoader
 from mobilerun_agents.config.user_config import MobileConfig
@@ -37,7 +38,7 @@ async def test_workflow_masks_credentials_and_password_fields(monkeypatch):
         }
     )
     phone = fake_device(driver=driver)
-    vault = DictCredentials({"login": "secret-value"}, device=phone)
+    vault = await DictCredentials({"login": "secret-value"}).get("/login")
     config = MobileConfig()
 
     async def consume(config, workflow, folder, goal, output, max_steps, session, timeout, **_):
@@ -60,7 +61,7 @@ async def test_workflow_masks_credentials_and_password_fields(monkeypatch):
         None,
         lambda: RunMemory.for_executor(config, "android"),
         record=False,
-        extensions=[vault],
+        resources=[vault],
         mask_screens=True,
     )
 
@@ -95,7 +96,7 @@ async def test_full_evidence_has_independent_masking(
         }
     )
     phone = fake_device(driver=driver)
-    vault = DictCredentials({"login": "secret-value"}, device=phone)
+    vault = await DictCredentials({"login": "secret-value"}).get("/login")
     config = MobileConfig()
 
     async def consume(config, workflow, folder, goal, output, max_steps, session, timeout, **_):
@@ -124,7 +125,7 @@ async def test_full_evidence_has_independent_masking(
         lambda: RunMemory.for_executor(config, "android"),
         record=True,
         full_evidence=True,
-        extensions=[vault],
+        resources=[vault],
         **({"mask_screens": True} if mask_screens else {}),
         **({"mask_recordings": True} if mask_recordings else {}),
     )
@@ -211,25 +212,30 @@ async def test_borrowed_unmasked_recorder_omits_agent_thought(tmp_path):
 @pytest.mark.anyio
 async def test_direct_vault_failure_is_a_tool_invocation_error():
     phone = fake_device()
-    vault = DictCredentials({}, device=phone)
-    with pytest.raises(ToolInvocationError, match="vault.type_secret"):
-        await vault.type_secret("missing")
+    from mobilerun.core.operator import Operator
+
+    vault = await DictCredentials({"login": "fixture"}).get("/login")
+    owner = Operator(extensions=[vault])
+    owner.preflight(phone)
+    with pytest.raises(ToolInvocationError):
+        await owner.tools()[0].invoke({"id": vault.id, "field": "missing"})
 
 
 @pytest.mark.anyio
 async def test_recording_operator_rejects_vault_bound_to_another_device():
     driver = FakeDriver()
     async with fake_device(driver=driver) as phone_a, fake_device() as phone_b:
-        vault = DictCredentials({"login": "synthetic-value"}, device=phone_a)
+        vault = await DictCredentials({"login": "synthetic-value"}).get("/login")
         executions = []
 
         class VaultOperator(RecordingOperator):
             async def _execute(self, device, instruction, **kwargs):
                 executions.append(device)
-                await vault.type_secret("login")
+                pytest.fail("Unexpected dispatch")
                 return ExecutionResult(success=True, device=device.device_id)
 
         operator = VaultOperator(extensions=[vault])
+        operator.preflight(phone_a)
         with pytest.raises(ExtensionBindError, match="bound to a different device"):
             await operator.do(phone_b, "Enter a saved credential")
 
@@ -305,15 +311,13 @@ async def test_explicit_borrowing_preserves_hooks_and_respects_parent_scope(tmp_
 @pytest.mark.anyio
 async def test_borrowed_recorder_requires_operator_vault_extension(tmp_path):
     phone = fake_device()
-    vault = DictCredentials({"login": "synthetic-value"}, device=phone)
+    vault = await DictCredentials({"login": "synthetic-value"}).get("/login")
     config = SimpleNamespace(recording=SimpleNamespace(enabled=True))
-    async with ActionRecording(phone, runs_dir=tmp_path) as recorder:
-        with pytest.raises(ValueError, match="vault"):
-            async with recording_session(
-                phone, True, config, recorder=recorder, extensions=[vault]
-            ):
+    async with ScreenRecording(phone, runs_dir=tmp_path) as recorder:
+        with pytest.raises(ValueError, match="credential"):
+            async with recording_session(phone, True, config, recorder=recorder, resources=[vault]):
                 pytest.fail("Borrowed a recorder without the vault")
-        assert vault.recorder is None
+        assert recorder.step_index == 0
 
 
 @pytest.mark.anyio
@@ -378,8 +382,8 @@ async def test_workflow_interruption_preserves_rows_and_respects_recorder_owners
     class BlockingWorkflow(Workflow):
         @step
         async def start(self, ev: StartEvent, session: SessionResource) -> StopEvent:
-            assert session.device is phone
-            await session.device.tap(10, 20)
+            assert session.facts.device_id == phone.info().id
+            await phone.tap(10, 20)
             started.set()
             await asyncio.Future()
             return StopEvent()
@@ -439,3 +443,57 @@ def test_loader_does_not_reapply_env_to_context_override(monkeypatch, tmp_path, 
     with ConfigLoader.override(resolved):
         assert ConfigLoader.load() is resolved
         assert ConfigLoader.load(str(path)).recording.enabled is not resolved.recording.enabled
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("bound", [False, True])
+async def test_borrowed_screen_requires_only_masking_resources(tmp_path, bound):
+    from mobilerun_core.testing import FakeMailbox
+
+    from mobilerun_agents import AgentOperator, Selection
+    from mobilerun_agents.agent.models.selection import SelectedCall
+
+    mailbox = FakeMailbox()
+    credential = await DictCredentials({"login": "fixture-marker"}).get("/login")
+    driver = FakeDriver()
+    driver.ui_tree["a11y_tree"][0]["text"] = "fixture-marker"
+
+    class Finish:
+        async def select(self, ctx, facts, memory, registry):
+            state = await ctx.store.get_state()
+            assert "fixture-marker" not in state.current.ui.formatted_text
+            assert "***" in state.current.ui.formatted_text
+            assert "mailbox_wait_for_otp" in registry.by_name
+            assert ("mailbox_messages" in registry.by_name) is not bound
+            assert "tap" not in registry.by_name
+            return Selection(
+                calls=[
+                    SelectedCall(
+                        tool_id="finish",
+                        tool_name="complete",
+                        tool_kwargs={"success": True, "message": "ok"},
+                    )
+                ]
+            )
+
+    operator = AgentOperator(
+        Finish(),
+        extensions=[credential, mailbox.wait_for_otp if bound else mailbox],
+        mask_screens=True,
+    )
+    async with fake_device(driver=driver) as phone:
+        async with ScreenRecording(
+            phone,
+            runs_dir=tmp_path,
+            resources=[credential],
+            extensions=operator.extensions,
+            mask=True,
+        ) as recorder:
+            assert (await operator.do(phone, "finish", recorder=recorder)).success
+            assert recorder.resources == (credential,)
+        async with ScreenRecording(
+            phone, runs_dir=tmp_path, resources=[mailbox], extensions=operator.extensions, mask=True
+        ) as uncovered:
+            with pytest.raises(ValueError, match="credential resources"):
+                await operator.do(phone, "finish", recorder=uncovered)
+            assert uncovered.step_index == 0

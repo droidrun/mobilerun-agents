@@ -5,7 +5,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any, get_origin, get_type_hints
 
-from mobilerun_core import AsyncDevice
+from mobilerun.core.operator.bindings import Device, requires_device
 from pydantic import BaseModel
 from workflows import Context
 
@@ -22,7 +22,9 @@ class Tool:
     arguments: type[BaseModel]
     injected: dict[str, str]
 
-    async def invoke(self, ctx: RunContext, device: AsyncDevice, arguments: BaseModel) -> object:
+    async def invoke(self, ctx: RunContext, device: Device | None, arguments: BaseModel) -> object:
+        if device is None and "device" in self.injected.values():
+            raise TypeError("This tool requires a device")
         resources = {"context": ctx, "device": device}
         return await self.function(
             **dict(arguments), **{name: resources[kind] for name, kind in self.injected.items()}
@@ -41,7 +43,7 @@ class Tool:
             annotation = hints[p.name]
             if annotation is Context or get_origin(annotation) is Context:
                 injected[p.name] = "context"
-            elif annotation is AsyncDevice:
+            elif requires_device(annotation):
                 injected[p.name] = "device"
             else:
                 fields[p.name] = (annotation, ... if p.default is p.empty else p.default)

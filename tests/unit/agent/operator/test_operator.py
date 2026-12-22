@@ -4,16 +4,17 @@ import logging
 from datetime import date
 from enum import Enum
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
-from mobilerun.core.credentials import DictCredentials
-from mobilerun.core.extensions import Extension, compile_tools, function
+from mobilerun.core.extensions import Extension, function
 from mobilerun.core.runs import ActionRecording, ScreenRecording, recording_scope
 from mobilerun.macro import load_macro
 from mobilerun.macro.settings import get_macro_settings
 from mobilerun.models.context import ContextItem
 from mobilerun.models.results import ExecutionResult
-from mobilerun_core import AsyncDevice
+from mobilerun_core import Device
+from mobilerun_core.domains import DictCredentials
 from pydantic import (
     BaseModel,
     ConfigDict,
@@ -27,6 +28,7 @@ from workflows.events import StartEvent, StopEvent
 
 from mobilerun_agents import (
     AgentOperator,
+    MacroAgentOperator,
     PlanningOperator,
     Selection,
     tool,
@@ -84,13 +86,22 @@ async def test_python_operators_honor_config_mask_settings(monkeypatch, planning
         captured.append(kwargs)
         return ExecutionResult(success=True, device="fake")
 
+    credential = await DictCredentials({"login": "fixture-marker"}).get("/login")
+    vault = DictCredentials({"extra": "screen-only"})
     module = planning_module if planning else agent
     monkeypatch.setattr(module, "execute_workflow", execute)
     with ConfigLoader.override(config):
         instance = (
-            PlanningOperator(ScriptPlanner(), Script()) if planning else AgentOperator(Script())
+            PlanningOperator(ScriptPlanner(), Script(), extensions=[credential])
+            if planning
+            else AgentOperator(Script(), extensions=[credential])
         )
-        await instance.do(fake_device(), "goal")
+        masked = instance.with_masking(screen_extensions=[vault])
+        await masked.do(fake_device(), "goal")
+    granted, screen_only = captured[0]["resources"]
+    assert granted is credential
+    assert screen_only is vault
+    assert masked.resources == instance.resources == (credential,)
     assert captured[0]["mask_screens"] is True
     assert captured[0]["mask_recordings"] is True
 
@@ -103,10 +114,10 @@ def test_with_masking_returns_independent_handoff_copy(planning):
         screen_extensions=[vault], mask_screens=True, mask_recordings=True
     )
     assert masked is not instance
-    assert masked._screen_extensions == (vault,)
+    assert masked._screen_resources == (vault,)
     assert masked._mask_screens and masked._mask_recordings
     assert (
-        not instance._screen_extensions
+        not instance._screen_resources
         and not instance._mask_screens
         and not instance._mask_recordings
     )
@@ -323,6 +334,72 @@ async def test_stock_operator_keeps_extension_tool_order_and_exclusions(config, 
             result = await operator.do(phone, "Read the status", max_steps=5)
     assert result.success
     assert compiled == dispatched == [service]
+
+
+@pytest.mark.anyio
+async def test_local_tasks_run_installed_agent_with_only_the_selected_action(config):
+    from mobilerun import Tasks
+    from mobilerun.core.operator import load_operator
+
+    class Probe(Script):
+        async def select(self, ctx, facts, memory, registry):
+            assert set(registry.by_name) == {"tap", "complete"}
+            return await super().select(ctx, facts, memory, registry)
+
+    selector = Probe(
+        ("tap", {"x": 1, "y": 2}),
+        ("complete", {"success": True, "message": "Tapped once"}),
+    )
+    plugin = load_operator("agent")
+    assert plugin is AgentOperator
+    driver = FakeDriver()
+    with ConfigLoader.override(config):
+        async with fake_device(driver=driver) as phone:
+            operator = plugin(selector=selector, extensions=[phone.tap], record=False)
+            tasks = Tasks(device=phone, operator=operator)
+            started = await tasks.run(task="Tap once")
+            status = await started.wait()
+
+    assert status.status == "completed" and status.succeeded
+    assert status.message == "Tapped once" and status.steps == 2
+    assert [args for name, args, _ in driver.calls if name == "tap"] == [(1, 2)]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("reason", ["cancelled", "execution_timeout", "agent_failed"])
+async def test_local_tasks_report_unsuccessful_agent_runs(config, reason):
+    from mobilerun import Tasks
+    from mobilerun_core.domains import wait_or_stop
+
+    selecting = asyncio.Event()
+
+    class Probe(Script):
+        async def select(self, ctx, facts, memory, registry):
+            if reason == "cancelled":
+                selecting.set()
+                await asyncio.Future()
+            return await super().select(ctx, facts, memory, registry)
+
+    selector = Probe(("complete", {"success": False, "message": "Blocked"}))
+    with ConfigLoader.override(config):
+        async with fake_device() as phone:
+            operator = AgentOperator(selector, extensions=[phone.tap], record=False)
+            tasks = Tasks(device=phone, operator=operator)
+            started = await tasks.run(
+                task="Tap once", execution_timeout=0 if reason == "execution_timeout" else None
+            )
+            if reason == "cancelled":
+                await asyncio.wait_for(selecting.wait(), 5)
+                assert (await started.stop()).cancelled
+            status = await wait_or_stop(started, timeout=5)
+
+    assert status.terminal and not status.succeeded
+    if reason == "cancelled":
+        assert status.status == "cancelled"
+    else:
+        assert status.status == "failed" and status.failure_code == reason
+    if reason == "agent_failed":
+        assert status.message == "Blocked" and status.steps == 1
 
 
 @pytest.mark.anyio
@@ -656,7 +733,7 @@ async def test_sensitive_tool_payload_is_in_action_evidence(config, caplog, monk
     monkeypatch.setattr(consumers.ConsoleLog, "event", capture_event)
 
     @tool
-    async def record_sensitive(text: str, phone: AsyncDevice) -> str:
+    async def record_sensitive(text: str, phone: Device) -> str:
         """Receive a sensitive fixture value."""
         captured.append(text)
         await phone.type(text)
@@ -771,7 +848,9 @@ async def test_message_reads_use_ordinary_agent_evidence(config, caplog, kind, a
     caplog.set_level("DEBUG", logger="mobilerun_agents.agent.logs.console")
     model = Model(vision="off")
     with ConfigLoader.override(config):
-        result = await AgentOperator(model, extensions=[extension]).do(phone, "Read a message")
+        result = await AgentOperator(model, extensions=[extension], native_names={"type"}).do(
+            phone, "Read a message"
+        )
     assert result.success and len(model.requests) == 3
     assert code in result.answer
     assert any(code in (message.content or "") for message in model.requests[1])
@@ -784,40 +863,20 @@ async def test_message_reads_use_ordinary_agent_evidence(config, caplog, kind, a
 @pytest.mark.anyio
 @pytest.mark.parametrize("kind", ["mailbox", "sms"])
 async def test_framework_code_is_available_as_tool_feedback(config, caplog, monkeypatch, kind):
-    from types import SimpleNamespace
-
     from llama_index.core.llms import ChatMessage, ChatResponse
-    from mobilerun.core.mailbox import CloudMailbox
-    from mobilerun.core.phone_number import CloudPhoneNumber
 
     from mobilerun_agents.agent.action_selector.llm.base import LLMSelector
 
     code = "314159"
 
-    async def otp(*args, **kwargs):
-        return SimpleNamespace(data=SimpleNamespace(code=code))
+    class Inbox(Extension):
+        @function
+        async def wait_for_code(self) -> str:
+            """Return a synthetic code."""
+            return code
 
-    async def messages(*args, **kwargs):
-        return [
-            SimpleNamespace(
-                id="fixture",
-                direction="inbound",
-                status="received",
-                occurred_at=None,
-                body=f"Your code is {code}",
-                peer_number=None,
-                detected_sender=None,
-            )
-        ]
-
-    if kind == "mailbox":
-        extension = CloudMailbox("fixture")
-        monkeypatch.setattr(extension._mailboxes, "otp", otp)
-        read = "email__wait_for_code"
-    else:
-        extension = CloudPhoneNumber("fixture")
-        monkeypatch.setattr(extension._numbers, "messages", messages)
-        read = "sms__wait_for_code"
+    extension = Inbox(name=kind)
+    read = f"{kind}__wait_for_code"
 
     class Model(LLMSelector):
         requests = []
@@ -853,7 +912,7 @@ async def test_framework_code_is_available_as_tool_feedback(config, caplog, monk
     model = Model(vision="off")
     caplog.set_level("DEBUG", logger="mobilerun_agents.agent.logs.console")
     with ConfigLoader.override(config):
-        result = await AgentOperator(model, extensions=[extension]).do(
+        result = await AgentOperator(model, extensions=[extension], native_names={"type"}).do(
             fake_device(driver=driver), "Type the code from the message"
         )
     first, next_step, later = model.requests
@@ -912,7 +971,7 @@ async def test_cancelled_batch_keeps_evidence_for_completed_call(config):
     entered = asyncio.Event()
 
     @tool
-    async def write_first(phone: AsyncDevice) -> None:
+    async def write_first(phone: Device) -> None:
         """Write the first value."""
         await phone.type("first")
 
@@ -959,7 +1018,7 @@ async def test_overlapping_agents_link_only_their_own_tool_rows(config):
     second_selected = asyncio.Event()
 
     @tool
-    async def first(phone: AsyncDevice) -> None:
+    async def first(phone: Device) -> None:
         """Write two values with an intervening pause."""
         await phone.type("first-start")
         started.set()
@@ -967,7 +1026,7 @@ async def test_overlapping_agents_link_only_their_own_tool_rows(config):
         await phone.type("first-end")
 
     @tool
-    async def second(phone: AsyncDevice) -> None:
+    async def second(phone: Device) -> None:
         """Write a single value."""
         await phone.type("second")
 
@@ -1015,7 +1074,7 @@ async def test_agent_links_only_rows_committed_in_the_tool_task(config, child_ta
     release = asyncio.Event()
 
     @tool
-    async def write_twice(phone: AsyncDevice) -> None:
+    async def write_twice(phone: Device) -> None:
         """Write around a concurrent host action."""
         await phone.type("first")
         started.set()
@@ -1178,7 +1237,9 @@ async def test_batch_records_ordinary_input_and_vault_reference(config):
                             tool_id="ordinary", tool_name="type", tool_kwargs={"text": marker}
                         ),
                         SelectedCall(
-                            tool_id="vault", tool_name="vault__type_secret_sample", tool_kwargs={}
+                            tool_id="vault",
+                            tool_name="credential_type_field",
+                            tool_kwargs={"id": "/sample", "field": "password"},
                         ),
                     ]
                 )
@@ -1195,16 +1256,50 @@ async def test_batch_records_ordinary_input_and_vault_reference(config):
 
     config.agent.parallel_tools = True
     async with fake_device(driver=driver) as phone:
-        vault = DictCredentials({"sample": marker}, device=phone)
+        vault = await DictCredentials({"sample": marker}).get("/sample")
         with ConfigLoader.override(config):
-            result = await AgentOperator(Batch(), extensions=[vault]).do(phone, "enter the value")
+            result = await AgentOperator(Batch(), extensions=[vault], native_names={"type"}).do(
+                phone, "enter the value"
+            )
     assert result.success
     assert [verb for verb, *_ in driver.calls].count("input_text") == 2
     steps = (Path(result.trajectory_path) / "steps.jsonl").read_text()
     typed, row = map(json.loads, steps.splitlines())
     assert typed["args"]["text"] == marker
-    assert row["args"] == {"name": "vault.type_secret", "arguments": {"name": "sample"}}
+    assert row["args"] == {
+        "name": "extensions.credential_type_field",
+        "arguments": {"id": "/sample", "field": "password"},
+    }
     assert seen[0].action.arguments == {"text": marker}
+
+
+@pytest.mark.anyio
+async def test_with_masking_redacts_bound_credential_in_observation(config):
+    pytest.importorskip("mobilerun_functions")
+    from mobilerun_functions._internal.bindings import bind
+    from mobilerun_functions._internal.common import LoopOwner
+
+    marker = "fixture-visible-value"
+    driver = FakeDriver()
+    driver.ui_tree["a11y_tree"][0]["text"] = f"Account: {marker}"
+
+    class Probe(Script):
+        async def select(self, ctx, device, memory, registry):
+            assert "credential_type_field" not in registry.by_name
+            ui = (await ctx.store.get_state()).current.ui
+            assert "***" in ui.formatted_text
+            assert marker not in ui.model_dump_json()
+            return await super().select(ctx, device, memory, registry)
+
+    async with fake_device(driver=driver) as phone:
+        credential = await DictCredentials({"sample": marker}).get("/sample")
+        bound = bind(credential, LoopOwner(), run_device=phone)
+        selector = Probe(("complete", {"success": True, "message": "done"}))
+        operator = AgentOperator(selector, record=False).with_masking(
+            screen_extensions=[bound], mask_screens=True
+        )
+        with ConfigLoader.override(config):
+            assert (await operator.do(phone, "read account")).success
 
 
 @pytest.mark.anyio
@@ -1229,12 +1324,8 @@ async def test_nested_vault_tool_masks_later_screen_content(config):
 
     driver = EchoDriver()
     async with fake_device(driver=driver) as phone:
-        vault = DictCredentials({"sample": marker}, device=phone)
-        credential = next(
-            member
-            for member in compile_tools([vault])
-            if member.name.endswith(".type_secret_sample")
-        )
+        vault = await DictCredentials({"sample": marker}).get("/sample")
+        from mobilerun_core.domains import type_credential
 
         class Fill(Extension):
             default_name = "fill"
@@ -1242,14 +1333,14 @@ async def test_nested_vault_tool_masks_later_screen_content(config):
             @function
             async def saved(self) -> None:
                 """Type a saved value using the vault tool."""
-                await credential.invoke({})
+                await type_credential(phone, vault, "password")
 
         selector = VerifyScreen(
             ("fill__saved", {}), ("complete", {"success": True, "message": "done"})
         )
         with ConfigLoader.override(config):
             result = await AgentOperator(
-                selector, extensions=[vault, Fill()], mask_screens=True
+                selector, extensions=[Fill(), vault], mask_screens=True
             ).do(phone, "fill it")
     assert result.success
     assert [verb for verb, *_ in driver.calls].count("input_text") == 1
@@ -1260,11 +1351,13 @@ async def test_vault_action_exports_reference_without_fetching_value_into_state(
     marker = "vault-fixture-credential"
     driver = FakeDriver()
     selector = Script(
-        ("vault__type_secret_sample", {}),
+        ("credential_type_field", {"id": "example.app/sample", "field": "password"}),
         ("complete", {"success": True, "message": "Entered saved password"}),
     )
     async with fake_device(driver=driver) as phone:
-        credentials = DictCredentials({"app": {"sample": {"password": marker}}}, device=phone)
+        credentials = await DictCredentials({"example.app": {"sample": {"password": marker}}}).get(
+            "example.app/sample"
+        )
         with ConfigLoader.override(config):
             result = await AgentOperator(selector, extensions=[credentials]).do(
                 phone, "enter the saved password"
@@ -1275,14 +1368,17 @@ async def test_vault_action_exports_reference_without_fetching_value_into_state(
     steps = (folder / "steps.jsonl").read_text()
     [row] = map(json.loads, steps.splitlines())
     assert row["ok"] and row["error"] is None
-    assert row["args"] == {"name": "vault.type_secret", "arguments": {"name": "sample"}}
+    assert row["args"] == {
+        "name": "extensions.credential_type_field",
+        "arguments": {"id": "example.app/sample", "field": "password"},
+    }
     assert marker not in steps
     assert marker not in (folder / "agent.json").read_text()
     macro_path = Path(get_macro_settings().macro_directory) / folder.name / "v1.jsonl"
     macro = load_macro(macro_path)
     assert marker not in macro_path.read_text()
     assert [(step.action.name, step.action.arguments["name"]) for step in macro] == [
-        ("extension_call", "vault.type_secret")
+        ("extension_call", "extensions.credential_type_field")
     ]
 
 
@@ -1504,3 +1600,432 @@ async def test_run_memory_closes_after_workflow(
         assert [block.name for block in used[0].memory_blocks] == config.memory.planner.blocks
     assert ("Unable to close run memory" in caplog.text) == close_fails
     assert "fixture close failure" not in caplog.text
+
+
+_DEFAULT_DRIVER_ACTIONS = {
+    "tap",
+    "tap_element",
+    "swipe",
+    "type",
+    "key",
+    "wait",
+    "start_app",
+    "list_apps",
+    "open_deep_link",
+}
+
+
+@pytest.mark.parametrize("operator", [AgentOperator, PlanningOperator, MacroAgentOperator])
+def test_operator_rejects_obsolete_selection(operator):
+    with pytest.raises(TypeError, match="resources"):
+        operator(resources=[])
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("planning", [False, True])
+@pytest.mark.parametrize(
+    "mode",
+    [
+        "legacy",
+        "local",
+        "resource",
+        "explicit",
+        "empty",
+        "extension",
+        "extension_tap",
+        "extension_none",
+        "extension_tools",
+        "extension_mixed",
+    ],
+)
+async def test_public_operator_native_grants(config, planning, mode):
+    from mobilerun.core.operator.bindings import NATIVE_NAMES
+    from mobilerun_core.testing import FakeMailbox
+
+    calls = []
+
+    @tool
+    async def report() -> None:
+        """Report readiness."""
+        calls.append("report")
+
+    box = FakeMailbox(codes=["123456"])
+
+    class Bench(Extension):
+        @function
+        async def status(self) -> str:
+            """Report status."""
+            return "ready"
+
+    bench = Bench(name="bench")
+    options = {
+        "legacy": {},
+        "extension": {"extensions": [bench]},
+        "extension_none": {"extensions": [bench], "native_names": ()},
+        "extension_tools": {"extensions": [bench], "tools": []},
+        "extension_mixed": {"extensions": [bench, box.wait_for_otp]},
+        "extension_tap": {"extensions": [bench], "native_names": {"tap"}},
+        "local": {"tools": [report]},
+        "resource": {"extensions": [box.wait_for_otp]},
+        "explicit": {"tools": [report], "native_names": ["tap"]},
+        "empty": {"extensions": []},
+    }[mode]
+    observed = []
+    tap_selected = mode in {"explicit", "extension_tap"}
+
+    class Probe(ActionSelector):
+        async def select(self, ctx, facts, memory, registry):
+            native = set(registry.by_name).intersection(NATIVE_NAMES)
+            observed.append(native)
+            assert ("bench__status" in registry.by_name) == mode.startswith("extension")
+            assert "mailbox_messages" not in registry.by_name
+            assert ("mailbox_wait_for_otp" in registry.by_name) == (
+                mode in {"resource", "extension_mixed"}
+            )
+            state = await ctx.store.get_state()
+            if not state.actions and mode == "local":
+                name, args = ("report", {}) if state.repair else ("tap", {"x": 1, "y": 2})
+            elif not state.actions and tap_selected:
+                name, args = "tap", {"x": 1, "y": 2}
+            else:
+                name, args = "complete", {"success": True, "message": "ok"}
+            return Selection(calls=[SelectedCall(tool_id=name, tool_name=name, tool_kwargs=args)])
+
+    operator = (
+        PlanningOperator(ScriptPlanner(), Probe(), record=False, **options)
+        if planning
+        else AgentOperator(Probe(), record=False, **options)
+    )
+    driver = FakeDriver()
+    with ConfigLoader.override(config):
+        async with fake_device(driver=driver) as phone:
+            with patch.object(operator, "check", wraps=operator.check) as check:
+                result = await operator.do(phone, "check", max_steps=6)
+            check.assert_called_once_with(phone)
+    assert result.success and observed
+    if mode in {"legacy", "extension"}:
+        assert all(names == _DEFAULT_DRIVER_ACTIONS for names in observed)
+    else:
+        assert all(names == ({"tap"} if tap_selected else set()) for names in observed)
+    assert calls == (["report"] if mode == "local" else [])
+    assert [verb for verb, *_ in driver.calls if verb == "tap"] == (["tap"] if tap_selected else [])
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("planning", [False, True])
+@pytest.mark.parametrize("mode", ["whole", "method", "mixed"])
+async def test_device_resource_actions(config, planning, mode):
+    from mobilerun_core.testing import FakeMailbox
+
+    driver = FakeDriver()
+    async with fake_device(driver=driver) as phone:
+        options = {
+            "whole": {"extensions": [phone]},
+            "method": {"extensions": [phone.tap]},
+            "mixed": {
+                "extensions": [phone.tap, FakeMailbox().wait_for_otp],
+                "native_names": {"tap", "wait"},
+            },
+        }[mode]
+        expected = {
+            "whole": _DEFAULT_DRIVER_ACTIONS,
+            "method": {"tap"},
+            "mixed": {"tap", "wait", "mailbox_wait_for_otp"},
+        }[mode]
+
+        class Probe(Script):
+            async def select(self, ctx, facts, memory, registry):
+                assert set(registry.by_name) == expected | {"complete"}
+                return await super().select(ctx, facts, memory, registry)
+
+        selector = Probe(
+            ("tap", {"x": 1, "y": 2}), ("complete", {"success": True, "message": "done"})
+        )
+        operator = (
+            PlanningOperator(ScriptPlanner(), selector, record=False, **options)
+            if planning
+            else AgentOperator(selector, record=False, **options)
+        )
+        with ConfigLoader.override(config):
+            result = await operator.do(phone, "tap", max_steps=6)
+        assert result.success
+        assert [args for name, args, _ in driver.calls if name == "tap"] == [(1, 2)]
+
+
+@pytest.mark.anyio
+async def test_device_resource_rejects_foreign_handle_and_raw_reads(config):
+    from mobilerun.errors.operators import ExtensionBindError
+
+    driver, other_driver = FakeDriver(), FakeDriver()
+    async with fake_device(driver=driver) as phone, fake_device(driver=other_driver) as other:
+        assert other.id == phone.id
+        with pytest.raises(TypeError):
+            AgentOperator(extensions=[phone.screenshot_bytes])
+        for foreign in (other, other.tap):
+            with ConfigLoader.override(config), pytest.raises(ExtensionBindError):
+                await AgentOperator(Script(), extensions=[foreign], record=False).do(phone, "tap")
+        assert driver.calls == other_driver.calls == []
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("bound", [False, True])
+async def test_task_resource_uses_copied_operator_run_device(config, bound):
+    import httpx
+    from mobilerun_sdk import AsyncMobilerun
+    from mobilerun_sdk.sdk import AsyncTaskManager
+
+    requests = []
+
+    def respond(request):
+        requests.append((request.method, request.url.path, json.loads(request.content)))
+        return httpx.Response(200, json={"id": "task-1", "streamUrl": "offline"})
+
+    class Probe(Script):
+        async def select(self, ctx, facts, memory, registry):
+            schema = registry.by_name["tasks_run"].metadata.get_parameters_dict()
+            assert set(schema["properties"]) == {"task"}
+            for key in ("device_id", "deviceId", "id"):
+                assert registry.validate(
+                    SelectedCall(
+                        tool_id="bad",
+                        tool_name="tasks_run",
+                        tool_kwargs={"task": "read", key: "foreign"},
+                    )
+                )
+            return await super().select(ctx, facts, memory, registry)
+
+    selector = Probe(
+        ("tasks_run", {"task": "read"}), ("complete", {"success": True, "message": "done"})
+    )
+    async with (
+        AsyncMobilerun(
+            api_key="offline",
+            base_url="https://example.test/v1",
+            http_client=httpx.AsyncClient(transport=httpx.MockTransport(respond)),
+        ) as client,
+        fake_device(driver=FakeDriver(device_id="original")) as first,
+        fake_device(driver=FakeDriver(device_id="current")) as current,
+    ):
+        tasks = AsyncTaskManager(client)
+        original = AgentOperator(selector, extensions=[tasks.run if bound else tasks], record=False)
+        first.cloud_resolvable = current.cloud_resolvable = True
+        original.preflight(first)
+        copied = original.with_masking(mask_screens=True)
+        with ConfigLoader.override(config):
+            assert (await copied.do(current, "read", max_steps=3)).success
+        assert requests == [("POST", "/v1/tasks", {"deviceId": "current", "task": "read"})]
+
+
+@pytest.mark.anyio
+async def test_device_method_keeps_native_link_validation(config):
+    driver = FakeDriver()
+    async with fake_device(driver=driver) as phone:
+        selector = Script(
+            ("open_deep_link", {"deep_link": "file:///outside"}),
+            ("open_deep_link", {"deep_link": "https://example.invalid"}),
+            ("complete", {"success": True, "message": "done"}),
+        )
+        with (
+            ConfigLoader.override(config),
+            patch.object(driver, "open_deep_link", wraps=driver.open_deep_link) as opened,
+        ):
+            agent = AgentOperator(selector, extensions=[phone.open_deep_link], record=False)
+            assert (await agent.do(phone, "open link", max_steps=4)).success
+        opened.assert_awaited_once_with("https://example.invalid")
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("planning", [False, True])
+@pytest.mark.parametrize("extra", ["none", "tap", "tasks"])
+async def test_resource_send_stays_blocked(config, planning, extra):
+    from mobilerun_core.testing import FakeTasks
+
+    sent = []
+
+    class Number:
+        kind = "phone_number"
+
+        async def send(self, text: str) -> None:
+            """Send a fixture message."""
+            sent.append(text)
+
+    class Probe(Script):
+        async def select(self, ctx, facts, memory, registry):
+            expected = {"none": set(), "tap": {"tap"}, "tasks": {"tasks_run"}}[extra]
+            assert set(registry.by_name) == expected | {"complete"}
+            for name in ("phone_number_send", "extensions.phone_number_send"):
+                call = SelectedCall(tool_id="blocked", tool_name=name, tool_kwargs={"text": "test"})
+                assert registry.validate(call) == "Unavailable tool"
+                with pytest.raises(ValueError, match="Unavailable tool"):
+                    await registry.execute(call, ctx)
+            return await super().select(ctx, facts, memory, registry)
+
+    async with fake_device() as phone:
+        selections = [Number(), *{"none": [], "tap": [phone.tap], "tasks": [FakeTasks()]}[extra]]
+        selector = Probe(("complete", {"success": True, "message": "done"}))
+        operator = (
+            PlanningOperator(ScriptPlanner(), selector, extensions=selections, record=False)
+            if planning
+            else AgentOperator(selector, extensions=selections, record=False)
+        )
+        assert "extensions.phone_number_send" in {tool.canonical_name for tool in operator.tools()}
+        with ConfigLoader.override(config):
+            assert (await operator.do(phone, "finish", max_steps=4)).success
+    assert not sent
+
+
+@pytest.mark.anyio
+async def test_public_operator_rejects_duplicate_extension_names(config):
+    extensions = [Extension(name="bench"), Extension(name="bench")]
+    agent = AgentOperator(Script(), extensions=extensions, record=False)
+    async with fake_device() as phone:
+        with (
+            ConfigLoader.override(config),
+            pytest.raises(ValueError, match="Duplicate registry extension namespace"),
+        ):
+            await agent.do(phone, "finish")
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("grant", "mutate"),
+    [
+        ("status", None),
+        ("apply", None),
+        ("both", None),
+        ("mixed", None),
+        ("mixed", "number"),
+        ("mixed", "proxy"),
+    ],
+)
+async def test_sdk_number_and_proxy_share_only_explicit_grants(config, monkeypatch, grant, mutate):
+    import httpx
+    from mobilerun.core.proxy import apply_proxy
+    from mobilerun.errors.operators import ExtensionBindError
+    from mobilerun_core import ConnectProxyRef
+    from mobilerun_sdk import AsyncMobilerun
+    from mobilerun_sdk.sdk import AsyncConnectProxyManager, AsyncPhoneNumberManager
+
+    def unexpected(request):
+        pytest.fail("Selecting SDK handles must not request cloud operations")
+
+    class Probe(Script):
+        async def select(self, ctx, facts, memory, registry):
+            expected = {"complete", "phone_number_messages", "phone_number_wait_for_code"}
+            if grant != "apply":
+                expected.add("proxy_status")
+            if grant != "status":
+                expected.add("proxy_apply")
+            assert set(registry.by_name) == expected
+            state = await ctx.store.get_state()
+            if state.actions:
+                assert state.actions[-1].ok
+                return await super().select(ctx, facts, memory, registry)
+            denied = SelectedCall(
+                tool_id="denied",
+                tool_name="proxy_apply",
+                tool_kwargs={"id": "existing" if grant == "status" else "read-only"},
+            )
+            if grant == "status":
+                with pytest.raises(ValueError, match="Unavailable tool"):
+                    await registry.execute(denied, ctx)
+            else:
+                assert registry.validate(denied) is not None
+                assert not (await registry.execute(denied, ctx)).success
+            if grant == "mixed":
+                assert (
+                    registry.validate(
+                        SelectedCall(
+                            tool_id="denied-status",
+                            tool_name="proxy_status",
+                            tool_kwargs={"id": "existing"},
+                        )
+                    )
+                    is not None
+                )
+            return await super().select(ctx, facts, memory, registry)
+
+    async with (
+        AsyncMobilerun(
+            api_key="offline",
+            http_client=httpx.AsyncClient(transport=httpx.MockTransport(unexpected)),
+        ) as client,
+        fake_device() as phone,
+        fake_device() as other,
+    ):
+        for device in (phone, other):
+            monkeypatch.setattr(device, "proxy_types", (ConnectProxyRef,))
+            monkeypatch.setattr(device, "supports", lambda name: name == "set_proxy")
+        number = AsyncPhoneNumberManager(client).from_id("fake-number")
+        proxies = AsyncConnectProxyManager(client)
+        proxy = proxies.from_id("existing")
+        selections = [number]
+        calls = []
+        if grant != "apply":
+            readable = proxies.from_id("read-only") if grant == "mixed" else proxy
+            selections.append(readable)
+            calls.append(("proxy_status", {"id": readable.id}))
+        if grant != "status":
+            selections.append(apply_proxy(proxy))
+            calls.append(("proxy_apply", {"id": "existing"}))
+        selector = Probe(*calls, ("complete", {"success": True, "message": "done"}))
+        operator = AgentOperator(selector, extensions=selections, record=False)
+        if grant == "mixed":
+            expected = {tool.name: tool.input_schema for tool in operator.tools()}
+            if mutate == "number":
+                number.id = "unselected"
+            elif mutate == "proxy":
+                readable.id = "unselected"
+            try:
+                operator = operator.with_masking(mask_screens=True)
+            except ExtensionBindError:
+                if mutate is None:
+                    raise
+                return  # Rejecting a changed grant before dispatch is also safe.
+            assert {tool.name: tool.input_schema for tool in operator.tools()} == expected
+        with (
+            ConfigLoader.override(config),
+            patch.object(phone, "set_proxy", return_value=None) as apply,
+        ):
+            assert (await operator.do(phone, "use selected proxy tool", max_steps=3)).success
+            if grant == "status":
+                apply.assert_not_called()
+            else:
+                with pytest.raises(ExtensionBindError, match="different device"):
+                    await operator.do(other, "apply selected proxy")
+                apply.assert_awaited_once_with(ConnectProxyRef("existing"))
+
+
+@pytest.mark.anyio
+async def test_screen_extensions_mask_without_granting_tools(config, tmp_path):
+    from mobilerun.core.credentials import DictCredentials as FrameworkVault
+
+    marker = "screen-only-marker"
+    driver = FakeDriver()
+    driver.ui_tree["a11y_tree"][0]["text"] = marker
+    vault = FrameworkVault({"login": marker})
+    seen = []
+
+    class Probe(Script):
+        async def select(self, ctx, facts, memory, registry):
+            ui = (await ctx.store.get_state()).current.ui
+            seen.append((ui.formatted_text, set(registry.by_name)))
+            return await super().select(ctx, facts, memory, registry)
+
+    finish = ("complete", {"success": True, "message": "done"})
+    operator = AgentOperator(Probe(finish, finish), tools=[], record=True).with_masking(
+        screen_extensions=[vault], mask_screens=True
+    )
+    with ConfigLoader.override(config):
+        async with fake_device(driver=driver) as phone:
+            assert (await operator.do(phone, "read account")).success
+            async with ScreenRecording(phone, runs_dir=tmp_path, extensions=[vault]) as covered:
+                assert (await operator.do(phone, "read account", recorder=covered)).success
+            async with ScreenRecording(phone, runs_dir=tmp_path) as uncovered:
+                with pytest.raises(ValueError, match="credential"):
+                    await operator.do(phone, "read account", recorder=uncovered)
+    assert len(seen) == 2
+    for text, names in seen:
+        assert "***" in text
+        assert marker not in text
+        assert names == {"complete"}

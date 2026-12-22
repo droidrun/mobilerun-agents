@@ -5,7 +5,7 @@ import yaml
 from click.testing import CliRunner
 from filelock import FileLock
 from mobilerun.cli.base import menu, prompts
-from mobilerun_core import AsyncMobilerun
+from mobilerun_core import LocalDevices
 from pydantic import ValidationError
 
 from mobilerun_agents.agent.auth import store
@@ -403,6 +403,14 @@ def test_configure_default_picker_can_clear_default(monkeypatch):
     assert "default_setup" not in yaml.safe_load(ConfigLoader.get_user_config_path().read_text())
 
 
+def test_configure_remove_prompts_for_missing_name(monkeypatch):
+    add_llm("luna")
+    ok("configure", "fast", "--selector", "luna")
+    monkeypatch.setattr(menu, "is_interactive", lambda: True)
+    monkeypatch.setattr(menu, "text_prompt", lambda label: "fast")
+    assert "Setup removed: fast" in ok("configure", "remove")
+
+
 def test_configure_remove_current_default_reports_clearing():
     add_llm("luna")
     ok("configure", "fast", "--selector", "luna")
@@ -508,7 +516,7 @@ def test_run_on_old_config_has_one_actionable_error(monkeypatch):
     async def connect(*args, **kwargs):
         return fake_device()
 
-    monkeypatch.setattr(AsyncMobilerun, "connect", connect)
+    monkeypatch.setattr(LocalDevices, "get", connect)
     path = ConfigLoader.get_user_config_path()
     path.parent.mkdir(parents=True)
     path.write_text("agent: {selector: old-secret}\n")

@@ -1,13 +1,12 @@
 import click
 import pytest
 from mobilerun.models.screen import ScreenView
-from mobilerun_core import Action
 
 from mobilerun_agents.agent.events import Acted, Detail, Finished, Observed, Repaired, Subgoal
 from mobilerun_agents.agent.logs import ConsoleLog, configure_cli_logging
 from mobilerun_agents.agent.logs.memory import MemoryDetail
 from mobilerun_agents.agent.workflows.core.snapshot import StepSnapshot
-from mobilerun_agents.agent.workflows.core.state import ActionRecord
+from mobilerun_agents.agent.workflows.core.state import Action, ActionRecord
 
 
 def test_console_logs_event_values_with_single_line_messages(caplog):

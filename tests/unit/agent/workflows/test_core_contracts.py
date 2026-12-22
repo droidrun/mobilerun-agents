@@ -2,17 +2,18 @@ import json
 
 import pytest
 from llama_index.core.tools import ToolSelection
-from mobilerun.core.credentials import DictCredentials
 from mobilerun.core.extensions import Extension, function
+from mobilerun.core.operator.bindings import NATIVE_NAMES
 from mobilerun.core.runs import ScreenRecording
 from mobilerun.core.screen import ScreenProvider
 from mobilerun.models.context import ContextItem
 from mobilerun.models.recording import Fingerprint
 from mobilerun.models.screen import ProjectedElement, ScreenView
+from mobilerun_core.domains import DictCredentials
 from pydantic import BaseModel
 
 from mobilerun_agents.agent.action_selector.llm.base import LLMSelector
-from mobilerun_agents.agent.tools.registry import ToolRegistry
+from mobilerun_agents.agent.operators.consumers import prepare_tools
 from mobilerun_agents.agent.workflows.core.snapshot import StepScreen, StepSnapshot
 from mobilerun_agents.agent.workflows.resources import RunSession
 from mobilerun_agents.config.user_config import ToolsConfig
@@ -57,15 +58,16 @@ async def test_operator_registry_describes_explicit_extension_tools():
             return "ready"
 
     phone = fake_device()
-    screen = StepScreen(ScreenProvider(phone))
+    screen = StepScreen(ScreenProvider(phone).observe)
     extension = Extra(name="extra")
-    registry = ToolRegistry.from_tools(
+    registry = prepare_tools(
         phone,
         (),
         ToolsConfig(exclude=["wait"]),
         Answer,
         screen=screen,
         extensions=(extension,),
+        native_names=NATIVE_NAMES,
     )
     assert {"tap", "tap_element", "complete", "extra__ping", "wait"} <= registry.by_name.keys()
     assert "delegate" not in registry.by_name
@@ -107,27 +109,42 @@ async def test_credential_screen_remains_visible_and_later_taps_still_work(monke
         }
     )
     phone = fake_device(driver=driver, hitl_gate=lambda action, args: True)
-    vault = DictCredentials({"example.app": {"example": {"password": canary}}}, device=phone)
+    vault = await DictCredentials({"example.app": {"example": {"password": canary}}}).get(
+        "example.app/example"
+    )
 
     async def context():
         return [ContextItem("vault", "echo", {"nested": [{canary: canary}]})]
 
-    async with ScreenRecording(phone, runs_dir=tmp_path, extensions=[vault]) as recorder:
-        screen = StepScreen(ScreenProvider(phone))
-        registry = ToolRegistry.from_tools(
+    from mobilerun.core.operator import Operator
+
+    owner = Operator(extensions=[vault])
+    owner.preflight(phone)
+    async with ScreenRecording(
+        phone, runs_dir=tmp_path, resources=[vault], extensions=owner.extensions
+    ) as recorder:
+        screen = StepScreen(ScreenProvider(phone).observe)
+        registry = prepare_tools(
             phone,
             (),
             ToolsConfig(),
             screen=screen,
-            extensions=(vault,),
+            operator=owner,
             native_names={"tap", "tap_element"},
         )
-        session = RunSession(phone, screen, registry, recorder, context)
+        session = RunSession(
+            registry.facts, screen, registry, recorder.collect_steps if recorder else None, context
+        )
         turn = device_turn(phone, await screen.observe(), registry)
-        name = next(name for name in registry.by_name if "type_secret_example" in name)
+        name = next(name for name in registry.by_name if "credential_type_field" in name)
         with recorder.collect_steps() as ids:
             result = await registry.execute(
-                ToolSelection(tool_id="vault", tool_name=name, tool_kwargs={}), turn.ctx
+                ToolSelection(
+                    tool_id="vault",
+                    tool_name=name,
+                    tool_kwargs={"id": vault.id, "field": "password"},
+                ),
+                turn.ctx,
             )
         assert result.success and ids == [1]
         snapshot = await session.observe()

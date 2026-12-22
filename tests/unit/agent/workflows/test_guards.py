@@ -4,13 +4,12 @@ from typing import Literal
 
 import pytest
 from mobilerun.models.recording import Fingerprint
-from mobilerun_core import Action
 
 from mobilerun_agents.agent.memory.blocks.history import HistoryBlock
 from mobilerun_agents.agent.memory.memory import RunMemory
 from mobilerun_agents.agent.progress.guard import check
 from mobilerun_agents.agent.workflows.core.snapshot import StepSnapshot
-from mobilerun_agents.agent.workflows.core.state import ActionRecord, AgentState
+from mobilerun_agents.agent.workflows.core.state import Action, ActionRecord, AgentState
 from mobilerun_agents.config.user_config import AgentConfig, MobileConfig
 from tests.unit.screen_fixtures import screen_view
 

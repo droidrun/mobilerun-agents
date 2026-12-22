@@ -1,10 +1,9 @@
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from functools import partial
 
-from mobilerun.core.extensions import Extension
+from mobilerun.core.operator.bindings import Device
 from mobilerun.core.runs import ActionRecording
 from mobilerun.models.results import ExecutionResult
-from mobilerun_core import AsyncDevice
 
 from mobilerun_agents.agent.action_selector import ActionSelector
 from mobilerun_agents.agent.action_selector.loader import default_setup
@@ -25,30 +24,30 @@ class AgentOperator(RecordingOperator):
     def __init__(
         self,
         selector: ActionSelector | None = None,
-        tools: Sequence[Tool] = (),
+        tools: Sequence[Tool] | None = None,
         memory_blocks: Mapping[str, BlockFactory] = NO_MEMORY_BLOCKS,
         record: bool | None = None,
         *,
-        extensions: Sequence[Extension] = (),
+        extensions: Sequence[object] | None = None,
+        native_names: Collection[str] | None = None,
         recorder: ActionRecording | None = None,
         full_evidence: bool = False,
         mask_screens: bool = False,
         mask_recordings: bool = False,
     ) -> None:
-        super().__init__(extensions=extensions)
+        super().__init__(extensions=extensions, tools=tools, native_names=native_names)
         self._selector = selector
-        self._tools = tuple(tools)
         self._memory_blocks = dict(memory_blocks)
         self._record = record
         self._recorder = recorder
         self._full_evidence = full_evidence
         self._mask_screens = mask_screens
         self._mask_recordings = mask_recordings
-        self._screen_extensions: tuple[Extension, ...] = ()
+        self._screen_resources: tuple[object, ...] = ()
 
     async def _execute(
         self,
-        device: AsyncDevice,
+        device: Device,
         instruction: str,
         *,
         output: type[T] | None = None,
@@ -68,7 +67,7 @@ class AgentOperator(RecordingOperator):
             config,
             device,
             instruction,
-            self._tools,
+            self._local_tools,
             output,
             config.agent.max_steps if max_steps is None else max_steps,
             config.agent.workflow_timeout if timeout is None else timeout,
@@ -77,7 +76,9 @@ class AgentOperator(RecordingOperator):
             ),
             record=self._record,
             extensions=self.extensions,
-            screen_extensions=self._screen_extensions,
+            resources=(*self.resources, *self._screen_resources),
+            operator=self,
+            native_names=self._native_names,
             context_supplier=self.context,
             recorder=self._recorder if recorder is None else recorder,
             full_evidence=self._full_evidence,

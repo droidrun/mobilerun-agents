@@ -6,11 +6,11 @@ from mobilerun_agents.agent.models.selection import SelectedCall, Selection
 from mobilerun_agents.agent.planner import Planner
 
 
-def test_selector_accepts_context_device_memory_and_registry():
+def test_selector_accepts_context_facts_memory_and_registry():
     assert tuple(inspect.signature(base.ActionSelector.select).parameters) == (
         "self",
         "ctx",
-        "device",
+        "facts",
         "memory",
         "registry",
     )

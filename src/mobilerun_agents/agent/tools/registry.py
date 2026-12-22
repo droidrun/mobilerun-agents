@@ -1,26 +1,24 @@
-"""Project and dispatch an explicit run-local tool set on one core handle."""
+"""Project and dispatch an explicit run-local tool set from supplied callables."""
 
 from __future__ import annotations
 
 from collections.abc import Collection, Mapping, Sequence
-from dataclasses import asdict, dataclass, field, replace
-from inspect import isfunction
+from dataclasses import dataclass, field, replace
 from types import MappingProxyType
 from typing import Any
-from urllib.parse import urlsplit
 
 from llama_index.core.tools import BaseTool
+from mobilerun.core.extensions import Tool as FrameworkTool
 from mobilerun.core.extensions import (
-    Extension,
     ToolArgumentsError,
     ToolCallInfo,
-    compile_tools,
-    get_function_declaration,
     tool_dispatch_guard,
 )
-from mobilerun.core.mailbox import Mailbox
-from mobilerun.core.phone_number import PhoneNumber
-from mobilerun_core import AsyncDevice, StaleElement
+from mobilerun.core.operator.bindings import (
+    BoundAction,
+    InvalidOperation,
+    RunFacts,
+)
 from pydantic import BaseModel, ValidationError
 
 from mobilerun_agents.agent.models.selection import SelectedCall
@@ -30,7 +28,6 @@ from mobilerun_agents.config.user_config import DecisionConfig, ToolsConfig
 
 from .atomic import AtomicTool, expand_atomic_tools
 from .atomic.exceptions import _AtomicInput
-from .declarations.completion import complete
 from .declarations.tool import RunContext, Tool
 from .helpers.coordinates import CoordinateError, check_point, coordinate_pairs
 from .helpers.elements import tap_eligible
@@ -42,9 +39,9 @@ from .utils.naming.alias import model_name
 
 @dataclass(frozen=True)
 class ToolRegistry:
-    """Model projections and dispatch on the current run's device and screen."""
+    """Model projections and dispatch for one run."""
 
-    device: AsyncDevice = field(repr=False, compare=False)
+    facts: RunFacts
     config: ToolsConfig
     decision_config: DecisionConfig
     screen: StepScreen | None = field(repr=False, compare=False)
@@ -56,47 +53,32 @@ class ToolRegistry:
     @classmethod
     def from_tools(
         cls,
-        device: AsyncDevice,
         tools: Sequence[Tool],
         tool_config: ToolsConfig,
         output_model: type[BaseModel] | None = None,
         decision_config: DecisionConfig | None = None,
         *,
-        extensions: Sequence[Extension] = (),
+        facts: RunFacts,
+        actions: Collection[BoundAction] = (),
+        compiled: Sequence[FrameworkTool] = (),
+        blocked_sends: frozenset[str] = frozenset(),
         screen: StepScreen | None = None,
-        native_names: Collection[str] | None = None,
     ) -> ToolRegistry:
-        """Compile and dispatch tools from the same checked extension instances."""
-        extensions = tuple(extensions)
-        owners = {extension.name: extension for extension in extensions}
-        if len(owners) != len(extensions):
-            raise ValueError("Duplicate registry extension namespace")
-        sends: set[str] = set()
-        for owner in owners.values():
-            if not isinstance(owner, (Mailbox, PhoneNumber)):
-                continue
-            sends.add(f"{owner.name}.send")
-            # Nested calls can reach an overridden declaration through super().
-            for base in type(owner).__mro__:
-                send = vars(base).get("send")
-                if isfunction(send) and (decl := get_function_declaration(send)) is not None:
-                    sends.add(f"{owner.name}.{decl.name}")
-        entries = list(ToolEntry.native(device, screen, native_names))
-        for member in compile_tools(extensions):
+        """Expose only the supplied tools. No discovery, defaults or device binding."""
+        entries = list(ToolEntry.native(actions, screen))
+        for member in compiled:
             canonical = member.canonical_name
-            if canonical in sends:
+            if canonical in blocked_sends:
                 continue
-            entries.append(ToolEntry.from_extension(member, owners[canonical.partition(".")[0]]))
+            entries.append(ToolEntry.from_extension(member))
         entries.extend(ToolEntry.from_local(member, output_model) for member in tools)
-        if not any(member.function.__name__ == "complete" for member in tools):
-            entries.append(ToolEntry.from_local(complete, output_model))
         return cls(
-            device,
+            facts,
             tool_config,
             decision_config or DecisionConfig(),
             screen,
             tuple(entries),
-            frozenset(sends),
+            blocked_sends,
         )
 
     def __post_init__(self) -> None:
@@ -159,7 +141,12 @@ class ToolRegistry:
         return await expand_atomic_tools(
             self.tools(exclude, include),
             _AtomicInput(
-                self.device,
+                self.facts.buttons,
+                (
+                    self._entries["list_apps"].action
+                    if "list_apps" in self._entries and "list_apps" not in exclude
+                    else None
+                ),
                 snapshot.ui if snapshot is not None else None,
                 goal,
                 self.config,
@@ -211,8 +198,9 @@ class ToolRegistry:
                 return await self._invoke_extension(entry, call)
             parsed = entry.validate(call.tool_kwargs)
             if entry.local is not None:
-                return await entry.local.invoke(ctx, self.device, parsed)
-            return await self._invoke_native(entry.tool.metadata.canonical_name, ctx, dict(parsed))
+                return await entry.local.invoke(ctx, device=None, arguments=parsed)
+            assert entry.action is not None
+            return await self._invoke_native(entry.action, ctx, dict(parsed))
 
     async def _invoke_extension(self, entry: ToolEntry, call: SelectedCall) -> ActionResult:
         member = entry.extension
@@ -229,17 +217,11 @@ class ToolRegistry:
         return ActionResult(result is not False, title + suffix)
 
     async def _invoke_native(
-        self, name: str, ctx: RunContext, args: dict[str, Any]
+        self, action: BoundAction, ctx: RunContext, args: dict[str, Any]
     ) -> ActionResult:
         try:
-            if not self.device.supports(name):
-                return ActionResult(False, "Operation unavailable on the current device")
-            if name == "wait":
-                await self.device.wait(self.config.wait_duration)
-                return ActionResult(True, name)
-            if name == "list_apps":
-                apps = await self.device.list_apps(include_system_apps=args["include_system"])
-                return self._summary(name, [asdict(app) for app in apps])
+            name = action.name
+            live = None
             title = name
             coordinates = coordinate_pairs(args)
             if coordinates or name == "tap_element":
@@ -260,34 +242,12 @@ class ToolRegistry:
                     live = self.screen.current(snapshot)
                     row = snapshot.ui.element(args["index"])
                     if live is None or row is None:
-                        raise StaleElement("The displayed element is no longer available")
+                        raise InvalidOperation("StaleElement: observe the screen and select again")
                     if not tap_eligible(row, snapshot.ui.geometry.input_size):
                         return ActionResult(False, "The displayed element is not a tap target")
-                    await self.device.tap_element(live.element(args["index"]))
-                    return self._summary(title, None)
-            if name == "open_deep_link":
-                url = urlsplit(args["deep_link"])
-                if (
-                    url.scheme not in {"http", "https"}
-                    or not url.hostname
-                    or url.username is not None
-                    or url.password is not None
-                ):
-                    return ActionResult(
-                        False, "Expected an HTTP(S) URL without embedded credentials"
-                    )
-            if name == "swipe" and args["ms"] is not None and self.device.info().backend == "cloud":
-                duration = args["ms"]
-                if not duration.is_integer() or duration < 10:
-                    return ActionResult(
-                        False,
-                        "Cloud swipe duration must be a whole number of milliseconds (minimum 10)",
-                    )
-                args["ms"] = int(duration)
-            # Only the fixed allow-list can reach this branch.
-            result = await getattr(self.device, name)(**args)
+            result = await action.invoke(args, live)
             return self._summary(title, result)
-        except CoordinateError as error:
+        except (InvalidOperation, CoordinateError) as error:
             return ActionResult(False, str(error))
         except Exception as error:
             return ActionResult(False, tool_error_summary(error))
