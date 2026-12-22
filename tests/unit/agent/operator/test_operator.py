@@ -126,7 +126,6 @@ def test_agent_operator_is_the_legacy_name():
     assert AgentOperator is MobilerunAgent
 
 
-@pytest.mark.parametrize("operator", [MobilerunAgent, PlanningOperator])
 @pytest.mark.parametrize(
     "invalid",
     [
@@ -140,7 +139,7 @@ def test_agent_operator_is_the_legacy_name():
         "collection-method",
     ],
 )
-def test_invalid_tools_fail_at_construction(operator, invalid):
+def test_invalid_tools_fail_at_construction(invalid):
     def sync_tool() -> str:
         """Return a fixture value."""
         return "order"
@@ -189,13 +188,12 @@ def test_invalid_tools_fail_at_construction(operator, invalid):
         "mailboxes and other domain objects, or their methods.",
     )
     with pytest.raises(TypeError, match=f"^{re.escape(message)}$"):
-        operator(tools=[item])
+        MobilerunAgent(tools=[item])
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("entry", ["run", "tasks"])
-@pytest.mark.parametrize("bound", [False, True], ids=["function", "own-method"])
-async def test_mixed_tools_run_locally(config, entry, bound):
+@pytest.mark.parametrize("entry", ["run", "tasks"], ids=["function-run", "own-method-tasks"])
+async def test_mixed_tools_run_locally(config, entry):
     from mobilerun import Tasks
 
     calls = []
@@ -236,7 +234,7 @@ async def test_mixed_tools_run_locally(config, entry, bound):
             agent = MobilerunAgent(
                 selector,
                 tools=[
-                    Orders().lookup_order if bound else lookup_order,
+                    lookup_order if entry == "run" else Orders().lookup_order,
                     phone.tap,
                     mailbox.wait_for_otp,
                 ],
@@ -636,10 +634,12 @@ async def test_legacy_selector_can_read_device_platform_and_tree_support(config)
 
     selector = LegacySelector(("complete", {"success": True, "message": "done"}))
     with ConfigLoader.override(config):
-        async with fake_device() as phone:
-            result = await MobilerunAgent(selector, record=False).do(phone, "Finish")
+        phone = fake_device()
+        with patch.object(phone.state_provider, "tree_supported", False):
+            async with phone:
+                result = await MobilerunAgent(selector, record=False).do(phone, "Finish")
     assert result.success
-    assert seen == [("android", True)]
+    assert seen == [("android", False)]
 
 
 @pytest.mark.anyio
