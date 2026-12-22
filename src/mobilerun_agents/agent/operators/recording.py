@@ -1,9 +1,10 @@
 """Select run-local recording without taking ownership of the phone."""
 
 from abc import abstractmethod
-from collections.abc import Collection, Sequence
+from collections.abc import Awaitable, Callable, Collection, Sequence
 from copy import copy
-from typing import Self, TypeVar
+from inspect import isfunction
+from typing import Any, Self, TypeVar
 
 from mobilerun.core.operator import Operator
 from mobilerun.core.operator.bindings import Device
@@ -27,11 +28,23 @@ class RecordingOperator(Operator):
         self,
         *,
         extensions: Sequence[object] | None = None,
-        tools: Sequence[Tool] | None = None,
+        tools: Sequence[Tool | Callable[..., Awaitable[Any]]] | None = None,
         native_names: Collection[str] | None = None,
     ) -> None:
         super().__init__(extensions=extensions)
-        self._local_tools = None if tools is None else tuple(tools)
+        local_tools: list[Tool] = []
+        if tools is not None:
+            for item in tools:
+                if isinstance(item, Tool):
+                    local_tools.append(item)
+                elif isfunction(item):
+                    local_tools.append(Tool.from_callable(item))
+                else:
+                    raise TypeError(
+                        "tools= takes async functions. "
+                        "Pass devices, mailboxes and other domain objects in extensions=."
+                    )
+        self._local_tools = None if tools is None else tuple(local_tools)
         self._native_names = None if native_names is None else tuple(native_names)
 
     def with_masking(

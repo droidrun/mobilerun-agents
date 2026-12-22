@@ -1,5 +1,6 @@
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
 from functools import partial
+from typing import Any
 
 from mobilerun.core.operator.bindings import Device
 from mobilerun.core.runs import ActionRecording
@@ -24,7 +25,7 @@ class AgentOperator(RecordingOperator):
     def __init__(
         self,
         selector: ActionSelector | None = None,
-        tools: Sequence[Tool] | None = None,
+        tools: Sequence[Tool | Callable[..., Awaitable[Any]]] | None = None,
         memory_blocks: Mapping[str, BlockFactory] = NO_MEMORY_BLOCKS,
         record: bool | None = None,
         *,

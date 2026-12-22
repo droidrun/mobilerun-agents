@@ -15,6 +15,7 @@ from llama_index.llms.anthropic import Anthropic
 from llama_index.llms.openai.responses import OpenAIResponses
 from mobilerun.cli.app import cli
 from mobilerun.core.operator.bindings import NATIVE_NAMES
+from mobilerun.errors.base import MobilerunError
 from mobilerun.models.screen import ScreenView
 from mobilerun_core import LocalDevices
 from openai import RateLimitError
@@ -22,7 +23,7 @@ from openai import RateLimitError
 from mobilerun_agents.agent.action_selector import LlamaIndexLLMSelector
 from mobilerun_agents.agent.action_selector.llm.calls import achat
 from mobilerun_agents.agent.action_selector.llm.factory import build_llm, capabilities
-from mobilerun_agents.agent.action_selector.loader import default_setup
+from mobilerun_agents.agent.action_selector.loader import NoModelConfigured, default_setup
 from mobilerun_agents.agent.auth import store
 from mobilerun_agents.agent.operators.consumers import prepare_tools
 from mobilerun_agents.agent.workflows.core.snapshot import StepSnapshot
@@ -83,10 +84,16 @@ def test_sonnet_grounding_budget_is_distinct_from_input_resolution():
 
 
 @pytest.mark.anyio
-async def test_key_order_checks_saved_and_environment(monkeypatch):
-    with pytest.raises(ValueError) as failure:
+async def test_missing_model_has_typed_configuration_error():
+    with pytest.raises(NoModelConfigured) as failure:
         await default_setup()
+    assert isinstance(failure.value, MobilerunError)
+    assert isinstance(failure.value, ValueError)
     assert str(failure.value) == "No model configured. Run: mobilerun agent profiles add --help"
+
+
+@pytest.mark.anyio
+async def test_key_order_checks_saved_and_environment(monkeypatch):
     monkeypatch.setenv("OPENROUTER_API_KEY", "unit-router")
     assert (await default_setup()).selector.llm.model == "openai/gpt-5-mini"
     monkeypatch.setenv("GEMINI_API_KEY", "unit-google")
