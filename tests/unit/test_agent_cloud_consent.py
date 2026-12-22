@@ -8,7 +8,7 @@ from mobilerun.cli.devices.utils import approval
 from mobilerun.cli.devices.utils.connection import device as connection
 from mobilerun_core.domains import CloudDevices
 
-from mobilerun_agents import AgentOperator
+from mobilerun_agents import MobilerunAgent
 from mobilerun_agents.cli.agent import agent
 from tests.unit.device_fixtures import fake_device
 
@@ -29,7 +29,7 @@ def test_cloud_agent_runs_without_additional_consent(monkeypatch, isolate_device
     connect = AsyncMock(return_value=phone)
     run = AsyncMock(return_value=SimpleNamespace(success=True, error=None, answer="ok"))
     monkeypatch.setattr(CloudDevices, "get", connect)
-    monkeypatch.setattr(AgentOperator, "do", run)
+    monkeypatch.setattr(MobilerunAgent, "do", run)
     result = CliRunner().invoke(agent, ["run", "goal", "phone-id", "--cloud"])
     assert result.exit_code == 0, result.output
     connect.assert_awaited_once_with("phone-id")
@@ -39,7 +39,7 @@ def test_cloud_agent_runs_without_additional_consent(monkeypatch, isolate_device
 
 def test_explicit_cloud_target_requires_login_before_attachment(monkeypatch):
     operator = AsyncMock()
-    monkeypatch.setattr(AgentOperator, "do", operator)
+    monkeypatch.setattr(MobilerunAgent, "do", operator)
     result = CliRunner().invoke(agent, ["run", "goal", "phone-id", "--cloud"])
     assert result.exit_code == 1
     assert "Not logged in. Run `mobilerun account login`" in result.output
@@ -59,7 +59,7 @@ def test_local_agent_does_not_require_consent(monkeypatch, isolate_device_discov
 
     monkeypatch.setattr(connection, "LocalDevices", FakeClient)
     run = AsyncMock(return_value=SimpleNamespace(success=True, error=None, answer="ok"))
-    monkeypatch.setattr(AgentOperator, "do", run)
+    monkeypatch.setattr(MobilerunAgent, "do", run)
     result = CliRunner().invoke(agent, ["run", "goal", "serial", "--android"])
     assert result.exit_code == 0, (result.output, result.exception)
     assert events == [("connect", "serial")]

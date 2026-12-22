@@ -11,7 +11,7 @@ from mobilerun.cli.devices.base.device import device_command
 from mobilerun.macro import MacroPlayer, load_macro, resolve_macro_path
 from mobilerun_core import Device
 
-from mobilerun_agents import AgentOperator, LlamaIndexLLMSelector
+from mobilerun_agents import LlamaIndexLLMSelector, MobilerunAgent
 from mobilerun_agents.agent.action_selector.llm.factory import build_llm
 
 APP = "com.ebay.mobile"
@@ -26,7 +26,7 @@ MAX_STEPS = 30
 async def main(device: Device) -> None:
     # 1. The agent does the task. It records every device action and, when it
     #    succeeds, publishes those actions as a macro named after the run.
-    agent = AgentOperator(LlamaIndexLLMSelector(await build_llm(PROVIDER, MODEL)))
+    agent = MobilerunAgent(LlamaIndexLLMSelector(await build_llm(PROVIDER, MODEL)))
     result = await agent.do(device, GOAL, max_steps=MAX_STEPS)
     if not result.success or result.trajectory_path is None:
         raise click.ClickException(f"Agent did not finish: {result.answer or '-'}")

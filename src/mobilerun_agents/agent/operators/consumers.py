@@ -89,7 +89,6 @@ def prepare_tools(
         operator.bound_actions(
             device,
             native_names=native_names,
-            tools_supplied=tools is not None,
             wait_duration=tool_config.wait_duration,
         )
     )
@@ -142,11 +141,16 @@ async def execute_workflow(
     mask_screens: bool = False,
     mask_recordings: bool = False,
 ) -> ExecutionResult[T]:
+    credential_extensions = tuple(
+        extension for extension in extensions if isinstance(extension, CredentialProvider)
+    )
     if isinstance(recorder, ScreenRecording):
         covered = (*recorder.extensions, *recorder.resources)
-        for resource in resources:
-            if not isinstance(resource, CredentialProvider):
-                continue
+        credential_resources = (
+            *(resource for resource in resources if isinstance(resource, CredentialProvider)),
+            *credential_extensions,
+        )
+        for resource in credential_resources:
             if not any(resource is item for item in covered):
                 raise ValueError("Borrowed recorder does not cover credential extension")
     status: RunStatus = "failed"
@@ -172,7 +176,7 @@ async def execute_workflow(
                         resources=(
                             (*active.resources, *active.extensions)
                             if isinstance(active, ScreenRecording)
-                            else resources
+                            else (*resources, *credential_extensions)
                         ),
                     )
                 )

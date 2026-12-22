@@ -4,6 +4,41 @@ Run model-guided tasks and guarded macro replay on Mobilerun devices.
 
 ## Quick start
 
+Use a default agent setup, an open emulator, and an existing mailbox. Install this add-on with the paired Framework and Core 3 sources for this branch.
+
+```python
+from mobilerun_agents import MobilerunAgent
+from mobilerun_core import LocalDevices, Mailboxes
+
+
+async def lookup_order(email: str) -> str:
+    """Find the newest order for an email address."""
+    return "A-17"
+
+
+async with Mailboxes() as mailboxes, await LocalDevices().get("emulator-5554") as phone:
+    mailbox = await mailboxes.get("MAILBOX_ID")
+    agent = MobilerunAgent(tools=[lookup_order, phone.tap, phone.type, mailbox.wait_for_otp])
+
+    task = await agent.run(device=phone, task="Sign in and open the newest order")
+    result = await task.wait()
+    print(result.message)
+```
+
+Use `agent.run()` to start a task directly. To keep a collection for listing and looking up runs, use `Tasks` inside the same `async with` block.
+
+```python
+from mobilerun import Tasks
+
+tasks = Tasks(device=phone, agent=agent)
+task = await tasks.run(task="Sign in and open the newest order")
+result = await task.wait()
+```
+
+For typed output, pass a Pydantic model class as `output_schema=` to `run()` and read the validated data from `result.output`. The caller owns the device and all selected resources.
+
+### CLI setup
+
 ```sh
 mobilerun agent providers add openai
 mobilerun agent profiles add luna --provider openai --model gpt-6-luna
@@ -15,48 +50,16 @@ Set the provider API key in the environment or save it with `agent providers add
 
 ## Operators
 
-Use the paired Framework and Core 3 sources for this branch. The caller owns the device and all selected extensions.
-
-### Local tasks
-
-Use a default agent setup, an open emulator, and an existing mailbox.
-
-```python
-from mobilerun import Tasks
-from mobilerun_agents import AgentOperator
-from mobilerun_core import LocalDevices, Mailboxes
-
-
-async def lookup_order(email: str) -> str:
-    """Find the newest order for an email address."""
-    return "A-17"
-
-
-async with Mailboxes() as mailboxes, await LocalDevices().get("emulator-5554") as phone:
-    mailbox = await mailboxes.get("MAILBOX_ID")
-    agent = AgentOperator(
-        tools=[lookup_order],
-        extensions=[phone.tap, phone.type, mailbox.wait_for_otp],
-    )
-    task = await Tasks(device=phone, operator=agent).run(task="Sign in and open the newest order")
-    result = await task.wait()
-    print(result.message)
-```
-
-The agent can look up an order, tap and type on the phone, and wait for a mailbox code, alongside its built-in completion and configured memory tools.
-`AgentOperator()` alone uses the phone's standard actions.
-For typed output, pass a Pydantic model class as `output_schema=` to `run()` and read the validated data from `result.output`.
-
-To choose an installed operator by name, import `load_operator` from `mobilerun.core.operator` and pass `operator=load_operator("agent")(extensions=[phone.tap])`. Replace `"agent"` with `"planning"` or a [third-party registration](#external-operators) that supports the selected tools. The same `run` and `wait` calls work with each operator. Local task IDs belong to the `Tasks` instance that started them.
+To choose an installed operator by name, import `load_operator` from `mobilerun.core.operator` and construct it with `load_operator("agent")(extensions=[phone.tap])`. Replace `"agent"` with `"planning"` or a [third-party registration](#external-operators) that supports your selection.
 
 ### Direct operator calls
 
 ```python
-from mobilerun_agents import AgentOperator, MacroAgentOperator, PlanningOperator
+from mobilerun_agents import MacroAgentOperator, MobilerunAgent, PlanningOperator
 from mobilerun_core import LocalDevices
 
 async with await LocalDevices().get("emulator-5554") as device:
-    result = await AgentOperator().do(device, "Read the battery level")
+    result = await MobilerunAgent().do(device, "Read the battery level")
 
     # Requires a default planning setup.
     result = await PlanningOperator().do(device, "Find and report the app version")
@@ -65,7 +68,7 @@ async with await LocalDevices().get("emulator-5554") as device:
     result = await MacroAgentOperator("macros/my-task/v1.jsonl").do(device, "Finish the task")
 ```
 
-Omitting `extensions` or passing only standalone `Extension` instances keeps the standard supported actions. Use `native_names=()` for an extension without device actions. Passing `extensions=[]`, any domain handle or bound method, or an explicit `tools=` list disables implicit native actions. Select native actions with `native_names=` or a bound method such as `extensions=[device.tap]`. Passing the entire device selects all supported native actions. See [device and task tools](src/mobilerun_agents/agent/operators/README.md#tool-selection-and-compatibility). Completion and configured memory tools remain available. Framework extensions use `@function` and go in `extensions=[service]`.
+Everything you pass adds to the phone's standard actions. Name single phone actions, such as `phone.tap`, to limit the phone to these. Use `native_names=()` for an agent without phone actions. Completion and configured memory tools remain available. Framework extensions use `@tool` from `mobilerun.core.extensions`. The `AgentOperator` name and `extensions=` parameter still work. See the [tool selection guide](src/mobilerun_agents/agent/operators/README.md#tool-selection-and-compatibility).
 
 For a login screen already open in the target app, supply one credential and allow taps to focus the password field. Here `values` is a caller-provided mapping of package names to credential names and fields.
 
@@ -74,7 +77,7 @@ from mobilerun_core.domains import DictCredentials
 
 vault = DictCredentials(values)
 login = await vault.get("com.example.app/login")
-agent = AgentOperator(extensions=[login], native_names={"tap_element"}, mask_screens=True)
+agent = MobilerunAgent(tools=[login], native_names={"tap_element"}, mask_screens=True)
 result = await agent.do(device, "Tap the password field and enter the saved login password.")
 ```
 
@@ -84,8 +87,7 @@ The credential tool types a field by reference. The model does not need the pass
 
 See the [model-free operator](tests/demo/foreground_operator.py) and its
 [offline Tasks tests](tests/unit/test_public_operator_example.py). The operator takes an app ID,
-checks foreground focus before each launch and verifies the result. Passing `extensions=[]`
-allows observation alone.
+checks foreground focus before each launch and verifies the result. Passing `extensions=[phone.tap]` leaves the launch action unavailable.
 
 Declare `PLUGIN_API_VERSION = 1` in the entry module and register the class in `pyproject.toml`.
 
@@ -141,7 +143,7 @@ Product telemetry sends `run_started` (including the raw task goal and settings)
 
 ### Secrets
 
-Both outputs are raw by default. Use `mask_screens=True` / `--mask` for model input and `mask_recordings=True` / `--mask-recording` for operator-owned full evidence (`--full-evidence` on `agent run`). Each replaces password and held vault values in its UI tree text, descriptions and hints with `***` and blacks out their screenshot areas. Borrowed recordings keep their own `ScreenRecording(mask=...)` setting. Pass individual credentials through `extensions=`. A borrowed screen recorder must cover the same objects that supply masking values. Mailboxes and their bound methods need no masking entry. Matching uses exact strings, so transformed or partial values may remain visible. Masking only uses values already held locally.
+Both outputs are raw by default. Use `mask_screens=True` / `--mask` for model input and `mask_recordings=True` / `--mask-recording` for operator-owned full evidence (`--full-evidence` on `agent run`). Each replaces password and held vault values in its UI tree text, descriptions and hints with `***` and blacks out their screenshot areas. Borrowed recordings keep their own `ScreenRecording(mask=...)` setting. Pass individual credentials through `tools=`. A borrowed screen recorder must cover the same objects that supply masking values. Mailboxes and their bound methods need no masking entry. Matching uses exact strings, so transformed or partial values may remain visible. Masking only uses values already held locally.
 
 When masking is enabled, screenshots are withheld if the tree is unavailable or a sensitive region has unusable bounds. The tree and screenshot are separate device reads, so other sensitive content can still appear. Raw tap targets (for example `snapshot.element(i).text`) are not masked. Treat screen data and recordings as sensitive.
 

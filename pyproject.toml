@@ -71,5 +71,5 @@ macro-agent = "mobilerun_agents.cli.macro_agent.group:macro_agent"
 agent_macro = "mobilerun_agents.cli.macro_agent.replay:replay_handoff"
 
 [project.entry-points."mobilerun.operators"]
-agent = "mobilerun_agents:AgentOperator"
+agent = "mobilerun_agents:MobilerunAgent"
 planning = "mobilerun_agents:PlanningOperator"

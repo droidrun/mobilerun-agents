@@ -3,7 +3,7 @@
 import click
 from mobilerun.cli.base import menu, prompts
 from mobilerun.cli.devices.base.device import device_command
-from mobilerun.core.operator import load_operator
+from mobilerun.core.operator import CloudAgentOperator, load_operator
 from mobilerun.core.operator.bindings import Device
 from mobilerun.core.runs import recording_scope
 from mobilerun.errors import PluginAPIVersionError
@@ -14,7 +14,7 @@ from pydantic import BaseModel
 from mobilerun_agents.agent.action_selector.loader import build_setup
 from mobilerun_agents.agent.auth import CredentialMissing
 from mobilerun_agents.agent.logs import configure_cli_logging
-from mobilerun_agents.agent.operators.agent import AgentOperator
+from mobilerun_agents.agent.operators.agent import MobilerunAgent
 from mobilerun_agents.agent.operators.planning import PlanningOperator
 from mobilerun_agents.cli.agent.configuration import VISION_MODES, load_config
 from mobilerun_agents.config.loader import ConfigLoader
@@ -100,7 +100,8 @@ async def run(
                 if operator_name:
                     factory = load_operator(operator_name)
                     try:
-                        operator = factory(extensions=None)
+                        extensions = None if issubclass(factory, CloudAgentOperator) else ()
+                        operator = factory(extensions=extensions)
                     except TypeError as exc:
                         raise click.ClickException(
                             f"Operator '{operator_name}' could not be constructed: {exc}"
@@ -118,7 +119,7 @@ async def run(
                             mask_recordings=mask_recordings,
                         )
                         if spec.planner is not None
-                        else AgentOperator(
+                        else MobilerunAgent(
                             selector=spec.selector,
                             full_evidence=full_evidence,
                             mask_screens=mask_screens,

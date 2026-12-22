@@ -31,7 +31,7 @@ def test_metadata():
     assert "mobilerun" not in sources
     groups = data["entry-points"]
     assert groups["mobilerun.operators"] == {
-        "agent": "mobilerun_agents:AgentOperator",
+        "agent": "mobilerun_agents:MobilerunAgent",
         "planning": "mobilerun_agents:PlanningOperator",
     }
     assert set(groups["mobilerun.macro_handoff"]) == {"agent_macro"}

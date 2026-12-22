@@ -33,7 +33,7 @@ here. The registry receives prepared callables and immutable facts. It never bin
   Mailbox and phone-number outbound `send` methods are reserved for the host, not
   the model. Unrelated extensions can expose a `send` tool.
   The operator compiles tools from the selected extensions.
-  Pass individual credentials through `extensions=` to type by reference.
+  Pass individual credentials through `tools=` to type by reference.
 - A borrowed recorder must use the same phone. Replayable extension calls group
   their core actions and keep validated input keys (including wire aliases).
   Vault input records its credential reference. Opaque extension aliases have
@@ -47,7 +47,7 @@ here. The registry receives prepared callables and immutable facts. It never bin
 Give the agent a run-local tool. Running the operator can use LLM tokens.
 
 ```python
-from mobilerun_agents import AgentOperator
+from mobilerun_agents import MobilerunAgent
 from mobilerun_agents.agent.tools import ActionResult, tool
 
 @tool
@@ -55,7 +55,7 @@ async def warehouse_label(aisle: int) -> ActionResult:
     """Return the printed warehouse label for an aisle number."""
     return ActionResult(success=True, summary=f"Aisle {aisle:02d}")
 
-operator = AgentOperator(tools=(warehouse_label,))
+operator = MobilerunAgent(tools=(warehouse_label,))
 result = await operator.do(device, "Find the shelf marked with the label for aisle 4")
 ```
 

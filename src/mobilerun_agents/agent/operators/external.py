@@ -5,7 +5,7 @@ from copy import copy
 from functools import cached_property
 from typing import Self, TypeVar
 
-from mobilerun.core.operator import Operator, load_operator
+from mobilerun.core.operator import CloudAgentOperator, Operator, load_operator
 from mobilerun.core.operator.bindings import Device
 from mobilerun.models.results import ExecutionResult
 from pydantic import BaseModel
@@ -31,7 +31,11 @@ class ExternalOperator(Operator):
 
     @cached_property
     def _operator(self) -> Operator:
-        return load_operator(self._plugin)(extensions=self.selection)
+        factory = load_operator(self._plugin)
+        selection = self.selection
+        if selection is None and not issubclass(factory, CloudAgentOperator):
+            selection = ()
+        return factory(extensions=selection)
 
     async def _execute(
         self,

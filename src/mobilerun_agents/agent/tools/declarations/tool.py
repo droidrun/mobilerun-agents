@@ -32,9 +32,12 @@ class Tool:
         )
 
     @classmethod
-    def from_callable(cls, function: Callable[..., Awaitable[Any]]) -> Tool:
+    def from_callable(cls, function: object) -> Tool:
         if not inspect.iscoroutinefunction(function) or not inspect.getdoc(function):
-            raise TypeError("Tools must be async functions with a docstring")
+            raise TypeError(
+                "tools= takes async functions with a docstring, devices, "
+                "mailboxes and other domain objects, or their methods."
+            )
         hints = get_type_hints(function, include_extras=True)
         injected: dict[str, str] = {}
         fields: dict[str, Any] = {}

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add `MobilerunAgent` with one `tools=` list for functions and domain selections, runnable directly or through `Tasks`.
+
 - Accept plain async functions with docstrings in `tools=` and validate them when constructing the operator.
 
 - Record tools passed through `tools=` as `tool_call` rows with their arguments and omit those rows from macros.

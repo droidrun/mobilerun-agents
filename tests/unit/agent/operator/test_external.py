@@ -3,7 +3,7 @@ from importlib.metadata import EntryPoint
 
 import pytest
 from mobilerun.core.extensions import Extension
-from mobilerun.core.operator import Operator
+from mobilerun.core.operator import CloudAgentOperator, Operator
 from mobilerun.core.operator.helpers import plugins
 from mobilerun.errors.operator_plugins import OperatorPluginError
 from mobilerun.models.results import ExecutionResult, ExpectationVerdict
@@ -140,7 +140,7 @@ async def test_external_operator_forwards_original_selection(install_plugin):
     async with fake_device() as device:
         for selection in (None, [], ()):
             await ExternalOperator("inventory", extensions=selection).do(device, "Count items")
-        assert supplied == [None, (), ()]
+        assert supplied == [(), (), ()]
 
         tap = device.tap
         grants = [tap]
@@ -150,6 +150,26 @@ async def test_external_operator_forwards_original_selection(install_plugin):
         assert supplied[-1] is selected.selection
         [action] = supplied[-1]
         assert action is tap
+
+
+@pytest.mark.anyio
+async def test_external_cloud_plugin_distinguishes_omitted_and_empty_selection(install_plugin):
+    supplied = []
+
+    class Plugin(CloudAgentOperator):
+        def __init__(self, *, extensions):
+            supplied.append(extensions)
+
+        async def do(self, device, instruction, **kwargs):
+            return ExecutionResult(success=True, device="demo")
+
+    install_plugin(Plugin)
+    async with fake_device() as device:
+        for selection in (None, ()):
+            assert (
+                await ExternalOperator("inventory", extensions=selection).do(device, "Finish")
+            ).success
+    assert supplied == [None, ()]
 
 
 @pytest.mark.anyio

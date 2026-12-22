@@ -177,7 +177,7 @@ async def test_borrowed_unmasked_screen_recorder_still_masks_agent_evidence(monk
 
 @pytest.mark.anyio
 async def test_borrowed_unmasked_recorder_omits_agent_thought(tmp_path):
-    from mobilerun_agents import AgentOperator, Selection
+    from mobilerun_agents import MobilerunAgent, Selection
     from mobilerun_agents.agent.action_selector import ActionSelector
     from mobilerun_agents.agent.models.selection import SelectedCall
 
@@ -201,7 +201,7 @@ async def test_borrowed_unmasked_recorder_omits_agent_thought(tmp_path):
 
     phone = fake_device()
     async with ScreenRecording(phone, runs_dir=tmp_path, mask=False) as recorder:
-        result = await AgentOperator(Selector(), recorder=recorder, mask_recordings=True).do(
+        result = await MobilerunAgent(Selector(), recorder=recorder, mask_recordings=True).do(
             phone, "goal"
         )
         assert result.success
@@ -450,7 +450,7 @@ def test_loader_does_not_reapply_env_to_context_override(monkeypatch, tmp_path, 
 async def test_borrowed_screen_requires_only_masking_resources(tmp_path, bound):
     from mobilerun_core.testing import FakeMailbox
 
-    from mobilerun_agents import AgentOperator, Selection
+    from mobilerun_agents import MobilerunAgent, Selection
     from mobilerun_agents.agent.models.selection import SelectedCall
 
     mailbox = FakeMailbox()
@@ -465,7 +465,7 @@ async def test_borrowed_screen_requires_only_masking_resources(tmp_path, bound):
             assert "***" in state.current.ui.formatted_text
             assert "mailbox_wait_for_otp" in registry.by_name
             assert ("mailbox_messages" in registry.by_name) is not bound
-            assert "tap" not in registry.by_name
+            assert "tap" in registry.by_name
             return Selection(
                 calls=[
                     SelectedCall(
@@ -476,7 +476,7 @@ async def test_borrowed_screen_requires_only_masking_resources(tmp_path, bound):
                 ]
             )
 
-    operator = AgentOperator(
+    operator = MobilerunAgent(
         Finish(),
         extensions=[credential, mailbox.wait_for_otp if bound else mailbox],
         mask_screens=True,

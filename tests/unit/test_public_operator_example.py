@@ -26,7 +26,7 @@ def test_runs_only_selected_action_and_checks_focus() -> None:
     async def run() -> None:
         async with FakeDevice.build() as phone:
             operator = ForegroundOperator(extensions=[phone.start_app])
-            tasks = Tasks(device=phone, operator=operator)
+            tasks = Tasks(device=phone, agent=operator)
             for steps in (1, 0):
                 task = await tasks.run(task="com.example.notes", max_steps=1)
                 result = await wait_or_stop(task)
@@ -37,10 +37,10 @@ def test_runs_only_selected_action_and_checks_focus() -> None:
     asyncio.run(run())
 
 
-def test_empty_selection_denies_launch() -> None:
+def test_explicit_tap_selection_denies_launch() -> None:
     async def run() -> None:
         async with FakeDevice.build() as phone:
-            tasks = Tasks(device=phone, operator=ForegroundOperator(extensions=[]))
+            tasks = Tasks(device=phone, agent=ForegroundOperator(extensions=[phone.tap]))
             result = await wait_or_stop(await tasks.run(task="com.example.notes"))
             assert not result.succeeded
             assert result.message == "start_app unavailable"
@@ -55,7 +55,7 @@ def test_missing_focus_prevents_launch() -> None:
             screen = await phone.observe(screenshot=False)
             with patch.object(phone, "observe", return_value=replace(screen, focused_app=None)):
                 operator = ForegroundOperator(extensions=[phone.start_app])
-                tasks = Tasks(device=phone, operator=operator)
+                tasks = Tasks(device=phone, agent=operator)
                 result = await wait_or_stop(await tasks.run(task="com.example.notes"))
             assert not result.succeeded
             assert result.message == "Foreground app unavailable"
@@ -69,9 +69,7 @@ def test_unchanged_focus_exhausts_budget() -> None:
         async with FakeDevice.build() as phone:
             initial = await phone.observe(screenshot=False)
             with patch.object(phone, "observe", return_value=initial):
-                tasks = Tasks(
-                    device=phone, operator=ForegroundOperator(extensions=[phone.start_app])
-                )
+                tasks = Tasks(device=phone, agent=ForegroundOperator(extensions=[phone.start_app]))
                 result = await wait_or_stop(await tasks.run(task="com.example.notes", max_steps=1))
             assert not result.succeeded
             assert result.message == "Step limit reached"

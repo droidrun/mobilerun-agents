@@ -14,7 +14,7 @@
 
 A custom selector can read the turn prompt with `await memory.read(ctx)` and return `Selection(calls=[SelectedCall(...)])`. The LlamaIndex bridge reads live run memory without copying it.
 
-**Examples:** `DelegatingSelector(DecisionSelector(TypeSafeDecisionModel(), vision="off", exclude={"press_button"}), LlamaIndexLLMSelector(llm, vision="on"))` pairs tree-only Jev with an LLM that consumes the observation's screenshot when called, while excluding system-button choices. Pass it as `AgentOperator(selector=selector)`. The workflow passes the run's registry into every selection call.
+**Examples:** `DelegatingSelector(DecisionSelector(TypeSafeDecisionModel(), vision="off", exclude={"press_button"}), LlamaIndexLLMSelector(llm, vision="on"))` pairs tree-only Jev with an LLM that consumes the observation's screenshot when called, while excluding system-button choices. Pass it as `MobilerunAgent(selector=selector)`. The workflow passes the run's registry into every selection call.
 
 Each selector sets its own `vision` mode: `off` sends the tree without direct coordinate tools; `on` sends tree and image; `only` sends the image and omits indexed tools. Indexed tools are only offered when there are elements. The registry has no vision policy: selectors build their own exclusions for `vision="off"`, `"on"` or `"only"`. A located tap is offered only with `vision="only"`.
 

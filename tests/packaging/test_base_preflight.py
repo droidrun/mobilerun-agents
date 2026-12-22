@@ -22,7 +22,7 @@ def test_preflight_discovers_framework_and_core_imports(preflight, tmp_path):
         "from mobilerun.core.screen import ScreenProvider as View\n"
         "from mobilerun_core import AsyncDevice, StaleElement\n"
         "import mobilerun.core.runs as runs\n"
-        "from mobilerun_agents import AgentOperator\n"
+        "from mobilerun_agents import MobilerunAgent\n"
         "from .mobilerun_core import IgnoreMe\n"
     )
     assert preflight.required_imports(tmp_path) == {

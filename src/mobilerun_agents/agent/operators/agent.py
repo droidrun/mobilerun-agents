@@ -1,6 +1,5 @@
-from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from functools import partial
-from typing import Any
 
 from mobilerun.core.operator.bindings import Device
 from mobilerun.core.runs import ActionRecording
@@ -11,7 +10,6 @@ from mobilerun_agents.agent.action_selector.loader import default_setup
 from mobilerun_agents.agent.memory import BlockFactory
 from mobilerun_agents.agent.memory.memory import RunMemory
 from mobilerun_agents.agent.memory.models import NO_MEMORY_BLOCKS
-from mobilerun_agents.agent.tools import Tool
 from mobilerun_agents.agent.workflows.agent import AgentWorkflow
 from mobilerun_agents.config.loader import ConfigLoader
 
@@ -19,13 +17,13 @@ from .consumers import T, execute_workflow
 from .recording import RecordingOperator
 
 
-class AgentOperator(RecordingOperator):
+class MobilerunAgent(RecordingOperator):
     """Run a direct agent on the caller's device."""
 
     def __init__(
         self,
         selector: ActionSelector | None = None,
-        tools: Sequence[Tool | Callable[..., Awaitable[Any]]] | None = None,
+        tools: Sequence[object] | None = None,
         memory_blocks: Mapping[str, BlockFactory] = NO_MEMORY_BLOCKS,
         record: bool | None = None,
         *,
@@ -36,6 +34,11 @@ class AgentOperator(RecordingOperator):
         mask_screens: bool = False,
         mask_recordings: bool = False,
     ) -> None:
+        """Everything you pass adds to the phone's standard actions.
+
+        Name single phone actions, such as `phone.tap`, to limit the phone to these.
+        Use `native_names=()` for an agent without phone actions.
+        """
         super().__init__(extensions=extensions, tools=tools, native_names=native_names)
         self._selector = selector
         self._memory_blocks = dict(memory_blocks)
@@ -86,3 +89,7 @@ class AgentOperator(RecordingOperator):
             mask_screens=self._mask_screens or config.agent.mask_screens,
             mask_recordings=self._mask_recordings or config.recording.mask_recordings,
         )
+
+
+# Public name in mobilerun-agents 0.1.0.
+AgentOperator = MobilerunAgent
