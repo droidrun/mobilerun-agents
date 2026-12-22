@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Record tools passed through `tools=` as `tool_call` rows with their arguments and omit those rows from macros.
+  Pass credential references as arguments. The built-in `complete` and memory tools produce no recording rows.
+
 - Remove `MacroAgentOperator(indexed_tap_approval=...)` and `mobilerun_agents.agent.approval`. Macro repair needs no grant; drop the argument.
 
 - Known limit: verification codes appear in run data.

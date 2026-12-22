@@ -12,6 +12,7 @@ from mobilerun.core.extensions import (
     bind_atomic,
     function,
     tool_dispatch_guard,
+    tool_hooks,
 )
 from mobilerun.core.operator import Operator
 from mobilerun.core.operator.bindings import NATIVE_NAMES
@@ -55,6 +56,87 @@ def test_tool_invocation_error_uses_code_without_message():
 
 def call(name, **arguments):
     return ToolSelection(tool_id="x", tool_name=name, tool_kwargs=arguments)
+
+
+@pytest.mark.anyio
+async def test_exported_completion_in_registry_stays_out_of_hooks():
+    from mobilerun.core.operator.bindings import RunFacts
+
+    from mobilerun_agents.agent.tools import ToolRegistry, complete
+    from mobilerun_agents.agent.tools.models.results import Completion
+
+    phone = fake_device()
+    registry = ToolRegistry.from_tools([complete], ToolsConfig(), facts=RunFacts.from_device(phone))
+    turn = Turn(device=phone, registry=registry)
+    calls = []
+
+    async def before(call):
+        calls.append(call.name)
+
+    async with tool_hooks(before=before):
+        result = await execute_tool(turn, "complete", success=True, message="private answer")
+
+    assert result == Completion(True, "private answer", None)
+    assert calls == []
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("fails", [False, True])
+@pytest.mark.parametrize(
+    "canonical, name", [("fixture.finish", "fixture__finish"), ("complete", "complete")]
+)
+async def test_supplied_tool_dispatches_validated_arguments_through_hooks(fails, canonical, name):
+    from workflows import Context
+
+    from mobilerun_agents.agent.tools.models.results import Completion
+
+    result = Completion(True, "fixture", None)
+    failure = RuntimeError("fixture error")
+    events = []
+    calls = []
+
+    async def finish(
+        count: Annotated[int, AfterValidator(lambda value: value + 1)],
+        ctx: Context,
+        label: str = "default",
+    ):
+        """Return the fixture completion."""
+        assert ctx is turn.ctx
+        assert (count, label) == (7, "default")
+        if fails:
+            raise failure
+        return result
+
+    finish.__name__ = canonical
+    phone = fake_device()
+    registry = prepare_tools(phone, [tool(finish)], ToolsConfig(), native_names=None)
+    turn = Turn(device=phone, registry=registry)
+
+    async def before(call):
+        calls.append(call)
+
+    async def after(event):
+        events.append(event)
+
+    async with tool_hooks(before=before, after=after):
+        if fails:
+            with pytest.raises(RuntimeError) as caught:
+                await execute_tool(turn, name, count=6)
+            assert caught.value is failure
+        else:
+            assert await execute_tool(turn, name, count=6) is result
+
+    [invocation] = calls
+    [event] = events
+    assert (invocation.name, invocation.canonical_name, invocation.source) == (
+        name,
+        canonical,
+        "local",
+    )
+    assert invocation.arguments == {"count": 7, "label": "default"}
+    assert event.call is invocation
+    assert event.result is (None if fails else result)
+    assert event.exception is (failure if fails else None)
 
 
 class Bench(Extension):

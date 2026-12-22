@@ -4,7 +4,14 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from mobilerun.core.extensions import Extension, compile_tools, function, tool_dispatch_guard
+from mobilerun.core.extensions import (
+    Extension,
+    ToolCall,
+    compile_tools,
+    function,
+    run_tool,
+    tool_dispatch_guard,
+)
 from mobilerun.core.operator import Operator
 from mobilerun.core.runs import ActionRecording, ScreenRecording, recording_scope
 from mobilerun.errors.tools import ToolInvocationError
@@ -225,6 +232,60 @@ async def test_repair_on_full_hook_recording(write_macro):
         result = await operator(source, Repair()).do(phone, "goal")
     assert result.success and taps(driver) == [1, 3, 4]
     assert [row.action.arguments["x"] for row in load_macro(source.with_name("v2.jsonl"))] == [3, 4]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("with_tap", [False, True])
+async def test_repair_excludes_local_tool_evidence(write_macro, with_tap):
+    class LocalRepair(Repair):
+        async def _execute(self, device, instruction, **options):
+            async def lookup():
+                return "fixture"
+
+            await run_tool(ToolCall("lookup", "lookup", {}, "local"), lookup)
+            return await super()._execute(device, instruction, **options)
+
+    source = write_macro([tap(1, 1, fp("original"), fp("ready"))])
+    phone, _ = await screen_phone()
+    repair = LocalRepair((3,) if with_tap else ())
+    async with phone:
+        result = await operator(source, repair).do(phone, "goal", max_steps=1)
+
+    assert audit(result)[0]["action"] == "tool_call"
+    published = source.with_name("v4.jsonl")
+    if with_tap:
+        assert result.success
+        assert result.steps == 1
+        assert [row.action.arguments["x"] for row in load_macro(published)] == [3]
+    else:
+        assert not result.success
+        assert result.steps == 0
+        assert "agent repair was not recorded" in result.answer
+        assert not published.exists()
+
+
+@pytest.mark.anyio
+async def test_extraction_excludes_local_tool_evidence_from_budget(write_macro):
+    class Extract(Repair):
+        async def _execute(self, device, instruction, **options):
+            async def lookup():
+                return "fixture"
+
+            for name in ("first", "second"):
+                await run_tool(ToolCall(name, name, {}, "local"), lookup)
+            return ExecutionResult(
+                success=True, device="fake", steps=1, output=Output(title="ready")
+            )
+
+    source = write_macro([tap(1, 1)])
+    phone, _ = await screen_phone()
+    async with phone:
+        result = await operator(source, Extract()).do(phone, "goal", output=Output, max_steps=2)
+
+    assert result.success
+    assert result.steps == 2
+    assert result.output == Output(title="ready")
+    assert [row["action"] for row in audit(result)] == ["tap", "tool_call", "tool_call"]
 
 
 @pytest.mark.anyio

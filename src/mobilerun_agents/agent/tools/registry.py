@@ -11,7 +11,9 @@ from llama_index.core.tools import BaseTool
 from mobilerun.core.extensions import Tool as FrameworkTool
 from mobilerun.core.extensions import (
     ToolArgumentsError,
+    ToolCall,
     ToolCallInfo,
+    run_tool,
     tool_dispatch_guard,
 )
 from mobilerun.core.operator.bindings import (
@@ -197,8 +199,16 @@ class ToolRegistry:
             if entry.extension is not None:
                 return await self._invoke_extension(entry, call)
             parsed = entry.validate(call.tool_kwargs)
-            if entry.local is not None:
-                return await entry.local.invoke(ctx, device=None, arguments=parsed)
+            local = entry.local
+            if local is not None:
+                if local.internal:
+                    return await local.invoke(ctx, device=None, arguments=parsed)
+                return await run_tool(
+                    lambda: ToolCall(
+                        call.tool_name, entry.tool.metadata.canonical_name, dict(parsed), "local"
+                    ),
+                    lambda: local.invoke(ctx, device=None, arguments=parsed),
+                )
             assert entry.action is not None
             return await self._invoke_native(entry.action, ctx, dict(parsed))
 

@@ -1,3 +1,5 @@
+from dataclasses import replace
+
 from ..models.results import Completion
 from .decorator import tool
 
@@ -8,3 +10,6 @@ async def complete(
 ) -> Completion:
     """Mark the task as complete."""
     return Completion(success, message, output)
+
+
+complete = replace(complete, internal=True)

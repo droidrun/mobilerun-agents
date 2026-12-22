@@ -82,7 +82,10 @@ Pass an individual credential or a bound method such as `extensions=[box.wait_fo
 
 Direct and planning operators borrow the caller's `Device` and explicit `extensions=`. Use `do()` for instructions and `expect()` for typed verification. Framework tools are compiled once per run; add-on `@tool` declarations still go in `tools=`. The caller keeps ownership of the device and extensions.
 
-An extension instance cannot be recorded by two concurrent runs. Use a separate instance per concurrent run, or use `record=False`.
+Tools supplied through `tools=` appear with their arguments in `tool_call` recording rows, which macros omit.
+Pass credential references as arguments. The built-in `complete` and memory tools produce no recording rows.
+A caller's own `complete` records its message, `mask_recordings` leaves tool arguments visible, and
+`full_evidence=True` also captures the screen before and after each supplied tool call.
 
 `record=` overrides `MOBILERUN_AGENT_RECORDING_ENABLED`, then `agents.yaml` (`recording.enabled`, default `true`). An enclosing recording veto takes priority. The default `ActionRecording` installs device hooks without taking extra screenshots. `full_evidence=True` also saves before/after screen evidence. Both outputs are raw by default. Use `mask_screens=True` / `--mask` for model input and `mask_recordings=True` / `--mask-recording` for operator-owned full evidence (`--full-evidence` on `agent run`). Each replaces password and held vault values in its UI tree text, descriptions and hints with `***` and blacks out their screenshot areas. Borrowed recordings keep their own `ScreenRecording(mask=...)` setting. To reuse hooks, pass an already-entered recorder for the same device with `recorder=` at construction or on a single `do()` call. Construct it with the same extension instances as the operator so extension calls are recorded and held values can be masked when enabled. The caller owns a borrowed recorder; the operator does not finalize or detach it or export a macro from it. For a run it creates, the operator publishes a versioned macro only after successful completion with replayable actions.
 

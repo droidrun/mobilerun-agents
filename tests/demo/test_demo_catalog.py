@@ -386,10 +386,12 @@ def test_catalog_runs_with_fakes(
     if name == "custom_tool":
         run_dir = next((tmp_path / "runs").glob("*"))
         assert json.loads((run_dir / "run.json").read_text())["status"] == "succeeded"
-        assert {"kind": "tool", "text": "note", "step_ids": []} in json.loads(
+        row = json.loads((run_dir / "steps.jsonl").read_text())
+        assert row["action"] == "tool_call"
+        assert row["args"] == {"name": "note", "arguments": {"text": "80%"}}
+        assert {"kind": "tool", "text": "note", "step_ids": [row["i"]]} in json.loads(
             (run_dir / "agent.json").read_text()
         )
-        assert (run_dir / "steps.jsonl").is_file()
 
 
 def test_reset_stops_foreground_before_home(demo):
