@@ -62,7 +62,6 @@ def test_agent_macro_entry_point_accepts_resolved_target(monkeypatch, tmp_path):
     handoff(provider="openai", model="example", **options)
     assert len(calls) == 1
     config = calls[0][1].pop("config")
-    assert calls[0][1].pop("hitl_gate") is calls[0][1].pop("indexed_tap_approval")
     assert calls[0][1] == dict(options, mask_recordings=False, mask_screens=False)
     assert not loaded_config.profiles
     assert config.profiles["recovery"].model == "example"

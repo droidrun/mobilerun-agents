@@ -116,7 +116,7 @@ async def test_indexed_tap_eligibility_agrees_between_selectors_and_dispatch(
         driver.ui_tree["a11y_tree"][0].update(isClickable=clickable, isLongClickable=True)
     if secure:
         driver.ui_tree["a11y_tree"][0]["isPassword"] = True
-    async with fake_device(driver=driver, hitl_gate=lambda *_: True) as device:
+    async with fake_device(driver=driver) as device:
         screen = StepScreen(ScreenProvider(device).observe)
         snapshot = await screen.observe()
         (row,) = snapshot.ui.elements

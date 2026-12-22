@@ -61,10 +61,7 @@ def test_live_observation_keeps_prefilled_password_field_targetable():
             }
         )
 
-        async def approve(action, args):
-            return action == "device.tap_element"
-
-        async with fake_device(driver=driver, hitl_gate=approve) as device:
+        async with fake_device(driver=driver) as device:
             screen = StepScreen(ScreenProvider(device, mask=True).observe)
             snapshot = await screen.observe()
             assert (await _tap_index(device, screen, snapshot)).success
@@ -290,16 +287,10 @@ def test_screen_comparison_ignores_image_formatting_but_detects_visible_text_cha
     asyncio.run(check())
 
 
-def test_index_revalidates_original_target_after_approval():
+def test_index_revalidates_original_target_before_dispatch():
     async def check():
         driver = FakeDriver()
-        approvals = []
-
-        async def approve(action, args):
-            approvals.append(action)
-            return True
-
-        async with fake_device(driver=driver, hitl_gate=approve) as device:
+        async with fake_device(driver=driver) as device:
             native = await device.observe()
             driver.calls.clear()
             assert native.elements
@@ -312,7 +303,6 @@ def test_index_revalidates_original_target_after_approval():
             snapshot = await screen.observe()
             result = await _tap_index(device, screen, snapshot.model_copy(deep=True))
             assert not result.success and "StaleElement" in result.summary
-            assert approvals == ["device.tap_element"]
             assert scripted.calls == [("get_state", False), ("get_state", False)]
             assert driver.calls == []
 

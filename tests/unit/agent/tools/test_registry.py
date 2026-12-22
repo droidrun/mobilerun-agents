@@ -154,9 +154,7 @@ async def test_native_uses_core_dispatch_once_and_safe_failure(tmp_path):
 @pytest.mark.anyio
 async def test_projected_index_must_still_match_native_observation():
     driver = FakeDriver()
-    async with fake_device(
-        driver=driver, hitl_gate=lambda action, _: action == "device.tap_element"
-    ) as phone:
+    async with fake_device(driver=driver) as phone:
         observed = await phone.observe()
         phone.state_provider = ScriptedStateProvider(observed, replace(observed, elements=()))
         screen = StepScreen(ScreenProvider(phone).observe)
@@ -174,12 +172,9 @@ async def test_index_projection_cannot_dispatch_on_another_core_handle():
     left = FakeDriver(device_id="left")
     right = FakeDriver(device_id="right")
 
-    def approve(action, _):
-        return action == "device.tap_element"
-
     async with (
-        fake_device(driver=left, hitl_gate=approve) as phone,
-        fake_device(driver=right, hitl_gate=approve) as other,
+        fake_device(driver=left) as phone,
+        fake_device(driver=right) as other,
     ):
         screen = StepScreen(ScreenProvider(other).observe)
         snapshot = await screen.observe()

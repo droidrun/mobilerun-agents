@@ -2,7 +2,7 @@ import asyncio
 from dataclasses import replace
 
 import pytest
-from mobilerun_core import Device, HitlDenied, LocalDevices, Secret, UnsupportedOperation
+from mobilerun_core import Device, LocalDevices, Secret, UnsupportedOperation
 
 
 def test_driver_routes_calls_without_retaining_input() -> None:
@@ -67,29 +67,6 @@ def test_provider_replays_script_and_distinct_final_state() -> None:
             ("get_state", True),
             ("get_final_state", True),
         ]
-
-    asyncio.run(run())
-
-
-def test_fake_device_passes_through_hitl_gate() -> None:
-    from tests.unit.device_fixtures import FakeDriver, fake_device
-
-    async def run() -> None:
-        driver = FakeDriver()
-        async with fake_device(driver=driver) as device:
-            with pytest.raises(HitlDenied):
-                await device.uninstall_app("example.app")
-        assert not driver.calls
-
-        async def approve(action: str, args: dict[str, object]) -> bool:
-            return action == "device.uninstall_app" and args == {
-                "device_id": "memory",
-                "app_id": "example.app",
-            }
-
-        async with fake_device(driver=driver, hitl_gate=approve) as device:
-            await device.uninstall_app("example.app")
-        assert driver.calls == [("uninstall_app", ("example.app",), {})]
 
     asyncio.run(run())
 

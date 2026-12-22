@@ -6,7 +6,6 @@ from typing import Unpack
 import click
 from mobilerun.macro.cli.replay import ReplayOptions, replay_options, run_replay
 
-from mobilerun_agents.agent.approval import IndexedTapApproval
 from mobilerun_agents.cli.agent.configuration import load_config
 from mobilerun_agents.config.user_config import LLMProfile
 from mobilerun_agents.macro_agent import MacroAgentOperator
@@ -65,13 +64,10 @@ def replay_handoff(
         config.default_setup = None
         config.setups = {}
         config.profiles = {"recovery": LLMProfile(provider=provider, model=model)}
-    approval = IndexedTapApproval()
     run_replay(
         MacroAgentOperator,
         config=config,
         extensions=extensions,
-        hitl_gate=approval,
-        indexed_tap_approval=approval,
         mask_screens=mask or config.agent.mask_screens,
         mask_recordings=mask_recording or config.recording.mask_recordings,
         **options,
