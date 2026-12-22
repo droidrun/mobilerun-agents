@@ -484,13 +484,14 @@ def test_acted_links_each_tool_to_its_committed_primitives(tmp_path, monkeypatch
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("internal", ["complete", "note"])
+@pytest.mark.parametrize("internal", ["complete", "explicit_complete", "note"])
 async def test_recorded_operator_keeps_internal_tool_arguments_out_of_hooks(
     tmp_path, monkeypatch, internal
 ):
     from mobilerun.core.extensions import tool_hooks
 
     from mobilerun_agents import AgentOperator, tool
+    from mobilerun_agents.agent.tools import complete as builtin_complete
     from mobilerun_agents.config.loader import ConfigLoader
     from mobilerun_agents.config.user_config import MobileConfig
 
@@ -516,21 +517,20 @@ async def test_recorded_operator_keeps_internal_tool_arguments_out_of_hooks(
     choices.append(finish)
     config = MobileConfig(tracing={"enabled": False})
     config.memory.executor.blocks.append("notes")
-    agent = AgentOperator(Selector(choices, lambda state: None), tools=[lookup], record=True)
+    tools = [lookup, builtin_complete] if internal == "explicit_complete" else [lookup]
+    agent = AgentOperator(Selector(choices, lambda state: None), tools=tools, record=True)
     with ConfigLoader.override(config):
         async with tool_hooks(before=before):
             result = await agent.do(fake_device(), "fixture goal")
 
     assert result.success
-    assert internal not in calls
+    assert calls == ["lookup"]
     steps = (Path(result.trajectory_path) / "steps.jsonl").read_text()
     assert marker not in steps
 
 
 @pytest.mark.anyio
-async def test_tool_only_run_links_row_without_attempting_macro_export(
-    tmp_path, monkeypatch, caplog
-):
+async def test_tool_only_run_links_row_without_publishing_a_macro(tmp_path, monkeypatch):
     from mobilerun_agents import AgentOperator, tool
     from mobilerun_agents.config.loader import ConfigLoader
     from mobilerun_agents.config.user_config import MobileConfig
@@ -538,7 +538,6 @@ async def test_tool_only_run_links_row_without_attempting_macro_export(
     monkeypatch.setenv("MOBILERUN_RUNS_DIR", str(tmp_path / "runs"))
     macros = tmp_path / "macros"
     monkeypatch.setenv("MOBILERUN_MACRO_DIRECTORY", str(macros))
-    caplog.set_level(logging.DEBUG, logger="mobilerun_agents.agent.operators.consumers")
 
     @tool
     async def lookup(ref: str) -> str:
@@ -558,7 +557,6 @@ async def test_tool_only_run_links_row_without_attempting_macro_export(
     entries = json.loads((folder / "agent.json").read_text())
     assert [entry["step_ids"] for entry in entries if entry["kind"] == "tool"] == [[row["i"]], []]
     assert not list(macros.rglob("*.jsonl"))
-    assert "No macro published" not in caplog.text
 
 
 @pytest.mark.parametrize("record", [False, True])

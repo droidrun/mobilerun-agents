@@ -116,6 +116,8 @@ The framework writes `run.json`, `steps.jsonl`, and, for full recording, `screen
 
 Tools supplied through `tools=` appear with their arguments in `tool_call` recording rows, which macros omit.
 Pass credential references as arguments. The built-in `complete` and memory tools produce no recording rows.
+A caller's own `complete` records its message, `mask_recordings` leaves tool arguments visible, and
+`full_evidence=True` also captures the screen before and after each supplied tool call.
 
 Use `mobilerun --debug agent run …` for selector choices, model-call diagnostics, run details and tracebacks. Treat run data, screenshots and macros as private device data.
 

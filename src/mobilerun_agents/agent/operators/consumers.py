@@ -105,7 +105,7 @@ def prepare_tools(
             )
         local.append(member)
     if not any(member.function.__name__ == "complete" for member in local):
-        local.append(replace(complete, internal=True))
+        local.append(complete)
     return ToolRegistry.from_tools(
         local,
         tool_config,
@@ -232,10 +232,7 @@ def _export(folder: Path) -> None:
     path = folder / "steps.jsonl"
     try:
         with path.open(encoding="utf-8") as file:
-            has_success = any(
-                (row := RunStep.model_validate_json(line)).ok and row.action.scope != "tool"
-                for line in file
-            )
+            has_success = any(RunStep.model_validate_json(line).ok for line in file)
         if has_success:
             build_macro(path, folder.name)
     except (OSError, ValidationError, MacroError):

@@ -79,21 +79,17 @@ async def _owned_recording(
             recorder.finish(status, failed_step=active_step)
 
 
-def _handoff_rows(run_dir: Path, step_ids: list[int]) -> tuple[list[RunStep], int]:
+def _handoff_rows(run_dir: Path, step_ids: list[int]) -> list[RunStep]:
     if not step_ids:
-        return [], 0
+        return []
     collected = set(step_ids)
-    rows = []
     with (run_dir / "steps.jsonl").open(encoding="utf-8") as file:
-        for line in file:
-            row = RunStep.model_validate_json(line)
-            if row.i not in collected:
-                continue
-            if row.action.scope == "tool":
-                collected.remove(row.i)
-            else:
-                rows.append(row)
-    return rows, len(collected)
+        return [
+            row
+            for line in file
+            if (row := RunStep.model_validate_json(line)).i in collected
+            and row.action.scope != "tool"
+        ]
 
 
 def _publish(target: Path, run_dir: Path, steps: list[MacroStep]) -> Path:
@@ -371,12 +367,12 @@ class MacroAgentOperator(MacroOperator):
                             None if max_steps is None else max_steps - used,
                             recorder,
                         )
-                    repair_rows, recorded_count = _handoff_rows(run_dir, repair_ids)
-                    used += max(repair.steps or 0, recorded_count)
+                    repair_rows = _handoff_rows(run_dir, repair_ids)
+                    used += max(repair.steps or 0, len(repair_rows))
                     if not repair.success or (max_steps is not None and used > max_steps):
                         failure = f"{mismatch}; agent repair failed"
                         return False
-                    if not recorded_count:
+                    if not repair_rows:
                         failure = f"{mismatch}; agent repair was not recorded"
                         return False
                     if not compare_states(
@@ -396,7 +392,6 @@ class MacroAgentOperator(MacroOperator):
                         or not rows
                         or mismatch.phase == "action"
                         or not entry_matches
-                        or len(repair_rows) != recorded_count
                         or any(row.before is None or row.after is None for row in rows)
                         or not compare_states(step.after, rows[-1].after, player.state_threshold)
                         or any(
@@ -462,10 +457,10 @@ class MacroAgentOperator(MacroOperator):
                     extraction = await self._handoff(
                         device, prompt, deadline, remaining, recorder, output
                     )
-                recorded_count = 0
-                if recorder is not None:
-                    _, recorded_count = _handoff_rows(recorder.run_dir, extraction_ids)
-                used += max(extraction.steps or 0, recorded_count)
+                extraction_rows: list[RunStep] = []
+                if extraction_ids and recorder is not None:
+                    extraction_rows = _handoff_rows(recorder.run_dir, extraction_ids)
+                used += max(extraction.steps or 0, len(extraction_rows))
                 if not extraction.success or (max_steps is not None and used > max_steps):
                     return result(False, "Macro output extraction failed")
                 if not isinstance(extraction.output, BaseModel):

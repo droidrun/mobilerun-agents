@@ -59,6 +59,28 @@ def call(name, **arguments):
 
 
 @pytest.mark.anyio
+async def test_exported_completion_in_registry_stays_out_of_hooks():
+    from mobilerun.core.operator.bindings import RunFacts
+
+    from mobilerun_agents.agent.tools import ToolRegistry, complete
+    from mobilerun_agents.agent.tools.models.results import Completion
+
+    phone = fake_device()
+    registry = ToolRegistry.from_tools([complete], ToolsConfig(), facts=RunFacts.from_device(phone))
+    turn = Turn(device=phone, registry=registry)
+    calls = []
+
+    async def before(call):
+        calls.append(call.name)
+
+    async with tool_hooks(before=before):
+        result = await execute_tool(turn, "complete", success=True, message="private answer")
+
+    assert result == Completion(True, "private answer", None)
+    assert calls == []
+
+
+@pytest.mark.anyio
 @pytest.mark.parametrize("fails", [False, True])
 @pytest.mark.parametrize(
     "canonical, name", [("fixture.finish", "fixture__finish"), ("complete", "complete")]
