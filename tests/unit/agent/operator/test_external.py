@@ -110,6 +110,20 @@ def test_external_agent_subclass_receives_extensions(install_plugin):
     assert wrapper._operator.selection == (mailbox,)
 
 
+@pytest.mark.filterwarnings("error:extensions= is deprecated:DeprecationWarning")
+def test_external_plugin_with_inherited_agent_constructor_does_not_warn(install_plugin):
+    class Plugin(MobilerunAgent):
+        pass
+
+    install_plugin(Plugin)
+    wrapper = ExternalOperator("inventory", extensions=[FakeMailbox()])
+
+    assert {tool.name for tool in wrapper._operator.tools()} == {
+        "mailbox_messages",
+        "mailbox_wait_for_otp",
+    }
+
+
 @pytest.mark.anyio
 async def test_external_operator_rejects_bad_pairing_before_dispatch(install_plugin):
     checks = []

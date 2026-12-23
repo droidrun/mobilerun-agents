@@ -38,8 +38,9 @@ class ExternalOperator(Operator):
         selection = self.selection
         if selection is None and not issubclass(factory, CloudAgentOperator):
             selection = ()
-        uses_agent_tools = bool(selection) and (
-            factory is MobilerunAgent or factory is PlanningOperator
+        uses_agent_tools = bool(selection) and factory.__init__ in (
+            MobilerunAgent.__init__,
+            PlanningOperator.__init__,
         )
         if uses_agent_tools:
             agent_factory = cast(type[MobilerunAgent] | type[PlanningOperator], factory)
