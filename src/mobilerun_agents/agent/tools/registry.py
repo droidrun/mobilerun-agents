@@ -21,6 +21,7 @@ from mobilerun.core.operator.bindings import (
     InvalidOperation,
     RunFacts,
 )
+from mobilerun.models.context import JSONValue
 from pydantic import BaseModel, ValidationError
 
 from mobilerun_agents.agent.models.selection import SelectedCall
@@ -140,7 +141,7 @@ class ToolRegistry:
         goal: str = "",
         include: Sequence[BaseTool] = (),
     ) -> tuple[AtomicTool, ...]:
-        options = await expand_atomic_tools(
+        return await expand_atomic_tools(
             self.tools(exclude, include),
             _AtomicInput(
                 self.facts.buttons,
@@ -154,15 +155,16 @@ class ToolRegistry:
                 self.config,
                 self.decision_config,
             ),
+            self._accepts_atomic_arguments,
         )
-        return tuple(option for option in options if self._accepts_atomic_arguments(option))
 
-    def _accepts_atomic_arguments(self, option: AtomicTool) -> bool:
-        match self._entries.get(option.action.name):
-            case ToolEntry(extension=FrameworkTool()) as entry:
+    def _accepts_atomic_arguments(self, name: str, arguments: dict[str, JSONValue]) -> bool:
+        entry = self._entries.get(name)
+        match entry:
+            case ToolEntry(extension=FrameworkTool()) | ToolEntry(local=Tool(internal=False)):
                 try:
-                    entry.validate(dict(option.action.arguments))
-                except ToolArgumentsError:
+                    entry.validate(arguments)
+                except (ToolArgumentsError, ValidationError):
                     return False
         return True
 
