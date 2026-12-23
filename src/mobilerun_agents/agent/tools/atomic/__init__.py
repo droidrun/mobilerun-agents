@@ -1,7 +1,6 @@
 """Expand the registry into fixed options for decision models."""
 
 from collections.abc import Callable, Sequence
-from functools import partial
 
 from llama_index.core.tools import BaseTool
 from mobilerun.models.context import JSONValue
@@ -39,21 +38,14 @@ async def expand_atomic_tools(
         if name == "complete" or has_device_atomic_exception(member):
             options.extend(await ATOMIC_EXCEPTIONS[name](inputs))
             continue
-        match member.metadata:
-            case ActionMetadata(source=source, is_domain_tool=False) if source not in {
-                Source.AGENT,
-                Source.DEVICE,
-            }:
-                # Classic extensions offer only parameterless methods and atomic aliases.
-                zero_args_only = True
-            case _:
-                zero_args_only = False
+        metadata = member.metadata
+        zero_args_only = isinstance(metadata, ActionMetadata) and metadata.is_classic_extension
         options.extend(
             from_schema(
                 member,
                 inputs.tools,
                 inputs.decision,
-                partial(accepts, name),
+                accepts,
                 zero_args_only=zero_args_only,
             )
         )
