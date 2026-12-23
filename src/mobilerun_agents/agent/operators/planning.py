@@ -37,10 +37,11 @@ class PlanningOperator(RecordingOperator):
         mask_screens: bool = False,
         mask_recordings: bool = False,
     ) -> None:
-        """Everything you pass adds to the phone's standard actions.
+        """Items in `tools=` add to the phone's standard actions.
 
         Name single phone actions, such as `phone.tap`, to limit the phone to these.
         Use `native_names=()` for an agent without phone actions.
+        The `extensions=` parameter is deprecated. Pass the same items in `tools=`.
         """
         super().__init__(extensions=extensions, tools=tools, native_names=native_names)
         self._planner = planner

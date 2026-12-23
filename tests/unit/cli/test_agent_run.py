@@ -254,7 +254,7 @@ def test_agent_run_flags_independently_mask_tree_and_image(
     monkeypatch.setattr(
         module,
         "MobilerunAgent",
-        lambda **kw: MobilerunAgent(extensions=[vault], **kw),
+        lambda **kw: MobilerunAgent(tools=[vault], **kw),
     )
 
     async def consume(config, workflow, folder, goal, output, max_steps, session, timeout, **_):

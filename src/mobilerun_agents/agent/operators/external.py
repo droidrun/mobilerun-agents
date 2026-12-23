@@ -3,12 +3,15 @@
 from collections.abc import Sequence
 from copy import copy
 from functools import cached_property
-from typing import Self, TypeVar
+from typing import Self, TypeVar, cast
 
 from mobilerun.core.operator import CloudAgentOperator, Operator, load_operator
 from mobilerun.core.operator.bindings import Device
 from mobilerun.models.results import ExecutionResult
 from pydantic import BaseModel
+
+from .agent import MobilerunAgent
+from .planning import PlanningOperator
 
 T = TypeVar("T", bound=BaseModel)
 
@@ -35,6 +38,12 @@ class ExternalOperator(Operator):
         selection = self.selection
         if selection is None and not issubclass(factory, CloudAgentOperator):
             selection = ()
+        uses_agent_tools = bool(selection) and (
+            factory is MobilerunAgent or factory is PlanningOperator
+        )
+        if uses_agent_tools:
+            agent_factory = cast(type[MobilerunAgent] | type[PlanningOperator], factory)
+            return agent_factory(tools=selection)
         return factory(extensions=selection)
 
     async def _execute(

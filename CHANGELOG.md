@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Deprecate `extensions=` on `MobilerunAgent` and `PlanningOperator`. Pass the same items in `tools=`.
+
 - Give decision models choices for domain tools and for your own functions with only optional free-form parameters.
 
 - Add `MobilerunAgent` with one `tools=` list for functions and domain selections, runnable directly or through `Tasks`.

@@ -40,6 +40,9 @@ The workflow streams live data; the operator writes only `agent.json` into the r
 
 Use the same `tools=` list for LLMs and decision models, with an LLM for tools that require free text such as `tasks_run`.
 
+The `extensions=` parameter on `MobilerunAgent` and `PlanningOperator` is deprecated. Pass the same items in `tools=`.
+An `Extension` bundles your own tools. Add the instance to `tools=` alongside any other selections.
+
 Everything you pass adds to the phone's standard actions. Name single phone actions, such as `phone.tap`, to limit the phone to these. Use `native_names=()` for an agent without phone actions. For example, `tools=[service, box.wait_for_otp]` exposes the custom service and the selected mailbox method alongside the phone actions. Completion and configured memory tools remain available.
 
 Select a device method using the same handle you pass to `do()`. For example, `MobilerunAgent(tools=[phone.tap], native_names={"wait"})` offers `tap` and `wait` when supported. Selecting `tools=[phone]` requests the full supported native catalog. Overlapping grants appear once. Framework applies the same checks to both forms and rejects raw reads such as `phone.screenshot_bytes` and methods from another handle. Replace old `device_tap` calls with `tap`. There is no generic `device_*` catalog.
