@@ -35,11 +35,30 @@ def _resolve_ref(field: dict[str, Any], definitions: dict[str, Any]) -> dict[str
     return field
 
 
-def _finite_values(field: dict[str, Any]) -> list[JSONValue] | None:
+def _finite_values(
+    field: dict[str, Any],
+    definitions: dict[str, Any],
+    refs: frozenset[str] = frozenset(),
+) -> list[JSONValue] | None:
+    ref = field.get("$ref")
+    if ref in refs:
+        return None
+    if ref:
+        refs = refs | {ref}
+    field = _resolve_ref(field, definitions)
     if "enum" in field:
         return field["enum"]
     if "const" in field:
         return [field["const"]]
+    if "anyOf" in field:
+        combined: dict[str, JSONValue] = {}
+        for branch in field["anyOf"]:
+            values = _finite_values(branch, definitions, refs)
+            if values is None:
+                return None
+            for value in values:
+                combined[json.dumps(value, sort_keys=True)] = value
+        return list(combined.values())
     match field.get("type"):
         case "boolean":
             return [False, True]
@@ -49,24 +68,11 @@ def _finite_values(field: dict[str, Any]) -> list[JSONValue] | None:
             return None
 
 
-def _union_values(
-    branches: list[dict[str, Any]], definitions: dict[str, Any]
-) -> list[JSONValue] | None:
-    combined: dict[str, JSONValue] = {}
-    for branch in branches:
-        values = _finite_values(_resolve_ref(branch, definitions))
-        if values is None:
-            return None
-        for value in values:
-            combined[json.dumps(value, sort_keys=True)] = value
-    return list(combined.values())
-
-
 def from_schema(
     member: BaseTool,
     tools: ToolsConfig,
     decision: DecisionConfig,
-    accepts: Callable[[dict[str, JSONValue]], bool],
+    accepts: Callable[[str, dict[str, JSONValue]], bool],
     *,
     zero_args_only: bool = False,
 ) -> list[AtomicTool]:
@@ -80,11 +86,8 @@ def from_schema(
     definitions = schema.get("$defs", {})
     domains: dict[str, list[JSONValue]] = {}
     for key, field in sorted(properties.items()):
-        field = _resolve_ref(field, definitions)
-        values = _finite_values(field)
-        if values is None and "anyOf" in field:
-            values = _union_values(field["anyOf"], definitions)
-        if values is None and key not in required and "default" in field:
+        values = _finite_values(field, definitions)
+        if values is None and key not in required:
             continue
         if not values:
             return []
@@ -93,7 +96,7 @@ def from_schema(
     accepted: list[dict[str, JSONValue]] = []
     for combination in product(*domains.values()):
         arguments = dict(zip(domains, combination, strict=True))
-        if not accepts(arguments):
+        if not accepts(name, arguments):
             continue
         if len(accepted) == limit:
             return []
