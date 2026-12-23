@@ -36,11 +36,12 @@ def from_schema(
     properties = schema.get("properties", {})
     if properties and (zero_args_only or coordinate_pairs(properties)):
         return []
+    required = frozenset(schema.get("required", ()))
     domains: dict[str, list[JSONValue]] = {}
     for key, field in sorted(properties.items()):
         ref = field.get("$ref", "")
         if ref.startswith("#/$defs/"):
-            field = schema.get("$defs", {}).get(ref.removeprefix("#/$defs/"), {})
+            field = schema.get("$defs", {}).get(ref.removeprefix("#/$defs/"), {}) | field
         values: list[JSONValue]
         if "enum" in field:
             values = field["enum"]
@@ -48,6 +49,8 @@ def from_schema(
             values = [field["const"]]
         elif field.get("type") == "boolean":
             values = [False, True]
+        elif key not in required and "default" in field:
+            continue
         else:
             return []
         if not values:

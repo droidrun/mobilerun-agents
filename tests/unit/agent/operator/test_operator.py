@@ -255,6 +255,32 @@ async def test_mixed_tools_run_locally(config, entry):
 
 
 @pytest.mark.anyio
+async def test_decision_model_picks_mailbox_tool_and_completes(config):
+    from mobilerun_agents.agent.action_selector import DecisionSelector
+    from mobilerun_agents.agent.action_selector.decision_model.base import Decision
+
+    class Model:
+        max_options = None
+        locates_points = False
+
+        def __init__(self):
+            self.choices = iter([1, 2])
+
+        async def decide(self, request):
+            return Decision(option_index=next(self.choices))
+
+    mailbox = FakeMailbox(id="mail-1", codes=["123456"])
+    agent = MobilerunAgent(
+        DecisionSelector(Model(), vision="off"), tools=[mailbox], native_names=(), record=False
+    )
+    with ConfigLoader.override(config):
+        async with FakeDevice.build() as phone:
+            result = await agent.do(phone, "Read the verification code", max_steps=2)
+    assert result.success and result.steps == 2
+    assert len(mailbox.waits) == 1
+
+
+@pytest.mark.anyio
 async def test_tools_credential_survives_copy_and_masks_screen(config):
     marker = "fixture-visible-value"
 

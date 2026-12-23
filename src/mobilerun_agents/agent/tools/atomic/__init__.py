@@ -34,8 +34,11 @@ async def expand_atomic_tools(
     ):
         name = member.metadata.get_name()
         match member.metadata:
-            case ActionMetadata(source=source) if source not in {Source.AGENT, Source.DEVICE}:
-                # A compiled alias has no model-supplied arguments.
+            case ActionMetadata(source=source, is_domain_tool=False) if source not in {
+                Source.AGENT,
+                Source.DEVICE,
+            }:
+                # Classic extensions offer only parameterless methods and atomic aliases.
                 options.extend(
                     from_schema(member, inputs.tools, inputs.decision, zero_args_only=True)
                 )

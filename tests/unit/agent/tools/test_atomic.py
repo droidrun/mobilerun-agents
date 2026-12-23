@@ -4,10 +4,15 @@ from typing import Literal
 import pytest
 from llama_index.core.tools import ToolSelection
 from mobilerun.core.extensions import Extension, function
+from mobilerun.core.extensions import tool as extension_tool
 from mobilerun.core.operator import Operator
 from mobilerun.core.operator.bindings import NATIVE_NAMES
+from mobilerun.core.proxy import apply_proxy
 from mobilerun.core.screen import ScreenOptions, ScreenProvider
-from mobilerun_core import UnsupportedOperation
+from mobilerun_core import ConnectProxyRef, UnsupportedOperation
+from mobilerun_core.domains import PhoneNumber, Proxy
+from mobilerun_core.testing import FakeCredential, FakeDevice, FakeMailbox, FakeTasks
+from mobilerun_sdk import omit
 
 from mobilerun_agents.agent.operators.consumers import prepare_tools
 from mobilerun_agents.agent.tools.declarations.decorator import tool
@@ -20,11 +25,15 @@ from tests.unit.device_fixtures import FakeDriver, fake_device
 @pytest.mark.anyio
 async def test_atomic_expands_finite_addon_choices():
     @tool
-    async def mode(value: Literal["on", "off"], quiet: bool) -> None:
+    async def mode(value: Literal["on", "off"], quiet: bool = True) -> None:
         """Change mode."""
 
     @tool
-    async def free(value: str) -> None:
+    async def required_text(value: str) -> None:
+        """Read a value."""
+
+    @tool
+    async def optional_text(value: str = "sample") -> None:
         """Read a value."""
 
     @tool
@@ -33,10 +42,14 @@ async def test_atomic_expands_finite_addon_choices():
 
     async with fake_device() as phone:
         registry = prepare_tools(
-            phone, [mode, free, secret], ToolsConfig(max_schema_combinations=4), native_names=()
+            phone,
+            [mode, required_text, optional_text, secret],
+            ToolsConfig(max_schema_combinations=4),
+            native_names=(),
         )
         options = await registry.atomic_tools(exclude={"wait"})
-        assert {a.action.name for a in options} == {"mode", "secret", "complete"}
+        assert {a.action.name for a in options} == {"mode", "optional_text", "secret", "complete"}
+        assert [a.action.arguments for a in options if a.action.name == "optional_text"] == [{}]
         assert [a.action.arguments for a in options if a.action.name == "mode"] == [
             {"quiet": False, "value": "off"},
             {"quiet": False, "value": "on"},
@@ -51,6 +64,137 @@ async def test_atomic_expands_finite_addon_choices():
             phone, [mode], ToolsConfig(max_schema_combinations=3), native_names=NATIVE_NAMES
         )
         assert "mode" not in {a.action.name for a in await limited.atomic_tools()}
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("select", "expected"),
+    [
+        (
+            lambda: [FakeMailbox(id="mail-1")],
+            [
+                ("mailbox_messages", {"id": "mail-1"}),
+                ("mailbox_wait_for_otp", {"id": "mail-1"}),
+            ],
+        ),
+        (
+            lambda: [FakeMailbox(id="mail-1").wait_for_otp],
+            [("mailbox_wait_for_otp", {"id": "mail-1"})],
+        ),
+        (
+            lambda: [FakeMailbox(id="mail-1"), FakeMailbox(id="mail-2")],
+            [
+                ("mailbox_messages", {"id": "mail-1"}),
+                ("mailbox_messages", {"id": "mail-2"}),
+                ("mailbox_wait_for_otp", {"id": "mail-1"}),
+                ("mailbox_wait_for_otp", {"id": "mail-2"}),
+            ],
+        ),
+    ],
+    ids=["whole", "bound", "two"],
+)
+async def test_mailbox_atomic_options(select, expected):
+    async with FakeDevice.build() as phone:
+        registry = prepare_tools(phone, (), ToolsConfig(), extensions=select(), native_names=())
+        options = await registry.atomic_tools(exclude={"complete"})
+    assert [(option.action.name, option.action.arguments) for option in options] == expected
+
+
+@pytest.mark.anyio
+async def test_mailbox_atomic_dispatch_keeps_defaults_and_llm_parameters():
+    mailbox = FakeMailbox(id="mail-1", codes=["123456"])
+    async with FakeDevice.build() as phone:
+        registry = prepare_tools(
+            phone, (), ToolsConfig(), extensions=[mailbox.wait_for_otp], native_names=()
+        )
+        [tool] = registry.tools(exclude={"complete"})
+        assert set(tool.metadata.get_parameters_dict()["properties"]) == {"id", "sender", "timeout"}
+        [option] = await registry.atomic_tools(exclude={"complete"})
+        turn = Turn(device=phone, registry=registry)
+        call = ToolSelection(
+            tool_id="otp",
+            tool_name=option.action.name,
+            tool_kwargs=dict(option.action.arguments),
+        )
+        assert (await registry.execute(call, turn.ctx)).success
+    assert mailbox.waits == [{"timeout": 120, "sender": omit, "after": omit}]
+
+
+@pytest.mark.anyio
+async def test_credential_atomic_options_match_fields_to_ids():
+    credentials = [
+        FakeCredential("com.a", "work", ["user", "password"]),
+        FakeCredential("com.c", "play", ["token"]),
+    ]
+    async with fake_device() as phone:
+        registry = prepare_tools(phone, (), ToolsConfig(), extensions=credentials, native_names=())
+        options = await registry.atomic_tools(exclude={"complete"})
+    assert [(option.action.name, option.action.arguments) for option in options] == [
+        ("credential_type_field", {"id": "com.a/work", "field": "password"}),
+        ("credential_type_field", {"id": "com.c/play", "field": "token"}),
+        ("credential_type_field", {"id": "com.a/work", "field": "user"}),
+    ]
+
+
+@pytest.mark.anyio
+async def test_phone_number_atomic_options():
+    class Number(PhoneNumber):
+        id = "number-1"
+        phone_number = None
+        state = None
+        messages = None
+
+    async with FakeDevice.build() as phone:
+        registry = prepare_tools(phone, (), ToolsConfig(), extensions=[Number()], native_names=())
+        options = await registry.atomic_tools(exclude={"complete"})
+    assert [(option.action.name, option.action.arguments) for option in options] == [
+        ("phone_number_messages", {"id": "number-1"}),
+        ("phone_number_wait_for_code", {"id": "number-1"}),
+    ]
+
+
+@pytest.mark.anyio
+async def test_proxy_apply_atomic_option(monkeypatch):
+    class AccountProxy(Proxy):
+        id = "proxy-1"
+        name = None
+        status = None
+
+    async with FakeDevice.build() as phone:
+        monkeypatch.setattr(phone, "proxy_types", (ConnectProxyRef,))
+        monkeypatch.setattr(phone, "supports", lambda name: name == "set_proxy")
+        registry = prepare_tools(
+            phone, (), ToolsConfig(), extensions=[apply_proxy(AccountProxy())], native_names=()
+        )
+        options = await registry.atomic_tools(exclude={"complete"})
+    assert [(option.action.name, option.action.arguments) for option in options] == [
+        ("proxy_apply", {"id": "proxy-1"})
+    ]
+
+
+@pytest.mark.anyio
+async def test_tasks_run_requires_free_text():
+    async with FakeDevice.build() as phone:
+        registry = prepare_tools(
+            phone, (), ToolsConfig(), extensions=[FakeTasks()], native_names=()
+        )
+        [tool] = registry.tools(exclude={"complete"})
+        assert tool.metadata.get_name() == "tasks_run"
+        assert await registry.atomic_tools(exclude={"complete"}) == ()
+
+
+@pytest.mark.anyio
+async def test_classic_extension_named_extensions_keeps_parameterized_tool_hidden():
+    class Settings(Extension):
+        @extension_tool
+        async def set_flag(self, enabled: bool) -> None:
+            """Set the flag."""
+
+    async with FakeDevice.build() as phone:
+        registry = prepare_tools(
+            phone, (), ToolsConfig(), extensions=[Settings(name="extensions")], native_names=()
+        )
+        assert await registry.atomic_tools(exclude={"complete"}) == ()
 
 
 @pytest.mark.anyio

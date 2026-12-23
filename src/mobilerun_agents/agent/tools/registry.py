@@ -140,7 +140,7 @@ class ToolRegistry:
         goal: str = "",
         include: Sequence[BaseTool] = (),
     ) -> tuple[AtomicTool, ...]:
-        return await expand_atomic_tools(
+        options = await expand_atomic_tools(
             self.tools(exclude, include),
             _AtomicInput(
                 self.facts.buttons,
@@ -155,6 +155,16 @@ class ToolRegistry:
                 self.decision_config,
             ),
         )
+        return tuple(option for option in options if self._accepts_atomic_arguments(option))
+
+    def _accepts_atomic_arguments(self, option: AtomicTool) -> bool:
+        match self._entries.get(option.action.name):
+            case ToolEntry(extension=FrameworkTool()) as entry:
+                try:
+                    entry.validate(dict(option.action.arguments))
+                except ToolArgumentsError:
+                    return False
+        return True
 
     def validate(self, call: SelectedCall) -> str | None:
         """Check arguments without dispatching a tool or writing evidence."""
