@@ -1,8 +1,10 @@
 """Expand the registry into fixed options for decision models."""
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
+from functools import partial
 
 from llama_index.core.tools import BaseTool
+from mobilerun.models.context import JSONValue
 
 from ..models.metadata import ActionMetadata, Source
 from .exceptions import ATOMIC_EXCEPTIONS, _AtomicInput
@@ -26,6 +28,7 @@ def is_native_tool(member: BaseTool) -> bool:
 async def expand_atomic_tools(
     members: Sequence[BaseTool],
     inputs: _AtomicInput,
+    accepts: Callable[[str, dict[str, JSONValue]], bool],
 ) -> tuple[AtomicTool, ...]:
     options: list[AtomicTool] = []
     for member in sorted(
@@ -33,17 +36,25 @@ async def expand_atomic_tools(
         key=lambda member: (member.metadata.get_name() == "complete", member.metadata.get_name()),
     ):
         name = member.metadata.get_name()
+        if name == "complete" or has_device_atomic_exception(member):
+            options.extend(await ATOMIC_EXCEPTIONS[name](inputs))
+            continue
         match member.metadata:
             case ActionMetadata(source=source, is_domain_tool=False) if source not in {
                 Source.AGENT,
                 Source.DEVICE,
             }:
                 # Classic extensions offer only parameterless methods and atomic aliases.
-                options.extend(
-                    from_schema(member, inputs.tools, inputs.decision, zero_args_only=True)
-                )
-            case _ if name == "complete" or has_device_atomic_exception(member):
-                options.extend(await ATOMIC_EXCEPTIONS[name](inputs))
+                zero_args_only = True
             case _:
-                options.extend(from_schema(member, inputs.tools, inputs.decision))
+                zero_args_only = False
+        options.extend(
+            from_schema(
+                member,
+                inputs.tools,
+                inputs.decision,
+                partial(accepts, name),
+                zero_args_only=zero_args_only,
+            )
+        )
     return tuple(options)

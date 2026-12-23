@@ -1,5 +1,5 @@
 from dataclasses import replace
-from typing import Literal
+from typing import Annotated, Literal
 
 import pytest
 from llama_index.core.tools import ToolSelection
@@ -13,6 +13,7 @@ from mobilerun_core import ConnectProxyRef, UnsupportedOperation
 from mobilerun_core.domains import PhoneNumber, Proxy
 from mobilerun_core.testing import FakeCredential, FakeDevice, FakeMailbox, FakeTasks
 from mobilerun_sdk import omit
+from pydantic import AfterValidator
 
 from mobilerun_agents.agent.operators.consumers import prepare_tools
 from mobilerun_agents.agent.tools.declarations.decorator import tool
@@ -64,6 +65,59 @@ async def test_atomic_expands_finite_addon_choices():
             phone, [mode], ToolsConfig(max_schema_combinations=3), native_names=NATIVE_NAMES
         )
         assert "mode" not in {a.action.name for a in await limited.atomic_tools()}
+
+
+@pytest.mark.anyio
+async def test_atomic_expands_nullable_literal_choices():
+    @tool
+    async def mode(value: Literal["a", "b"] | None = None) -> None:
+        """Change mode."""
+
+    async with fake_device() as phone:
+        registry = prepare_tools(phone, [mode], ToolsConfig(), native_names=())
+        options = await registry.atomic_tools(exclude={"complete"})
+    assert [option.action.arguments for option in options] == [
+        {"value": "a"},
+        {"value": "b"},
+        {"value": None},
+    ]
+
+
+@pytest.mark.anyio
+async def test_atomic_omits_arguments_refused_by_own_tool():
+    def refuse_b(value: str) -> str:
+        if value == "b":
+            raise ValueError("This mode is unavailable")
+        return value
+
+    @tool
+    async def mode(value: Annotated[Literal["a", "b"], AfterValidator(refuse_b)]) -> None:
+        """Change mode."""
+
+    async with fake_device() as phone:
+        registry = prepare_tools(phone, [mode], ToolsConfig(), native_names=())
+        options = await registry.atomic_tools(exclude={"complete"})
+    assert [option.action.arguments for option in options] == [{"value": "a"}]
+
+
+@pytest.mark.anyio
+async def test_atomic_drops_tool_when_accepted_options_exceed_limit():
+    checked: list[str] = []
+
+    def track(value: str) -> str:
+        checked.append(value)
+        return value
+
+    @tool
+    async def mode(value: Annotated[Literal["a", "b", "c", "d"], AfterValidator(track)]) -> None:
+        """Change mode."""
+
+    async with fake_device() as phone:
+        registry = prepare_tools(
+            phone, [mode], ToolsConfig(max_schema_combinations=2), native_names=()
+        )
+        assert await registry.atomic_tools(exclude={"complete"}) == ()
+    assert checked == ["a", "b", "c"]
 
 
 @pytest.mark.anyio
@@ -133,6 +187,30 @@ async def test_credential_atomic_options_match_fields_to_ids():
         ("credential_type_field", {"id": "com.a/work", "field": "password"}),
         ("credential_type_field", {"id": "com.c/play", "field": "token"}),
         ("credential_type_field", {"id": "com.a/work", "field": "user"}),
+    ]
+
+
+@pytest.mark.anyio
+async def test_credential_atomic_limit_counts_only_valid_pairs():
+    credentials = [
+        FakeCredential("com.a", "work", ["username", "password"]),
+        FakeCredential("com.b", "work", ["email", "password"]),
+        FakeCredential("com.c", "work", ["username", "password", "totp"]),
+        FakeCredential("com.d", "work", ["phone", "pin"]),
+    ]
+    async with fake_device() as phone:
+        registry = prepare_tools(phone, (), ToolsConfig(), extensions=credentials, native_names=())
+        options = await registry.atomic_tools(exclude={"complete"})
+    assert [option.action.arguments for option in options] == [
+        {"field": "email", "id": "com.b/work"},
+        {"field": "password", "id": "com.a/work"},
+        {"field": "password", "id": "com.b/work"},
+        {"field": "password", "id": "com.c/work"},
+        {"field": "phone", "id": "com.d/work"},
+        {"field": "pin", "id": "com.d/work"},
+        {"field": "totp", "id": "com.c/work"},
+        {"field": "username", "id": "com.a/work"},
+        {"field": "username", "id": "com.c/work"},
     ]
 
 

@@ -1,9 +1,10 @@
 """Expand finite parameter schemas and report skipped tools."""
 
 import json
+from collections.abc import Callable
 from dataclasses import dataclass
 from itertools import product
-from math import prod
+from typing import Any
 
 from llama_index.core.tools import BaseTool
 from mobilerun.models.context import JSONValue
@@ -27,8 +28,47 @@ def _display_value(value: JSONValue) -> str:
     return value if type(value) is str else json.dumps(value, ensure_ascii=False, sort_keys=True)
 
 
+def _resolve_ref(field: dict[str, Any], definitions: dict[str, Any]) -> dict[str, Any]:
+    ref = field.get("$ref", "")
+    if ref.startswith("#/$defs/"):
+        return definitions.get(ref.removeprefix("#/$defs/"), {}) | field
+    return field
+
+
+def _finite_values(field: dict[str, Any]) -> list[JSONValue] | None:
+    if "enum" in field:
+        return field["enum"]
+    if "const" in field:
+        return [field["const"]]
+    match field.get("type"):
+        case "boolean":
+            return [False, True]
+        case "null":
+            return [None]
+        case _:
+            return None
+
+
+def _union_values(
+    branches: list[dict[str, Any]], definitions: dict[str, Any]
+) -> list[JSONValue] | None:
+    combined: dict[str, JSONValue] = {}
+    for branch in branches:
+        values = _finite_values(_resolve_ref(branch, definitions))
+        if values is None:
+            return None
+        for value in values:
+            combined[json.dumps(value, sort_keys=True)] = value
+    return list(combined.values())
+
+
 def from_schema(
-    member: BaseTool, tools: ToolsConfig, decision: DecisionConfig, *, zero_args_only: bool = False
+    member: BaseTool,
+    tools: ToolsConfig,
+    decision: DecisionConfig,
+    accepts: Callable[[dict[str, JSONValue]], bool],
+    *,
+    zero_args_only: bool = False,
 ) -> list[AtomicTool]:
     metadata = member.metadata
     name = metadata.get_name()
@@ -37,40 +77,38 @@ def from_schema(
     if properties and (zero_args_only or coordinate_pairs(properties)):
         return []
     required = frozenset(schema.get("required", ()))
+    definitions = schema.get("$defs", {})
     domains: dict[str, list[JSONValue]] = {}
     for key, field in sorted(properties.items()):
-        ref = field.get("$ref", "")
-        if ref.startswith("#/$defs/"):
-            field = schema.get("$defs", {}).get(ref.removeprefix("#/$defs/"), {}) | field
-        values: list[JSONValue]
-        if "enum" in field:
-            values = field["enum"]
-        elif "const" in field:
-            values = [field["const"]]
-        elif field.get("type") == "boolean":
-            values = [False, True]
-        elif key not in required and "default" in field:
+        field = _resolve_ref(field, definitions)
+        values = _finite_values(field)
+        if values is None and "anyOf" in field:
+            values = _union_values(field["anyOf"], definitions)
+        if values is None and key not in required and "default" in field:
             continue
-        else:
-            return []
         if not values:
             return []
         domains[key] = sorted(values, key=lambda value: json.dumps(value, sort_keys=True))
-    count = prod(map(len, domains.values()))
     limit = tools.max_schema_combinations
-    if count > limit:
-        return []
+    accepted: list[dict[str, JSONValue]] = []
+    for combination in product(*domains.values()):
+        arguments = dict(zip(domains, combination, strict=True))
+        if not accepts(arguments):
+            continue
+        if len(accepted) == limit:
+            return []
+        accepted.append(arguments)
     scope = action_scope(member)
     return [
         AtomicTool(
-            Action(name, dict(zip(domains, values, strict=True)), scope),
+            Action(name, arguments, scope),
             render_prompt(
                 decision.candidate_prompt,
                 kind="schema",
                 name=name,
-                arguments=[_display_value(value) for value in values],
+                arguments=[_display_value(value) for value in arguments.values()],
             ),
             metadata.description,
         )
-        for values in product(*domains.values())
+        for arguments in accepted
     ]
