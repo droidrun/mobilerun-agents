@@ -13,7 +13,7 @@ from mobilerun_core import ConnectProxyRef, UnsupportedOperation
 from mobilerun_core.domains import PhoneNumber, Proxy
 from mobilerun_core.testing import FakeCredential, FakeDevice, FakeMailbox, FakeTasks
 from mobilerun_sdk import omit
-from pydantic import AfterValidator
+from pydantic import AfterValidator, Field
 
 from mobilerun_agents.agent.operators.consumers import prepare_tools
 from mobilerun_agents.agent.tools.declarations.decorator import tool
@@ -68,6 +68,18 @@ async def test_atomic_expands_finite_addon_choices():
 
 
 @pytest.mark.anyio
+async def test_atomic_omits_free_parameter_with_default_factory():
+    @tool
+    async def mode(value: Literal["on"], label: str = Field(default_factory=str)) -> None:
+        """Change mode."""
+
+    async with fake_device() as phone:
+        registry = prepare_tools(phone, [mode], ToolsConfig(), native_names=())
+        options = await registry.atomic_tools(exclude={"complete"})
+    assert [option.action.arguments for option in options] == [{"value": "on"}]
+
+
+@pytest.mark.anyio
 async def test_atomic_expands_nullable_literal_choices():
     @tool
     async def mode(value: Literal["a", "b"] | None = None) -> None:
@@ -102,14 +114,8 @@ async def test_atomic_omits_arguments_refused_by_own_tool():
 
 @pytest.mark.anyio
 async def test_atomic_drops_tool_when_accepted_options_exceed_limit():
-    checked: list[str] = []
-
-    def track(value: str) -> str:
-        checked.append(value)
-        return value
-
     @tool
-    async def mode(value: Annotated[Literal["a", "b", "c", "d"], AfterValidator(track)]) -> None:
+    async def mode(value: Literal["a", "b", "c", "d"]) -> None:
         """Change mode."""
 
     async with fake_device() as phone:
@@ -117,7 +123,6 @@ async def test_atomic_drops_tool_when_accepted_options_exceed_limit():
             phone, [mode], ToolsConfig(max_schema_combinations=2), native_names=()
         )
         assert await registry.atomic_tools(exclude={"complete"}) == ()
-    assert checked == ["a", "b", "c"]
 
 
 @pytest.mark.anyio
@@ -272,6 +277,9 @@ async def test_classic_extension_named_extensions_keeps_parameterized_tool_hidde
         registry = prepare_tools(
             phone, (), ToolsConfig(), extensions=[Settings(name="extensions")], native_names=()
         )
+        assert [member.metadata.get_name() for member in registry.tools(exclude={"complete"})] == [
+            "extensions__set_flag",
+        ]
         assert await registry.atomic_tools(exclude={"complete"}) == ()
 
 

@@ -310,10 +310,14 @@ async def test_decision_model_picks_mailbox_tool_and_completes(config):
         locates_points = False
 
         def __init__(self):
-            self.choices = iter([1, 2])
+            self.choices = iter(["mailbox_wait_for_otp", "complete"])
 
         async def decide(self, request):
-            return Decision(option_index=next(self.choices))
+            name = next(self.choices)
+            index = next(
+                i for i, option in enumerate(request.options) if option.action.name == name
+            )
+            return Decision(option_index=index)
 
     mailbox = FakeMailbox(id="mail-1", codes=["123456"])
     agent = MobilerunAgent(
