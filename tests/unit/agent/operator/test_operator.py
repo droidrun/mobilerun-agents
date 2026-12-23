@@ -158,7 +158,7 @@ def test_empty_extensions_do_not_warn(factory, options):
 def test_external_agent_selects_mailbox_without_warning(name):
     with warnings.catch_warnings():
         warnings.simplefilter("error", DeprecationWarning)
-        wrapper = ExternalOperator(name, extensions=[FakeMailbox()])
+        wrapper = ExternalOperator(name, tools=[FakeMailbox()])
 
     assert {tool.name for tool in wrapper._operator.tools()} == {
         "mailbox_messages",
@@ -219,13 +219,15 @@ def test_invalid_tools_fail_at_construction(invalid):
         "no-type-hint": "Tool parameter 'email' needs a type hint",
         "domain-method": "Method is outside the native action set",
         "extension-method": (
-            "extensions= takes devices, mailboxes and other domain objects, "
-            "their methods, or Extension instances. Pass your own functions in tools=. "
+            "tools= takes devices, mailboxes and other domain objects, "
+            "their methods, or Extension instances. "
+            "Use MobilerunAgent from mobilerun-agents to pass your own functions. "
             "Pass the extension itself, not one of its methods."
         ),
         "collection-method": (
-            "extensions= takes devices, mailboxes and other domain objects, "
-            "their methods, or Extension instances. Pass your own functions in tools=. "
+            "tools= takes devices, mailboxes and other domain objects, "
+            "their methods, or Extension instances. "
+            "Use MobilerunAgent from mobilerun-agents to pass your own functions. "
             "Pass the extension itself, not one of its methods."
         ),
     }.get(

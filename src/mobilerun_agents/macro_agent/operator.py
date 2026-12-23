@@ -14,6 +14,7 @@ from typing import TypeVar, Unpack, cast
 from mobilerun.core.extensions import ToolCallInfo, tool_dispatch_guard
 from mobilerun.core.operator import Operator
 from mobilerun.core.operator.bindings import Device, DeviceDisconnectedError
+from mobilerun.core.operator.helpers.selection import select_tools
 from mobilerun.core.operator.recording import check_recorder
 from mobilerun.core.runs import (
     ActionRecording,
@@ -128,6 +129,7 @@ class MacroAgentOperator(MacroOperator):
         start_from_step: int = 0,
         record: bool | None = None,
         *,
+        tools: Sequence[object] | None = None,
         extensions: Sequence[object] | None = None,
         recorder: ActionRecording | None = None,
         mask_screens: bool = False,
@@ -137,7 +139,7 @@ class MacroAgentOperator(MacroOperator):
         super().__init__(
             macro_file,
             start_from_step=start_from_step,
-            extensions=extensions,
+            tools=select_tools(tools, extensions, stacklevel=3),
             **player_options,
         )
         self._agent = agent

@@ -68,7 +68,7 @@ async with await LocalDevices().get("emulator-5554") as device:
     result = await MacroAgentOperator("macros/my-task/v1.jsonl").do(device, "Finish the task")
 ```
 
-Everything you pass adds to the phone's standard actions. Name single phone actions, such as `phone.tap`, to limit the phone to these. Use `native_names=()` for an agent without phone actions. Completion and configured memory tools remain available. Framework extensions use `@tool` from `mobilerun.core.extensions`. The `AgentOperator` name still works. The `extensions=` parameter on `MobilerunAgent` and `PlanningOperator` is deprecated. Pass the same items in `tools=`. See the [tool selection guide](src/mobilerun_agents/agent/operators/README.md#tool-selection-and-compatibility).
+Everything you pass adds to the phone's standard actions. Name single phone actions, such as `phone.tap`, to limit the phone to these. Use `native_names=()` for an agent without phone actions. Completion and configured memory tools remain available. Framework extensions use `@tool` from `mobilerun.core.extensions`. The `AgentOperator` name still works. The `extensions=` parameter on operators is deprecated. Pass the same items in `tools=`. See the [tool selection guide](src/mobilerun_agents/agent/operators/README.md#tool-selection-and-compatibility).
 
 For a login screen already open in the target app, supply one credential and allow taps to focus the password field. Here `values` is a caller-provided mapping of package names to credential names and fields.
 
@@ -87,7 +87,7 @@ The credential tool types a field by reference. The model does not need the pass
 
 See the [model-free operator](tests/demo/foreground_operator.py) and its
 [offline Tasks tests](tests/unit/test_public_operator_example.py). The operator takes an app ID,
-checks foreground focus before each launch and verifies the result. Passing `extensions=[phone.tap]` to the example plugin leaves the launch action unavailable.
+checks foreground focus before each launch and verifies the result. Passing `tools=[phone.tap]` to the example plugin leaves the launch action unavailable.
 
 Declare `PLUGIN_API_VERSION = 1` in the entry module and register the class in `pyproject.toml`.
 
@@ -96,7 +96,7 @@ Declare `PLUGIN_API_VERSION = 1` in the entry module and register the class in `
 inventory = "my_package.plugin:InventoryOperator"
 ```
 
-Export a concrete `mobilerun.core.operator.Operator` subclass constructible with `extensions=` alone. After installing the package, call `await ExternalOperator("inventory", extensions=[service]).do(device, "Count items")` (import `ExternalOperator` from `mobilerun_agents`). It loads and constructs the plug-in once per wrapper and forwards the device, output type, step budget, and timeout. This package registers `agent` and `planning` in this group; `agent_macro` belongs only to `mobilerun.macro_handoff`.
+Export a concrete `mobilerun.core.operator.Operator` subclass constructible with `tools=` alone. Existing plugins that accept only `extensions=` still work. After installing the package, call `await ExternalOperator("inventory", tools=[service]).do(device, "Count items")` (import `ExternalOperator` from `mobilerun_agents`). It loads and constructs the plug-in once per wrapper and forwards the device, output type, step budget, and timeout. This package registers `agent` and `planning` in this group; `agent_macro` belongs only to `mobilerun.macro_handoff`.
 
 To add context without replacing the operator, [write a memory block](src/mobilerun_agents/agent/memory/README.md#write-your-own-block). Register its factory in `mobilerun.memory_blocks`, or pass it to an operator's `memory_blocks` mapping, then enable it by name in `agents.yaml`.
 
