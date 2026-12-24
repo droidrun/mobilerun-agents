@@ -69,23 +69,32 @@ def test_failed_operator_result_exits_one(monkeypatch, connection):
 
 
 @pytest.mark.parametrize(("base", "expected"), [(Operator, ()), (CloudAgentOperator, None)])
-def test_installed_operator_can_be_selected(monkeypatch, connection, base, expected):
+@pytest.mark.parametrize("keyword", ["tools", "extensions"])
+def test_installed_operator_can_be_selected(monkeypatch, connection, base, expected, keyword):
     module = import_module("mobilerun_agents.cli.agent.run")
     constructed = Mock()
     execute = AsyncMock(return_value=Mock(success=True))
 
-    class Plugin(base):
+    class CurrentPlugin(base):
+        def __init__(self, *, tools):
+            constructed(tools=tools)
+
+        do = execute
+
+    class LegacyPlugin(base):
         def __init__(self, *, extensions):
             constructed(extensions=extensions)
 
         do = execute
 
-    loader = Mock(return_value=Plugin)
+    plugin = CurrentPlugin if keyword == "tools" else LegacyPlugin
+
+    loader = Mock(return_value=plugin)
     monkeypatch.setattr(module, "load_operator", loader, raising=False)
     result = CliRunner().invoke(run, ["goal", "serial", "--operator", "custom"])
     assert result.exit_code == 0, result.output
     loader.assert_called_once_with("custom")
-    constructed.assert_called_once_with(extensions=expected)
+    constructed.assert_called_once_with(**{keyword: expected})
     execute.assert_awaited_once_with(connection.device, "goal", max_steps=None)
 
 

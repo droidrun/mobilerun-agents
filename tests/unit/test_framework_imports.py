@@ -27,6 +27,7 @@ PUBLIC = {
         "InvalidOperation",
     },
     "mobilerun.core.operator.recording": {"check_recorder", "recording_session"},
+    "mobilerun.core.operator.helpers.selection": {"select_tools"},
     "mobilerun.core.extensions": {
         "Extension",
         "Tool",
@@ -38,7 +39,12 @@ PUBLIC = {
         "tool_dispatch_guard",
     },
     "mobilerun.core.mailbox": {"CloudMailbox", "Mailbox"},
-    "mobilerun.core.operator": {"CloudAgentOperator", "Operator", "load_operator"},
+    "mobilerun.core.operator": {
+        "CloudAgentOperator",
+        "Operator",
+        "create_operator",
+        "load_operator",
+    },
     "mobilerun.core.runs": {
         "ActionRecording",
         "ScreenRecording",

@@ -322,7 +322,7 @@ async def test_compiled_alias_projects_once_and_resolves_to_its_canonical_parent
         async def set_flag(self, enabled: bool) -> None:
             """Set the flag without declaring atomic options."""
 
-    operator = Operator(extensions=(Settings(name="settings"),))
+    operator = Operator(tools=(Settings(name="settings"),))
     async with fake_device() as phone:
         registry = prepare_tools(
             phone,
@@ -464,7 +464,7 @@ async def test_llm_keeps_extension_alias_and_does_not_remap_extension_coordinate
                 )
             )
 
-    operator = Operator(extensions=(Settings(name="settings"),))
+    operator = Operator(tools=(Settings(name="settings"),))
     async with fake_device() as device:
         screen = StepScreen(ScreenProvider(device).observe)
         snapshot = await screen.observe(screenshot=False)

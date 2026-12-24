@@ -80,7 +80,7 @@ def prepare_tools(
 ) -> ToolRegistry:
     """Assemble a catalog after the public operator has checked the device pairing."""
     if operator is None:
-        operator = Operator(extensions=extensions)
+        operator = Operator(tools=extensions)
         operator.preflight(device)
     extensions = operator.extensions
     if len({extension.name for extension in extensions}) != len(extensions):

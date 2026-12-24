@@ -20,7 +20,7 @@ base owns deterministic playback, the run format, and version publication.
 **Examples:**
 
 ```python
-result = await MacroAgentOperator(extensions=()).do(device, "inbox", max_steps=30, timeout=90)
+result = await MacroAgentOperator(tools=()).do(device, "inbox", max_steps=30, timeout=90)
 ```
 
 `mobilerun macro-agent replay inbox DEVICE` selects the latest numeric version.
@@ -31,7 +31,7 @@ before dispatch in the CLI. Pass `--yes` to confirm non-interactively. The defau
 agent uses only native actions, subject to the selector and `tools.exclude`.
 Agent repair and output extraction block decorated extension tools, including
 aliases and nested calls.
-Supply extensions for authored replay. A supplied repair agent keeps its native selection. For example, `agent=MobilerunAgent(tools=[login], native_names={"tap"})` allows taps during repair while credential calls remain blocked.
+Supply extensions in `tools=` for authored replay. A supplied repair agent keeps its native selection. For example, `agent=MobilerunAgent(tools=[login], native_names={"tap"})` allows taps during repair while credential calls remain blocked.
 Assisted replay checks the entire file for credential and argument safety before
 dispatching any action, even when a subset is requested. Macros recorded with an
 older Mobilerun must be re-recorded; there is no conversion. Handoff refuses after

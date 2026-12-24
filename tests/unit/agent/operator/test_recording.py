@@ -215,7 +215,7 @@ async def test_direct_vault_unknown_field_is_a_tool_arguments_error():
     from mobilerun.core.operator import Operator
 
     vault = await DictCredentials({"login": "fixture"}).get("/login")
-    owner = Operator(extensions=[vault])
+    owner = Operator(tools=[vault])
     owner.preflight(phone)
     with pytest.raises(ToolArgumentsError):
         await owner.tools()[0].invoke({"id": vault.id, "field": "missing"})

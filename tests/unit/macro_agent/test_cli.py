@@ -136,7 +136,7 @@ def repair_macro(write_macro, monkeypatch):
         async with fake_device(driver=driver) as device:
             result = await MacroAgentOperator(
                 config=AgentConfig(tools=ToolsConfig(exclude=list(exclude))),
-                extensions=[ReplayExtension(name="repair_fixture")],
+                tools=[ReplayExtension(name="repair_fixture")],
                 record=True,
                 delay_between_actions=0,
                 state_timeout=0,

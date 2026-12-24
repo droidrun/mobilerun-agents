@@ -3,6 +3,7 @@ import json
 import logging
 import re
 import warnings
+from contextlib import nullcontext
 from datetime import date
 from enum import Enum
 from pathlib import Path
@@ -158,7 +159,7 @@ def test_empty_extensions_do_not_warn(factory, options):
 def test_external_agent_selects_mailbox_without_warning(name):
     with warnings.catch_warnings():
         warnings.simplefilter("error", DeprecationWarning)
-        wrapper = ExternalOperator(name, extensions=[FakeMailbox()])
+        wrapper = ExternalOperator(name, tools=[FakeMailbox()])
 
     assert {tool.name for tool in wrapper._operator.tools()} == {
         "mailbox_messages",
@@ -219,13 +220,15 @@ def test_invalid_tools_fail_at_construction(invalid):
         "no-type-hint": "Tool parameter 'email' needs a type hint",
         "domain-method": "Method is outside the native action set",
         "extension-method": (
-            "extensions= takes devices, mailboxes and other domain objects, "
-            "their methods, or Extension instances. Pass your own functions in tools=. "
+            "tools= takes devices, mailboxes and other domain objects, "
+            "their methods, or Extension instances. "
+            "Use MobilerunAgent from mobilerun-agents to pass your own functions. "
             "Pass the extension itself, not one of its methods."
         ),
         "collection-method": (
-            "extensions= takes devices, mailboxes and other domain objects, "
-            "their methods, or Extension instances. Pass your own functions in tools=. "
+            "tools= takes devices, mailboxes and other domain objects, "
+            "their methods, or Extension instances. "
+            "Use MobilerunAgent from mobilerun-agents to pass your own functions. "
             "Pass the extension itself, not one of its methods."
         ),
     }.get(
@@ -2024,6 +2027,7 @@ def test_operator_rejects_obsolete_selection(operator):
         "local_empty_tuple",
         "extension_empty_tuple",
         "local_and_extension",
+        "legacy_mixed",
         "resource",
         "explicit",
         "empty",
@@ -2061,6 +2065,7 @@ async def test_public_operator_native_grants(config, planning, mode):
         "local_empty_tuple": {"tools": ()},
         "extension_empty_tuple": {"extensions": ()},
         "local_and_extension": {"tools": [bench, warehouse_label]},
+        "legacy_mixed": {"extensions": [bench], "tools": [warehouse_label]},
         "resource": {"tools": [box.wait_for_otp]},
         "explicit": {"tools": [warehouse_label], "native_names": ["tap"]},
         "empty": {"extensions": []},
@@ -2075,6 +2080,7 @@ async def test_public_operator_native_grants(config, planning, mode):
         "local_empty_tuple",
         "extension_empty_tuple",
         "local_and_extension",
+        "legacy_mixed",
         "resource",
         "extension_mixed",
     }
@@ -2089,11 +2095,12 @@ async def test_public_operator_native_grants(config, planning, mode):
         "extension_mixed",
         "extension_tap",
         "local_and_extension",
+        "legacy_mixed",
     }:
         expected.add("bench__status")
     if mode in {"resource", "extension_mixed"}:
         expected.add("mailbox_wait_for_otp")
-    if mode in {"local", "local_and_extension", "explicit"}:
+    if mode in {"local", "local_and_extension", "legacy_mixed", "explicit"}:
         expected.add("warehouse_label")
 
     class Probe(ActionSelector):
@@ -2110,11 +2117,17 @@ async def test_public_operator_native_grants(config, planning, mode):
                 name, args = "complete", {"success": True, "message": "ok"}
             return Selection(calls=[SelectedCall(tool_id=name, tool_name=name, tool_kwargs=args)])
 
-    operator = (
-        PlanningOperator(ScriptPlanner(), Probe(), record=False, **options)
-        if planning
-        else MobilerunAgent(Probe(), record=False, **options)
+    warning = (
+        pytest.warns(DeprecationWarning, match="extensions= is deprecated")
+        if mode == "legacy_mixed"
+        else nullcontext()
     )
+    with warning:
+        operator = (
+            PlanningOperator(ScriptPlanner(), Probe(), record=False, **options)
+            if planning
+            else MobilerunAgent(Probe(), record=False, **options)
+        )
     driver = FakeDriver()
     with ConfigLoader.override(config):
         async with fake_device(driver=driver) as phone:

@@ -322,9 +322,7 @@ async def test_bound_vault_types_on_its_device_handle():
     driver = FakeDriver()
     data = {"work": "fixture-credential-value"}
     async with fake_device(driver=driver) as phone:
-        tools = registry(
-            phone, operator=Operator(extensions=[await DictCredentials(data).get("/work")])
-        )
+        tools = registry(phone, operator=Operator(tools=[await DictCredentials(data).get("/work")]))
         assert (
             await execute_tool(
                 Turn(device=phone, registry=tools),
@@ -358,7 +356,7 @@ async def test_stale_vault_catalog_cannot_dispatch_on_either_device():
 async def test_unbound_vault_still_offers_metadata_but_cannot_type():
     driver = FakeDriver()
     async with fake_device(driver=driver):
-        owner = Operator(extensions=[await DictCredentials({"work": "fixture"}).get("/work")])
+        owner = Operator(tools=[await DictCredentials({"work": "fixture"}).get("/work")])
         assert "work" in str(await owner.context())
         from mobilerun.errors.tools import ToolInvocationError
 
@@ -373,7 +371,7 @@ async def test_credential_atomic_records_reference_not_value(tmp_path):
     driver = FakeDriver()
     async with fake_device(driver=driver) as phone:
         vault = await DictCredentials({"work": marker}).get("/work")
-        owner = Operator(extensions=[vault])
+        owner = Operator(tools=[vault])
         async with ActionRecording(phone, runs_dir=tmp_path, extensions=owner.extensions) as rec:
             tools = registry(phone, operator=owner, native_names={"type"})
             turn = Turn(device=phone, registry=tools)
@@ -421,7 +419,7 @@ async def test_recorded_credential_alias_builds_and_replays_against_same_vault(
         )
         identifier = f'{expected_args.get("package", "")}/{expected_args["name"]}'
         credential = await DictCredentials(data).get(identifier)
-        owner = Operator(extensions=[credential])
+        owner = Operator(tools=[credential])
         async with ActionRecording(phone, runs_dir=tmp_path, extensions=owner.extensions) as rec:
             tools = registry(phone, operator=owner)
             turn = Turn(device=phone, registry=tools)

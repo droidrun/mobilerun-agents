@@ -10,7 +10,8 @@ inventory = "my_agent.operator:InventoryOperator"
 ```
 
 The entry module must declare `PLUGIN_API_VERSION = 1`. The class must accept
-`extensions=` without other required arguments. If you override public `do()`,
+`tools=` without other required arguments. Existing plugins that accept only
+`extensions=` still work. If you override public `do()`,
 call `self.preflight(device)` on every run before binding actions. See the
 [standalone example](../../../../tests/demo/foreground_operator.py).
 After installing the plugin, run
@@ -20,12 +21,12 @@ mobilerun plugins list
 mobilerun agent run --operator inventory "Open inventory"
 ```
 
-The CLI passes `extensions=()` to operator plugins. For `CloudAgentOperator` plugins it passes `None` to select the hosted defaults.
+The CLI passes an empty tool selection to operator plugins. For `CloudAgentOperator` plugins it passes `None` to select the hosted defaults.
 `--operator` cannot be combined with `--setup`, `--vision`, `--mask`,
 `--mask-recording`, or `--full-evidence`; the plugin owns those behaviors.
 Configured `agent.mask_screens` or `recording.mask_recordings` also conflicts
 with `--operator`, because plugin masking cannot be verified.
-Python callers can use `ExternalOperator("inventory", extensions=[extension])`
+Python callers can use `ExternalOperator("inventory", tools=[extension])`
 from `mobilerun_agents.agent.operators` and call `do(device, goal)`. It loads
 the plugin lazily and delegates to one instance. Plugin code can use models
 or incur costs; inspect and trust it before running.
@@ -40,7 +41,7 @@ The workflow streams live data; the operator writes only `agent.json` into the r
 
 Use the same `tools=` list for LLMs and decision models, with an LLM for tools that require free text such as `tasks_run`.
 
-The `extensions=` parameter on `MobilerunAgent` and `PlanningOperator` is deprecated. Pass the same items in `tools=`.
+The `extensions=` parameter on operators is deprecated. Pass the same items in `tools=`.
 An `Extension` bundles your own tools. Add the instance to `tools=` alongside any other selections.
 
 Everything you pass adds to the phone's standard actions. Name single phone actions, such as `phone.tap`, to limit the phone to these. Use `native_names=()` for an agent without phone actions. For example, `tools=[service, box.wait_for_otp]` exposes the custom service and the selected mailbox method alongside the phone actions. Completion and configured memory tools remain available.
@@ -92,7 +93,7 @@ When masking is enabled, screenshots are withheld if the tree is unavailable or 
 - `__init__.py` — public operator exports.
 - `agent.py` — `MobilerunAgent` for direct action selection.
 - `planning.py` — `PlanningOperator` starts `PlanningWorkflow` with a planner and executor, or uses the default planning setup when either is not supplied.
-- `external.py` — `ExternalOperator` loads one named `mobilerun.operators` entry point exporting a concrete base `Operator` subclass constructible with `extensions=` alone. Domain handles and methods bind at construction so later changes cannot retarget the plug-in. Other selections load lazily. It forwards `do()` to the same plugin instance, which validates the device pairing and returns its result unchanged.
+- `external.py` — `ExternalOperator` loads one named `mobilerun.operators` entry point exporting a concrete base `Operator` subclass constructible with `tools=` alone or the legacy `extensions=` parameter. Domain handles and methods bind at construction so later changes cannot retarget the plug-in. Other selections load lazily. It forwards `do()` to the same plugin instance, which validates the device pairing and returns its result unchanged.
 - `consumers.py` — builds per-run resources, consumes one event stream, and maps the workflow result to `ExecutionResult`.
 - `recording.py` — resolves opt-in policy and recorder ownership.
 - `evidence.py` — writes sanitized entries to `agent.json` atomically.

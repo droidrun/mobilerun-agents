@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Deprecate `extensions=` on `MobilerunAgent` and `PlanningOperator`. Pass the same items in `tools=`.
+- Deprecate `extensions=` on operators. Pass the same items in `tools=`. Existing plugins that accept only `extensions=` still load.
 
 - Give decision models choices for domain tools and for your own functions with only optional free-form parameters.
 

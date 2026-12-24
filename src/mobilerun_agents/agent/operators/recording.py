@@ -1,6 +1,5 @@
 """Select run-local recording without taking ownership of the phone."""
 
-import warnings
 from abc import abstractmethod
 from collections.abc import Collection, Sequence
 from copy import copy
@@ -9,6 +8,7 @@ from typing import Self, TypeVar
 from mobilerun.core.extensions import is_resource
 from mobilerun.core.operator import Operator
 from mobilerun.core.operator.bindings import Device
+from mobilerun.core.operator.helpers.selection import select_tools
 from mobilerun.core.runs import ActionRecording
 from mobilerun.models.results import ExecutionResult
 from pydantic import BaseModel
@@ -28,29 +28,21 @@ class RecordingOperator(Operator):
     def __init__(
         self,
         *,
-        extensions: Sequence[object] | None = None,
         tools: Sequence[object] | None = None,
+        extensions: Sequence[object] | None = None,
         native_names: Collection[str] | None = None,
     ) -> None:
-        if extensions:
-            warnings.warn(
-                "extensions= is deprecated and will be removed in the next major version; "
-                "pass the same items in tools=.",
-                DeprecationWarning,
-                stacklevel=3,
-            )
-        selection = None if extensions is None else list(extensions)
+        selection = select_tools(tools, extensions, stacklevel=4)
+        resources: list[object] = []
         local_tools: list[Tool] = []
-        for item in tools or ():
+        for item in selection or ():
             if isinstance(item, Tool):
                 local_tools.append(item)
             elif is_resource(item):
-                if selection is None:
-                    selection = []
-                selection.append(item)
+                resources.append(item)
             else:
                 local_tools.append(Tool.from_callable(item))
-        super().__init__(extensions=selection)
+        super().__init__(tools=None if selection is None else resources)
         self._local_tools = tuple(local_tools)
         self._native_names = None if native_names is None else tuple(native_names)
 
