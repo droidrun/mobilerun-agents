@@ -414,15 +414,13 @@ async def _consume(
             except BaseException:
                 # State is best-effort here; preserve the error that ended the run.
                 pass
-            reason = "cancelled" if cancelled else type(error).__name__
-            if isinstance(error, StopRun):
-                reason = str(error)
-            console.finish(
-                reason,
-                console_steps,
-                folder,
-                aborted=True,
-            )
+            if not isinstance(error, StopRun):
+                console.finish(
+                    "cancelled" if cancelled else type(error).__name__,
+                    console_steps,
+                    folder,
+                    aborted=True,
+                )
             if not cancelled:
                 await analytics.finish(False, steps)
             if type(error) is WorkflowTimeoutError:
