@@ -22,6 +22,7 @@ class Tool:
     arguments: type[BaseModel]
     injected: dict[str, str]
     internal: bool = False
+    alone: bool = False
 
     async def invoke(self, ctx: RunContext, device: Device | None, arguments: BaseModel) -> object:
         if device is None and "device" in self.injected.values():

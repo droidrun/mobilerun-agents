@@ -34,9 +34,11 @@ PUBLIC = {
         "ToolArgumentsError",
         "ToolCall",
         "ToolCallInfo",
+        "ToolEvent",
         "is_resource",
         "run_tool",
         "tool_dispatch_guard",
+        "tool_hooks",
     },
     "mobilerun.core.mailbox": {"CloudMailbox", "Mailbox"},
     "mobilerun.core.operator": {

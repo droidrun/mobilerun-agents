@@ -34,6 +34,7 @@ from mobilerun_agents.agent.planner import Finish, Plan, Planner
 from mobilerun_agents.agent.planner.base import remaining_child_steps, remaining_steps
 from mobilerun_agents.agent.tools.helpers.errors import tool_error_summary
 from mobilerun_agents.config.user_config import AgentConfig, MemoryConfig, MobileConfig
+from mobilerun_agents.errors import StopRun
 
 from .agent import AgentWorkflow
 from .core.snapshot import StepSnapshot
@@ -242,6 +243,8 @@ class PlanningWorkflow(Workflow):
                     with recording_scope(enabled=False):
                         try:
                             feedback = str(await registry.execute(call, ctx))
+                        except StopRun:
+                            raise
                         except Exception as exc:
                             feedback = tool_error_summary(exc)
                     state = await ctx.store.get_state()

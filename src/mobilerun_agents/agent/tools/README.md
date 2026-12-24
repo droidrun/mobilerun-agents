@@ -1,5 +1,13 @@
 # Agent tools
 
+Use `@tool(alone=True)` when the model must see a tool's result before choosing
+another action. The run timeout keeps counting while a tool waits.
+If the response includes other calls, the agent asks the model
+to try again before dispatching any of them.
+
+Raise `mobilerun_agents.StopRun` from a tool to end the run with a message for
+the host. Ordinary tool exceptions still become feedback for the model.
+
 **Purpose:** Expose selected native operations, compiled extension tools, and run-local
 `@tool` functions to the model.
 
