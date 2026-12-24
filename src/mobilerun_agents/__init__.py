@@ -14,6 +14,8 @@ from .agent.memory import BlockContext, StateBlock
 from .agent.operators import AgentOperator, ExternalOperator, MobilerunAgent, PlanningOperator
 from .agent.planner import LlamaIndexPlanner, Planner
 from .agent.tools import Tool, ToolRegistry, tool
+from .agent.tools.declarations.user_action import user_action
+from .agent.tools.models.user_action import UserActionRequest
 from .agent.workflows.agent import AgentWorkflow
 from .agent.workflows.core.state import AgentState, Outcome, PlanningState
 from .agent.workflows.planning import PlanningWorkflow
@@ -53,6 +55,8 @@ __all__ = [
     "ToolRegistry",
     "Tool",
     "tool",
+    "user_action",
+    "UserActionRequest",
     "AgentWorkflow",
     "DecisionSelector",
     "DelegatingSelector",

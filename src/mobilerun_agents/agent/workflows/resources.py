@@ -19,14 +19,6 @@ if TYPE_CHECKING:
 ContextSupplier = Callable[[], Awaitable[Sequence[ContextItem]]]
 
 
-def screen_location(snapshot: StepSnapshot) -> tuple[str | None, str | None]:
-    package = snapshot.ui.phone_state.get("packageName")
-    activity = snapshot.ui.phone_state.get("activityName")
-    return package if isinstance(package, str) else None, (
-        activity if isinstance(activity, str) else None
-    )
-
-
 @dataclass(frozen=True)
 class RunSession:
     facts: RunFacts

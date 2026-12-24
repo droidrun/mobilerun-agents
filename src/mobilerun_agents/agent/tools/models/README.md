@@ -7,6 +7,7 @@
 **Contents:**
 
 - `metadata.py` — Model-facing tool schema and source.
+- `user_action.py` — Request sent to the host when a person needs to help.
 - `results.py` — Action and completion values.
 
 

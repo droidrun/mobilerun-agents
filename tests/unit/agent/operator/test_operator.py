@@ -39,7 +39,9 @@ from mobilerun_agents import (
     PlanningOperator,
     Selection,
     StopRun,
+    UserActionRequest,
     tool,
+    user_action,
 )
 from mobilerun_agents.agent.action_selector import ActionSelector
 from mobilerun_agents.agent.events import Acted, Finished
@@ -2610,3 +2612,41 @@ async def test_planner_memory_tool_stops_run(config):
             with pytest.raises(StopRun) as stopped:
                 await agent.do(phone, "stop")
     assert stopped.value is refusal
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("planning", [False, True])
+async def test_user_action_resumes_on_fresh_screen(config, planning):
+    driver = FakeDriver()
+    requests = []
+    observed = []
+
+    async def ask(request):
+        requests.append(request)
+        driver.ui_tree["phone_state"]["packageName"] = "signed.in"
+
+    class Login(Script):
+        async def select(self, ctx, device, memory, registry):
+            state = await ctx.store.get_state()
+            observed.append(state.current.ui.phone_state["packageName"])
+            assert "tap" in registry.by_name
+            if state.actions:
+                assert state.actions[-1].summary == "Read the screen again and continue."
+            return await super().select(ctx, device, memory, registry)
+
+    selector = Login(
+        ("request_user_action", {"reason": "captcha"}),
+        ("complete", {"success": True, "message": "done"}),
+    )
+    tools = [user_action(ask)]
+    agent = (
+        PlanningOperator(ScriptPlanner(), selector, tools=tools, record=False)
+        if planning
+        else MobilerunAgent(selector, tools=tools, record=False)
+    )
+    with ConfigLoader.override(config):
+        async with fake_device(driver=driver) as phone:
+            result = await agent.do(phone, "Sign in")
+    assert result.success
+    assert requests == [UserActionRequest("captcha", "example.app")]
+    assert observed == ["example.app", "signed.in"]

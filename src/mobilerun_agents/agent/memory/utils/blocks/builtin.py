@@ -15,6 +15,7 @@ from ...blocks.history import HistoryBlock
 from ...blocks.last_step import LastStepBlock
 from ...blocks.last_subgoal import LastSubgoalBlock
 from ...blocks.notes import NotesBlock
+from ...blocks.planner_setup import PlannerSetupBlock
 from ...blocks.progress import ProgressBlock
 from ...blocks.subgoals import SubgoalHistoryBlock
 from ...blocks.unavailable import UnavailableBlock
@@ -29,16 +30,11 @@ def _require_agent(name: str, context: BlockContext, agent: AgentRole) -> None:
         )
 
 
-def _setup(context: BlockContext) -> StaticMemoryBlock:
+def _setup(context: BlockContext) -> StaticMemoryBlock | PlannerSetupBlock:
     Section.model_validate(context.options)
-    if context.agent == "executor":
-        text = render_prompt("assets/prompts/memory/setup_executor.jinja2")
-    else:
-        if context.state is None:
-            raise ValueError("Planner memory block 'setup' requires the planning setup state")
-        text = render_prompt(
-            "assets/prompts/memory/setup_planner.jinja2", executor=context.state.executor
-        )
+    if context.agent == "planner":
+        return PlannerSetupBlock()
+    text = render_prompt("assets/prompts/memory/setup_executor.jinja2")
     return StaticMemoryBlock(name="setup", static_content=[TextBlock(text=text)], priority=0)
 
 

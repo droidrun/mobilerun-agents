@@ -5,3 +5,6 @@ Executor: an LLM that can call any available tool, including typing.
 {% else %}
 Executor: a custom selector.
 {% endif %}
+{% if can_request_user_action %}
+The executor can ask a person to solve a CAPTCHA with `request_user_action`. Plan that step instead of finishing as blocked.
+{% endif %}

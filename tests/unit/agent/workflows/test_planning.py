@@ -1,5 +1,6 @@
 import asyncio
 from datetime import UTC, datetime
+from unittest.mock import AsyncMock
 
 import pytest
 from llama_index.core.base.llms.types import ImageBlock
@@ -15,6 +16,7 @@ from workflows import Context
 from workflows.context.serializers import JsonSerializer
 from workflows.errors import WorkflowCancelledByUser
 
+from mobilerun_agents import user_action
 from mobilerun_agents.agent.action_selector import ActionSelector, Selection
 from mobilerun_agents.agent.events import Acted, Finished, Observed, Subgoal
 from mobilerun_agents.agent.logs.console import ConsoleLog
@@ -129,13 +131,13 @@ async def make_workflow(phone):
         return "tick"
 
     async def make(
-        planner, executor, *, device=None, recorder=None, context_supplier=None, **options
+        planner, executor, *, device=None, recorder=None, context_supplier=None, tools=(), **options
     ):
         device = device or phone
 
         screen = StepScreen(ScreenProvider(device).observe)
         registry = prepare_tools(
-            device, [tick], ToolsConfig(), screen=screen, native_names=NATIVE_NAMES
+            device, [tick, *tools], ToolsConfig(), screen=screen, native_names=NATIVE_NAMES
         )
         session = RunSession(
             registry.facts,
@@ -195,8 +197,9 @@ async def test_direct_planning_workflow_rejects_invalid_child_memory_before_obse
         ("custom", "Executor: a custom selector."),
     ],
 )
+@pytest.mark.parametrize("help_available", [False, True])
 async def test_planner_prompt_describes_executor_and_context_restores_it(
-    make_workflow, kind, setup
+    make_workflow, kind, setup, help_available
 ):
     from mobilerun_agents.agent.action_selector import (
         DecisionSelector,
@@ -217,13 +220,17 @@ async def test_planner_prompt_describes_executor_and_context_restores_it(
     }[kind]
     llm = Replies()
     llm._calls = [("complete", {"success": True, "message": "Done"})]
-    flow = await make_workflow(LlamaIndexPlanner(llm), selector)
+    tools = [user_action(AsyncMock())] if help_available else []
+    flow = await make_workflow(LlamaIndexPlanner(llm), selector, tools=tools)
     handler = flow.run(goal="Check executor setup")
     assert (await handler).status.success
     messages, _ = llm._requests[0]
-    assert [line for line in messages[1].content.splitlines() if line.startswith("Executor:")] == [
-        setup
-    ]
+    if help_available:
+        setup += (
+            "\nThe executor can ask a person to solve a CAPTCHA with `request_user_action`. "
+            "Plan that step instead of finishing as blocked."
+        )
+    assert f"<setup>\n{setup}\n</setup>" in messages[1].content
 
     saved = handler.ctx.to_dict()
     restored = await Context.from_dict(flow, saved).store.get_state()

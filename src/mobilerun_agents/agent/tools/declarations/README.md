@@ -8,6 +8,7 @@
 
 - `completion.py` — Built-in completion declaration.
 - `decorator.py` — Public tool decorator.
+- `user_action.py` — Ask a person to solve a CAPTCHA.
 - `tool.py` — Typed declaration, invocation and constructor.
 
 
