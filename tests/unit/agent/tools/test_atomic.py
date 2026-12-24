@@ -182,40 +182,56 @@ async def test_mailbox_atomic_dispatch_keeps_defaults_and_llm_parameters():
 @pytest.mark.anyio
 async def test_credential_atomic_options_match_fields_to_ids():
     credentials = [
-        FakeCredential("com.a", "work", ["user", "password"]),
-        FakeCredential("com.c", "play", ["token"]),
+        FakeCredential(
+            "com.a", "work", ["user", "password"], id="00000000-0000-4000-8000-000000000001"
+        ),
+        FakeCredential("com.c", "play", ["token"], id="00000000-0000-4000-8000-000000000003"),
     ]
     async with fake_device() as phone:
         registry = prepare_tools(phone, (), ToolsConfig(), extensions=credentials, native_names=())
         options = await registry.atomic_tools(exclude={"complete"})
     assert [(option.action.name, option.action.arguments) for option in options] == [
-        ("credential_type_field", {"id": "com.a/work", "field": "password"}),
-        ("credential_type_field", {"id": "com.c/play", "field": "token"}),
-        ("credential_type_field", {"id": "com.a/work", "field": "user"}),
+        (
+            "credential_type_field",
+            {"id": "00000000-0000-4000-8000-000000000001", "field": "password"},
+        ),
+        ("credential_type_field", {"id": "00000000-0000-4000-8000-000000000003", "field": "token"}),
+        ("credential_type_field", {"id": "00000000-0000-4000-8000-000000000001", "field": "user"}),
     ]
 
 
 @pytest.mark.anyio
 async def test_credential_atomic_limit_counts_only_valid_pairs():
     credentials = [
-        FakeCredential("com.a", "work", ["username", "password"]),
-        FakeCredential("com.b", "work", ["email", "password"]),
-        FakeCredential("com.c", "work", ["username", "password", "totp"]),
-        FakeCredential("com.d", "work", ["phone", "pin"]),
+        FakeCredential(
+            "com.a", "work", ["username", "password"], id="00000000-0000-4000-8000-000000000001"
+        ),
+        FakeCredential(
+            "com.b", "work", ["email", "password"], id="00000000-0000-4000-8000-000000000002"
+        ),
+        FakeCredential(
+            "com.c",
+            "work",
+            ["username", "password", "totp"],
+            id="00000000-0000-4000-8000-000000000003",
+        ),
+        FakeCredential(
+            "com.d", "work", ["phone", "pin"], id="00000000-0000-4000-8000-000000000004"
+        ),
     ]
     async with fake_device() as phone:
         registry = prepare_tools(phone, (), ToolsConfig(), extensions=credentials, native_names=())
         options = await registry.atomic_tools(exclude={"complete"})
     assert [option.action.arguments for option in options] == [
-        {"field": "email", "id": "com.b/work"},
-        {"field": "password", "id": "com.a/work"},
-        {"field": "password", "id": "com.b/work"},
-        {"field": "password", "id": "com.c/work"},
-        {"field": "phone", "id": "com.d/work"},
-        {"field": "pin", "id": "com.d/work"},
-        {"field": "totp", "id": "com.c/work"},
-        {"field": "username", "id": "com.a/work"},
-        {"field": "username", "id": "com.c/work"},
+        {"field": "email", "id": "00000000-0000-4000-8000-000000000002"},
+        {"field": "password", "id": "00000000-0000-4000-8000-000000000001"},
+        {"field": "password", "id": "00000000-0000-4000-8000-000000000002"},
+        {"field": "password", "id": "00000000-0000-4000-8000-000000000003"},
+        {"field": "phone", "id": "00000000-0000-4000-8000-000000000004"},
+        {"field": "pin", "id": "00000000-0000-4000-8000-000000000004"},
+        {"field": "totp", "id": "00000000-0000-4000-8000-000000000003"},
+        {"field": "username", "id": "00000000-0000-4000-8000-000000000001"},
+        {"field": "username", "id": "00000000-0000-4000-8000-000000000003"},
     ]
 
 
