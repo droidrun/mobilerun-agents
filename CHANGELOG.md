@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Let interactive `agent run` sessions ask you to solve a CAPTCHA on the phone.
+
 - Add `user_action(ask)` to pause a run while a person solves a CAPTCHA on the phone.
 
 - Let tools end a run with `StopRun` and require a separate response with `@tool(alone=True)`.

@@ -72,6 +72,7 @@ def test_failed_operator_result_exits_one(monkeypatch, connection):
 @pytest.mark.parametrize("keyword", ["tools", "extensions"])
 def test_installed_operator_can_be_selected(monkeypatch, connection, base, expected, keyword):
     module = import_module("mobilerun_agents.cli.agent.run")
+    monkeypatch.setattr(menu, "is_interactive", lambda: True)
     constructed = Mock()
     execute = AsyncMock(return_value=Mock(success=True))
 
@@ -186,6 +187,7 @@ def test_recording_override_is_forwarded_to_the_selected_operator(
     monkeypatch, connection, planner, flags
 ):
     module = import_module("mobilerun_agents.cli.agent.run")
+    monkeypatch.setattr(menu, "is_interactive", lambda: False)
     spec = Mock(planner=planner)
     monkeypatch.setattr(module, "build_setup", AsyncMock(return_value=spec))
     operator = Mock(do=AsyncMock(return_value=Mock(success=True)))
@@ -199,6 +201,7 @@ def test_recording_override_is_forwarded_to_the_selected_operator(
     if planner is None:
         agent.assert_called_once_with(
             selector=spec.selector,
+            tools=None,
             full_evidence=False,
             mask_screens=False,
             mask_recordings=False,
@@ -208,6 +211,7 @@ def test_recording_override_is_forwarded_to_the_selected_operator(
         planning.assert_called_once_with(
             planner=planner,
             executor=spec.executor,
+            tools=None,
             full_evidence=False,
             mask_screens=False,
             mask_recordings=False,
@@ -263,7 +267,7 @@ def test_agent_run_flags_independently_mask_tree_and_image(
     monkeypatch.setattr(
         module,
         "MobilerunAgent",
-        lambda **kw: MobilerunAgent(tools=[vault], **kw),
+        lambda tools, **kw: MobilerunAgent(tools=[vault, *(tools or ())], **kw),
     )
 
     async def consume(config, workflow, folder, goal, output, max_steps, session, timeout, **_):
@@ -416,3 +420,32 @@ def test_run_selects_setup_and_overrides_vision_without_writing(monkeypatch, nam
         assert type(op) is MobilerunAgent and type(op._selector) is expected
         assert op._selector.vision == "only"
     assert path.read_bytes() == saved
+
+
+@pytest.mark.parametrize(("planning", "steps"), [(False, "0 steps"), (True, "1 step")])
+@pytest.mark.parametrize("answer", [True, False])
+def test_interactive_captcha(monkeypatch, connection, planning, steps, answer):
+    from tests.unit.agent.operator.test_operator import Script, ScriptPlanner
+
+    module = import_module("mobilerun_agents.cli.agent.run")
+    selector = Script(
+        ("request_user_action", {"reason": "captcha"}),
+        ("complete", {"success": True, "message": "done"}),
+    )
+    spec = SimpleNamespace(
+        planner=ScriptPlanner() if planning else None, executor=selector, selector=selector
+    )
+    confirm = AsyncMock(return_value=answer)
+    monkeypatch.setattr(module, "build_setup", AsyncMock(return_value=spec))
+    monkeypatch.setattr(menu, "is_interactive", lambda: True)
+    monkeypatch.setattr(prompts, "confirm_prompt_async", confirm)
+    monkeypatch.setenv("MOBILERUN_RUN_SETTLE_SECONDS", "0")
+
+    result = CliRunner().invoke(run, ["sign in", "serial", "--no-record"])
+
+    if answer:
+        assert result.exit_code == 0, result.exception
+    else:
+        assert result.exit_code == 1
+        assert result.output.splitlines() == [f"✗ Run stopped at the CAPTCHA. ({steps})"]
+    confirm.assert_awaited_once_with("Solve the CAPTCHA on the phone. Continue?", default=True)

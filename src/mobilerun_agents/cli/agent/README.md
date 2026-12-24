@@ -19,6 +19,13 @@ mobilerun agent providers remove openai
 
 `add` accepts a pasted key in a terminal or a piped key with `--api-key-stdin`. OpenRouter also offers browser sign-in. An environment key takes precedence over a saved key. `list` shows the source, never the value. `remove` deletes only the saved key: it does not unset environment variables, revoke the key, or remove profiles.
 
+## CAPTCHA prompts
+
+In an interactive terminal, the built-in direct and planning modes of
+`mobilerun agent run` can ask you to solve a CAPTCHA on the phone. After solving it, press Enter to accept
+the default Yes and resume the same run. Choose No to exit with status 1.
+Runs without a terminal and runs with `--operator` do not add this tool.
+
 ## Profiles and setups
 
 ```sh

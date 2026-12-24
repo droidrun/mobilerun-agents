@@ -16,10 +16,12 @@ from mobilerun_agents.agent.auth import CredentialMissing
 from mobilerun_agents.agent.logs import configure_cli_logging
 from mobilerun_agents.agent.operators.agent import MobilerunAgent
 from mobilerun_agents.agent.operators.planning import PlanningOperator
+from mobilerun_agents.agent.tools.declarations.user_action import user_action
+from mobilerun_agents.agent.tools.models.user_action import UserActionRequest
 from mobilerun_agents.cli.agent.configuration import VISION_MODES, load_config
 from mobilerun_agents.config.loader import ConfigLoader
 from mobilerun_agents.config.user_config import Vision
-from mobilerun_agents.errors import UnknownModel
+from mobilerun_agents.errors import StopRun, UnknownModel
 
 
 class _RunCommand(click.Command):
@@ -81,6 +83,13 @@ async def run(
     device: Device,
 ) -> None:
     """Run GOAL on a mobile device."""
+
+    async def ask(request: UserActionRequest) -> None:
+        if not await prompts.confirm_prompt_async(
+            "Solve the CAPTCHA on the phone. Continue?", default=True
+        ):
+            raise StopRun("Run stopped at the CAPTCHA.")
+
     configure_cli_logging(debug=bool(click.get_current_context().find_root().params.get("debug")))
     try:
         if goal is None:
@@ -108,12 +117,14 @@ async def run(
                         ) from None
                 else:
                     spec = await build_setup(setup, vision)
+                    tools = [user_action(ask)] if menu.is_interactive() else None
                     mask_screens = mask or config.agent.mask_screens
                     mask_recordings = mask_recording or config.recording.mask_recordings
                     operator = (
                         PlanningOperator(
                             planner=spec.planner,
                             executor=spec.executor,
+                            tools=tools,
                             full_evidence=full_evidence,
                             mask_screens=mask_screens,
                             mask_recordings=mask_recordings,
@@ -121,6 +132,7 @@ async def run(
                         if spec.planner is not None
                         else MobilerunAgent(
                             selector=spec.selector,
+                            tools=tools,
                             full_evidence=full_evidence,
                             mask_screens=mask_screens,
                             mask_recordings=mask_recordings,
@@ -135,6 +147,8 @@ async def run(
             ) as exc:
                 raise click.ClickException(str(exc)) from None
             result: ExecutionResult[BaseModel] = await operator.do(device, goal, max_steps=steps)
+    except StopRun:
+        raise click.exceptions.Exit(1) from None
     except KeyboardInterrupt:
         raise click.exceptions.Exit(130) from None
     if not result.success:
