@@ -347,7 +347,7 @@ async def test_stale_vault_catalog_cannot_dispatch_on_either_device():
 
         from mobilerun_agents import MobilerunAgent
 
-        owner = MobilerunAgent(extensions=[await DictCredentials(data).get("/work")])
+        owner = MobilerunAgent(tools=[await DictCredentials(data).get("/work")])
         owner.preflight(other)
         with pytest.raises(ExtensionBindError):
             await owner.do(phone, "check")

@@ -198,7 +198,7 @@ async def test_supplied_agent_records_repair_in_macro_run(write_macro, restricte
     phone, driver = await screen_phone()
     standalone_run = False
     agent = (
-        MobilerunAgent(selector=Selector(), extensions=[credential], native_names={"tap"})
+        MobilerunAgent(selector=Selector(), tools=[credential], native_names={"tap"})
         if restricted
         else MobilerunAgent(selector=Selector())
     )
@@ -389,9 +389,9 @@ async def test_replay_masks_password_and_handoff_vault_in_owned_evidence(write_m
     source = write_macro([tap(1, 50, expected, expected)])
     async with fake_device(driver=driver) as phone:
         vault = await DictCredentials({"login": "handoff-secret"}).get("/login")
-        result = await operator(
-            source, MobilerunAgent(extensions=[vault]), mask_recordings=True
-        ).do(phone, "replay")
+        result = await operator(source, MobilerunAgent(tools=[vault]), mask_recordings=True).do(
+            phone, "replay"
+        )
     assert result.success
     screens = list((Path(result.trajectory_path) / "screens").glob("1.*.json"))
     assert len(screens) == 2

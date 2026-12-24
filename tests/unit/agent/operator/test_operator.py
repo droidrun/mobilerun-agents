@@ -2,6 +2,7 @@ import asyncio
 import json
 import logging
 import re
+import warnings
 from datetime import date
 from enum import Enum
 from pathlib import Path
@@ -30,6 +31,7 @@ from workflows import Context, Workflow, step
 from workflows.events import StartEvent, StopEvent
 
 from mobilerun_agents import (
+    ExternalOperator,
     MacroAgentOperator,
     MobilerunAgent,
     PlanningOperator,
@@ -118,6 +120,50 @@ async def test_plain_tool_runs_with_device_and_context_injected(config, planning
 
     assert result.success
     assert result.answer is not None and "A-17" in result.answer
+
+
+@pytest.mark.parametrize("factory", [MobilerunAgent, PlanningOperator], ids=["direct", "planning"])
+def test_legacy_extensions_warn_and_preserve_mailbox_tools(factory):
+    mailbox = FakeMailbox()
+
+    with pytest.warns(DeprecationWarning, match="pass the same items in tools=") as caught:
+        legacy = factory(extensions=[mailbox])
+
+    (warning,) = caught
+    assert Path(warning.filename).resolve() == Path(__file__).resolve()
+    current = factory(tools=[mailbox])
+    assert (
+        {tool.name for tool in legacy.tools()}
+        == {tool.name for tool in current.tools()}
+        == {
+            "mailbox_messages",
+            "mailbox_wait_for_otp",
+        }
+    )
+
+
+@pytest.mark.parametrize("factory", [MobilerunAgent, PlanningOperator], ids=["direct", "planning"])
+@pytest.mark.parametrize(
+    "options",
+    [{}, {"extensions": None}, {"extensions": []}, {"extensions": ()}],
+    ids=["omitted", "none", "list", "tuple"],
+)
+def test_empty_extensions_do_not_warn(factory, options):
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", DeprecationWarning)
+        factory(**options)
+
+
+@pytest.mark.parametrize("name", ["agent", "planning"])
+def test_external_agent_selects_mailbox_without_warning(name):
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", DeprecationWarning)
+        wrapper = ExternalOperator(name, extensions=[FakeMailbox()])
+
+    assert {tool.name for tool in wrapper._operator.tools()} == {
+        "mailbox_messages",
+        "mailbox_wait_for_otp",
+    }
 
 
 def test_agent_operator_is_the_legacy_name():
@@ -312,7 +358,7 @@ async def test_tools_credential_survives_copy_and_masks_screen(config):
         ("credential_type_field", {"id": "/sample", "field": "password"}),
         ("complete", {"success": True, "message": "done"}),
     )
-    original = MobilerunAgent(selector, extensions=[service], tools=[credential], record=False)
+    original = MobilerunAgent(selector, tools=[service, credential], record=False)
     agent = original.with_masking(mask_screens=True)
     assert agent.selection == (service, credential)
     assert agent.resources == (credential,)
@@ -326,8 +372,7 @@ async def test_tools_credential_survives_copy_and_masks_screen(config):
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("planning", [False, True], ids=["direct", "planning"])
-@pytest.mark.parametrize("parameter", ["extensions", "tools"])
-async def test_framework_vault_is_masked_in_actions_only_run(config, planning, parameter):
+async def test_framework_vault_is_masked_in_actions_only_run(config, planning):
     from mobilerun.core.credentials import DictCredentials as FrameworkVault
 
     marker = "fixture-visible-vault-value"
@@ -353,7 +398,7 @@ async def test_framework_vault_is_masked_in_actions_only_run(config, planning, p
         selector = Probe(
             ("vault__type_secret_login", {}), ("complete", {"success": True, "message": "done"})
         )
-        options = {parameter: [vault], "mask_screens": True, "record": True}
+        options = dict(tools=[vault], mask_screens=True, record=True)
         agent = (
             PlanningOperator(ScriptPlanner(), selector, **options)
             if planning
@@ -409,9 +454,9 @@ async def test_python_operators_honor_config_mask_settings(monkeypatch, planning
     monkeypatch.setattr(module, "execute_workflow", execute)
     with ConfigLoader.override(config):
         instance = (
-            PlanningOperator(ScriptPlanner(), Script(), extensions=[credential])
+            PlanningOperator(ScriptPlanner(), Script(), tools=[credential])
             if planning
-            else MobilerunAgent(Script(), extensions=[credential])
+            else MobilerunAgent(Script(), tools=[credential])
         )
         masked = instance.with_masking(screen_extensions=[vault])
         await masked.do(fake_device(), "goal")
@@ -583,7 +628,7 @@ async def test_operator_supplies_extensions_and_context_per_run(config, monkeypa
     result = ExecutionResult[Answer](success=True, output=Answer(count=1), device="demo")
     async with fake_device() as phone:
         recorder = ActionRecording(phone)
-        options = dict(tools=[count], extensions=[service], recorder=recorder)
+        options = dict(tools=[count, service], recorder=recorder)
         operator = (
             PlanningOperator(ScriptPlanner(), Script(), **options)
             if planning
@@ -642,9 +687,9 @@ async def test_stock_operator_keeps_extension_tool_order_and_exclusions(config, 
         ("complete", {"success": True, "message": "done"}),
     )
     operator = (
-        PlanningOperator(ScriptPlanner(), selector, extensions=(service,), record=False)
+        PlanningOperator(ScriptPlanner(), selector, tools=(service,), record=False)
         if planning
-        else MobilerunAgent(selector, extensions=(service,), record=False)
+        else MobilerunAgent(selector, tools=(service,), record=False)
     )
     with ConfigLoader.override(config):
         async with fake_device() as phone:
@@ -691,7 +736,7 @@ async def test_local_tasks_run_installed_agent_with_only_the_selected_action(con
     driver = FakeDriver()
     with ConfigLoader.override(config):
         async with fake_device(driver=driver) as phone:
-            operator = plugin(selector=selector, extensions=[phone.tap], record=False)
+            operator = plugin(selector=selector, tools=[phone.tap], record=False)
             tasks = Tasks(device=phone, agent=operator)
             started = await tasks.run(task="Tap once")
             status = await started.wait()
@@ -719,7 +764,7 @@ async def test_local_tasks_report_unsuccessful_agent_runs(config, reason):
     selector = Probe(("complete", {"success": False, "message": "Blocked"}))
     with ConfigLoader.override(config):
         async with fake_device() as phone:
-            operator = MobilerunAgent(selector, extensions=[phone.tap], record=False)
+            operator = MobilerunAgent(selector, tools=[phone.tap], record=False)
             tasks = Tasks(device=phone, agent=operator)
             started = await tasks.run(
                 task="Tap once", execution_timeout=0 if reason == "execution_timeout" else None
@@ -1184,7 +1229,7 @@ async def test_message_reads_use_ordinary_agent_evidence(config, caplog, kind, a
     caplog.set_level("DEBUG", logger="mobilerun_agents.agent.logs.console")
     model = Model(vision="off")
     with ConfigLoader.override(config):
-        result = await MobilerunAgent(model, extensions=[extension], native_names={"type"}).do(
+        result = await MobilerunAgent(model, tools=[extension], native_names={"type"}).do(
             phone, "Read a message"
         )
     assert result.success and len(model.requests) == 3
@@ -1248,7 +1293,7 @@ async def test_framework_code_is_available_as_tool_feedback(config, caplog, monk
     model = Model(vision="off")
     caplog.set_level("DEBUG", logger="mobilerun_agents.agent.logs.console")
     with ConfigLoader.override(config):
-        result = await MobilerunAgent(model, extensions=[extension], native_names={"type"}).do(
+        result = await MobilerunAgent(model, tools=[extension], native_names={"type"}).do(
             fake_device(driver=driver), "Type the code from the message"
         )
     first, next_step, later = model.requests
@@ -1556,7 +1601,7 @@ async def test_owned_recording_records_each_extension_invocation_once(config):
         ("complete", {"success": True, "message": "done"}),
     )
     with ConfigLoader.override(config):
-        result = await MobilerunAgent(selector, extensions=[service]).do(fake_device(), "ping")
+        result = await MobilerunAgent(selector, tools=[service]).do(fake_device(), "ping")
     rows = [
         json.loads(row)
         for row in (Path(result.trajectory_path) / "steps.jsonl").read_text().splitlines()
@@ -1605,7 +1650,7 @@ async def test_batch_records_ordinary_input_and_vault_reference(config):
     async with fake_device(driver=driver) as phone:
         vault = await DictCredentials({"sample": marker}).get("/sample")
         with ConfigLoader.override(config):
-            result = await MobilerunAgent(Batch(), extensions=[vault], native_names={"type"}).do(
+            result = await MobilerunAgent(Batch(), tools=[vault], native_names={"type"}).do(
                 phone, "enter the value"
             )
     assert result.success
@@ -1686,9 +1731,9 @@ async def test_nested_vault_tool_masks_later_screen_content(config):
             ("fill__saved", {}), ("complete", {"success": True, "message": "done"})
         )
         with ConfigLoader.override(config):
-            result = await MobilerunAgent(
-                selector, extensions=[Fill(), vault], mask_screens=True
-            ).do(phone, "fill it")
+            result = await MobilerunAgent(selector, tools=[Fill(), vault], mask_screens=True).do(
+                phone, "fill it"
+            )
     assert result.success
     assert [verb for verb, *_ in driver.calls].count("input_text") == 1
 
@@ -1706,7 +1751,7 @@ async def test_vault_action_exports_reference_without_fetching_value_into_state(
             "example.app/sample"
         )
         with ConfigLoader.override(config):
-            result = await MobilerunAgent(selector, extensions=[credentials]).do(
+            result = await MobilerunAgent(selector, tools=[credentials]).do(
                 phone, "enter the saved password"
             )
     assert result.success
@@ -1979,14 +2024,12 @@ def test_operator_rejects_obsolete_selection(operator):
         "local_empty_tuple",
         "extension_empty_tuple",
         "local_and_extension",
-        "local_extension",
         "resource",
         "explicit",
         "empty",
         "extension",
         "extension_tap",
         "extension_none",
-        "extension_tools",
         "extension_mixed",
     ],
 )
@@ -2009,18 +2052,16 @@ async def test_public_operator_native_grants(config, planning, mode):
     bench = Bench(name="bench")
     options = {
         "legacy": {},
-        "extension": {"extensions": [bench]},
-        "extension_none": {"extensions": [bench], "native_names": ()},
-        "extension_tools": {"extensions": [bench], "tools": []},
-        "extension_mixed": {"extensions": [bench, box.wait_for_otp]},
-        "extension_tap": {"extensions": [bench], "native_names": {"tap"}},
+        "extension": {"tools": [bench]},
+        "extension_none": {"tools": [bench], "native_names": ()},
+        "extension_mixed": {"tools": [bench, box.wait_for_otp]},
+        "extension_tap": {"tools": [bench], "native_names": {"tap"}},
         "local": {"tools": (warehouse_label,)},
         "local_empty_list": {"tools": []},
         "local_empty_tuple": {"tools": ()},
         "extension_empty_tuple": {"extensions": ()},
-        "local_and_extension": {"tools": [warehouse_label], "extensions": [bench]},
-        "local_extension": {"tools": [bench]},
-        "resource": {"extensions": [box.wait_for_otp]},
+        "local_and_extension": {"tools": [bench, warehouse_label]},
+        "resource": {"tools": [box.wait_for_otp]},
         "explicit": {"tools": [warehouse_label], "native_names": ["tap"]},
         "empty": {"extensions": []},
     }[mode]
@@ -2028,14 +2069,12 @@ async def test_public_operator_native_grants(config, planning, mode):
     default_actions = {
         "legacy",
         "extension",
-        "extension_tools",
         "empty",
         "local",
         "local_empty_list",
         "local_empty_tuple",
         "extension_empty_tuple",
         "local_and_extension",
-        "local_extension",
         "resource",
         "extension_mixed",
     }
@@ -2047,11 +2086,9 @@ async def test_public_operator_native_grants(config, planning, mode):
     if mode in {
         "extension",
         "extension_none",
-        "extension_tools",
         "extension_mixed",
         "extension_tap",
         "local_and_extension",
-        "local_extension",
     }:
         expected.add("bench__status")
     if mode in {"resource", "extension_mixed"}:
@@ -2101,12 +2138,12 @@ async def test_device_resource_actions(config, planning, mode):
     driver = FakeDriver()
     async with fake_device(driver=driver) as phone:
         options = {
-            "whole": {"extensions": [phone]},
-            "method": {"extensions": [phone.tap]},
+            "whole": {"tools": [phone]},
+            "method": {"tools": [phone.tap]},
             "tools_whole": {"tools": [phone, report]},
             "tools_method": {"tools": [phone.tap, report]},
             "mixed": {
-                "extensions": [phone.tap, FakeMailbox().wait_for_otp],
+                "tools": [phone.tap, FakeMailbox().wait_for_otp],
                 "native_names": {"tap", "wait"},
             },
         }[mode]
@@ -2145,10 +2182,10 @@ async def test_device_resource_rejects_foreign_handle_and_raw_reads(config):
     async with fake_device(driver=driver) as phone, fake_device(driver=other_driver) as other:
         assert other.id == phone.id
         with pytest.raises(TypeError):
-            MobilerunAgent(extensions=[phone.screenshot_bytes])
+            MobilerunAgent(tools=[phone.screenshot_bytes])
         for foreign in (other, other.tap):
             with ConfigLoader.override(config), pytest.raises(ExtensionBindError):
-                await MobilerunAgent(Script(), extensions=[foreign], record=False).do(phone, "tap")
+                await MobilerunAgent(Script(), tools=[foreign], record=False).do(phone, "tap")
         assert driver.calls == other_driver.calls == []
 
 
@@ -2192,9 +2229,7 @@ async def test_task_resource_uses_copied_operator_run_device(config, bound):
         fake_device(driver=FakeDriver(device_id="current")) as current,
     ):
         tasks = AsyncTaskManager(client)
-        original = MobilerunAgent(
-            selector, extensions=[tasks.run if bound else tasks], record=False
-        )
+        original = MobilerunAgent(selector, tools=[tasks.run if bound else tasks], record=False)
         first.cloud_resolvable = current.cloud_resolvable = True
         original.preflight(first)
         copied = original.with_masking(mask_screens=True)
@@ -2216,7 +2251,7 @@ async def test_device_method_keeps_native_link_validation(config):
             ConfigLoader.override(config),
             patch.object(driver, "open_deep_link", wraps=driver.open_deep_link) as opened,
         ):
-            agent = MobilerunAgent(selector, extensions=[phone.open_deep_link], record=False)
+            agent = MobilerunAgent(selector, tools=[phone.open_deep_link], record=False)
             assert (await agent.do(phone, "open link", max_steps=4)).success
         opened.assert_awaited_once_with("https://example.invalid")
 
@@ -2255,9 +2290,9 @@ async def test_resource_send_stays_blocked(config, planning, extra):
         selections = [Number(), *{"none": [], "tap": [phone.tap], "tasks": [FakeTasks()]}[extra]]
         selector = Probe(("complete", {"success": True, "message": "done"}))
         operator = (
-            PlanningOperator(ScriptPlanner(), selector, extensions=selections, record=False)
+            PlanningOperator(ScriptPlanner(), selector, tools=selections, record=False)
             if planning
-            else MobilerunAgent(selector, extensions=selections, record=False)
+            else MobilerunAgent(selector, tools=selections, record=False)
         )
         assert "extensions.phone_number_send" in {tool.canonical_name for tool in operator.tools()}
         with ConfigLoader.override(config):
@@ -2268,7 +2303,7 @@ async def test_resource_send_stays_blocked(config, planning, extra):
 @pytest.mark.anyio
 async def test_public_operator_rejects_duplicate_extension_names(config):
     extensions = [Extension(name="bench"), Extension(name="bench")]
-    agent = MobilerunAgent(Script(), extensions=extensions, record=False)
+    agent = MobilerunAgent(Script(), tools=extensions, record=False)
     async with fake_device() as phone:
         with (
             ConfigLoader.override(config),
@@ -2360,7 +2395,7 @@ async def test_sdk_number_and_proxy_share_only_explicit_grants(config, monkeypat
             selections.append(apply_proxy(proxy))
             calls.append(("proxy_apply", {"id": "existing"}))
         selector = Probe(*calls, ("complete", {"success": True, "message": "done"}))
-        operator = MobilerunAgent(selector, extensions=selections, record=False)
+        operator = MobilerunAgent(selector, tools=selections, record=False)
         if grant == "mixed":
             expected = {tool.name: tool.input_schema for tool in operator.tools()}
             if mutate == "number":

@@ -7,9 +7,10 @@ from mobilerun.core.operator import CloudAgentOperator, Operator
 from mobilerun.core.operator.helpers import plugins
 from mobilerun.errors.operator_plugins import OperatorPluginError
 from mobilerun.models.results import ExecutionResult, ExpectationVerdict
+from mobilerun_core.testing import FakeMailbox
 from pydantic import BaseModel
 
-from mobilerun_agents import ExternalOperator
+from mobilerun_agents import ExternalOperator, MobilerunAgent
 from tests.unit.device_fixtures import fake_device
 
 PLUGIN_API_VERSION = 1
@@ -95,6 +96,32 @@ async def test_external_operator_passes_extensions_and_checks_once_per_invocatio
             ("Count again", None, None, None),
         ]
         assert plugin.calls[2][2:] == (ExpectationVerdict, None, 1.5)
+
+
+def test_external_agent_subclass_receives_extensions(install_plugin):
+    class Plugin(MobilerunAgent):
+        def __init__(self, *, extensions):
+            super().__init__(tools=extensions)
+
+    install_plugin(Plugin)
+    mailbox = FakeMailbox()
+    wrapper = ExternalOperator("inventory", extensions=[mailbox])
+
+    assert wrapper._operator.selection == (mailbox,)
+
+
+@pytest.mark.filterwarnings("error:extensions= is deprecated:DeprecationWarning")
+def test_external_plugin_with_inherited_agent_constructor_does_not_warn(install_plugin):
+    class Plugin(MobilerunAgent):
+        pass
+
+    install_plugin(Plugin)
+    wrapper = ExternalOperator("inventory", extensions=[FakeMailbox()])
+
+    assert {tool.name for tool in wrapper._operator.tools()} == {
+        "mailbox_messages",
+        "mailbox_wait_for_otp",
+    }
 
 
 @pytest.mark.anyio

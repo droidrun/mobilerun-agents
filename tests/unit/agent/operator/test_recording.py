@@ -234,7 +234,7 @@ async def test_recording_operator_rejects_vault_bound_to_another_device():
                 pytest.fail("Unexpected dispatch")
                 return ExecutionResult(success=True, device=device.device_id)
 
-        operator = VaultOperator(extensions=[vault])
+        operator = VaultOperator(tools=[vault])
         operator.preflight(phone_a)
         with pytest.raises(ExtensionBindError, match="bound to a different device"):
             await operator.do(phone_b, "Enter a saved credential")
@@ -478,7 +478,7 @@ async def test_borrowed_screen_requires_only_masking_resources(tmp_path, bound):
 
     operator = MobilerunAgent(
         Finish(),
-        extensions=[credential, mailbox.wait_for_otp if bound else mailbox],
+        tools=[credential, mailbox.wait_for_otp if bound else mailbox],
         mask_screens=True,
     )
     async with fake_device(driver=driver) as phone:

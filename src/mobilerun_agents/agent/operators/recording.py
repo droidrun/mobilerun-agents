@@ -1,5 +1,6 @@
 """Select run-local recording without taking ownership of the phone."""
 
+import warnings
 from abc import abstractmethod
 from collections.abc import Collection, Sequence
 from copy import copy
@@ -31,6 +32,13 @@ class RecordingOperator(Operator):
         tools: Sequence[object] | None = None,
         native_names: Collection[str] | None = None,
     ) -> None:
+        if extensions:
+            warnings.warn(
+                "extensions= is deprecated and will be removed in the next major version; "
+                "pass the same items in tools=.",
+                DeprecationWarning,
+                stacklevel=3,
+            )
         selection = None if extensions is None else list(extensions)
         local_tools: list[Tool] = []
         for item in tools or ():

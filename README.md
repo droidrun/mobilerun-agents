@@ -50,7 +50,7 @@ Set the provider API key in the environment or save it with `agent providers add
 
 ## Operators
 
-To choose an installed operator by name, import `load_operator` from `mobilerun.core.operator` and construct it with `load_operator("agent")(extensions=[phone.tap])`. Replace `"agent"` with `"planning"` or a [third-party registration](#external-operators) that supports your selection.
+To choose an installed operator by name, import `load_operator` from `mobilerun.core.operator` and construct it with `load_operator("agent")(tools=[phone.tap])`. Use `"planning"` for the planning operator. See [External operators](#external-operators) for third-party registrations.
 
 ### Direct operator calls
 
@@ -68,7 +68,7 @@ async with await LocalDevices().get("emulator-5554") as device:
     result = await MacroAgentOperator("macros/my-task/v1.jsonl").do(device, "Finish the task")
 ```
 
-Everything you pass adds to the phone's standard actions. Name single phone actions, such as `phone.tap`, to limit the phone to these. Use `native_names=()` for an agent without phone actions. Completion and configured memory tools remain available. Framework extensions use `@tool` from `mobilerun.core.extensions`. The `AgentOperator` name and `extensions=` parameter still work. See the [tool selection guide](src/mobilerun_agents/agent/operators/README.md#tool-selection-and-compatibility).
+Everything you pass adds to the phone's standard actions. Name single phone actions, such as `phone.tap`, to limit the phone to these. Use `native_names=()` for an agent without phone actions. Completion and configured memory tools remain available. Framework extensions use `@tool` from `mobilerun.core.extensions`. The `AgentOperator` name still works. The `extensions=` parameter on `MobilerunAgent` and `PlanningOperator` is deprecated. Pass the same items in `tools=`. See the [tool selection guide](src/mobilerun_agents/agent/operators/README.md#tool-selection-and-compatibility).
 
 For a login screen already open in the target app, supply one credential and allow taps to focus the password field. Here `values` is a caller-provided mapping of package names to credential names and fields.
 
@@ -87,7 +87,7 @@ The credential tool types a field by reference. The model does not need the pass
 
 See the [model-free operator](tests/demo/foreground_operator.py) and its
 [offline Tasks tests](tests/unit/test_public_operator_example.py). The operator takes an app ID,
-checks foreground focus before each launch and verifies the result. Passing `extensions=[phone.tap]` leaves the launch action unavailable.
+checks foreground focus before each launch and verifies the result. Passing `extensions=[phone.tap]` to the example plugin leaves the launch action unavailable.
 
 Declare `PLUGIN_API_VERSION = 1` in the entry module and register the class in `pyproject.toml`.
 
