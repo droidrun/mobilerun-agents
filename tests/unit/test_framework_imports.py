@@ -32,10 +32,12 @@ PUBLIC = {
         "ToolArgumentsError",
         "ToolCall",
         "ToolCallInfo",
+        "ToolEvent",
         "is_credential",
         "is_resource",
         "run_tool",
         "tool_dispatch_guard",
+        "tool_hooks",
     },
     "mobilerun.core.operator": {
         "CloudAgentOperator",

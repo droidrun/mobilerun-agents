@@ -1,5 +1,10 @@
 # Operators
 
+A supplied tool can raise `mobilerun_agents.StopRun` to end a direct or planning run.
+`do()` raises the same exception. With `run()`, the task's `wait()` raises
+`WaitFailureError` with that exception as its cause. Use `@tool(alone=True)` for
+a tool that must be the only call in a response, even with parallel tools enabled.
+
 ## Connect your operator to the agent CLI
 
 Install a distribution registering a concrete framework `Operator` subclass:

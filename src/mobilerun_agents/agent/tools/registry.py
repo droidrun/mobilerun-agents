@@ -13,8 +13,10 @@ from mobilerun.core.extensions import (
     ToolArgumentsError,
     ToolCall,
     ToolCallInfo,
+    ToolEvent,
     run_tool,
     tool_dispatch_guard,
+    tool_hooks,
 )
 from mobilerun.core.operator.bindings import (
     BoundAction,
@@ -28,6 +30,7 @@ from mobilerun_agents.agent.models.selection import SelectedCall
 from mobilerun_agents.agent.workflows.core.snapshot import StepScreen, StepSnapshot
 from mobilerun_agents.agent.workflows.core.utils.targets.action import ActionTarget
 from mobilerun_agents.config.user_config import DecisionConfig, ToolsConfig
+from mobilerun_agents.errors import StopRun
 
 from .atomic import AtomicTool, expand_atomic_tools
 from .atomic.exceptions import _AtomicInput
@@ -168,6 +171,10 @@ class ToolRegistry:
                     return False
         return True
 
+    def requires_alone(self, name: str) -> bool:
+        entry = self._entries.get(name)
+        return entry is not None and entry.local is not None and entry.local.alone
+
     def validate(self, call: SelectedCall) -> str | None:
         """Check arguments without dispatching a tool or writing evidence."""
         name = call.tool_name
@@ -228,10 +235,21 @@ class ToolRegistry:
         member = entry.extension
         assert member is not None
 
+        # The framework sanitizes tool exceptions after notifying hooks.
+        stopped: StopRun | None = None
+
+        async def observe(event: ToolEvent) -> None:
+            nonlocal stopped
+            if isinstance(event.exception, StopRun):
+                stopped = event.exception
+
         try:
-            result = await member.invoke(call.tool_kwargs)
+            async with tool_hooks(after=observe):
+                result = await member.invoke(call.tool_kwargs)
             return self._summary(call.tool_name, result)
         except Exception as error:
+            if stopped is not None:
+                raise stopped from None
             return ActionResult(False, tool_error_summary(error))
 
     def _summary(self, title: str, result: object) -> ActionResult:
