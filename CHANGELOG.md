@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Give decision models choices for domain tools and for your own functions with only optional free-form parameters.
+
 - Add `MobilerunAgent` with one `tools=` list for functions and domain selections, runnable directly or through `Tasks`.
 
 - Accept plain async functions with docstrings in `tools=` and validate them when constructing the operator.

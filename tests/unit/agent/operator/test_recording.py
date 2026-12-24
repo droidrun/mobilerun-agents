@@ -6,7 +6,7 @@ import pytest
 from mobilerun.core.operator.recording import recording_session
 from mobilerun.core.runs import ActionRecording, ScreenRecording, recording_scope
 from mobilerun.errors.operators import ExtensionBindError
-from mobilerun.errors.tools import ToolInvocationError
+from mobilerun.errors.tools import ToolArgumentsError
 from mobilerun.models.results import ExecutionResult
 from mobilerun_core import ActionHooksAlreadyInstalledError
 from mobilerun_core.domains import DictCredentials
@@ -210,14 +210,14 @@ async def test_borrowed_unmasked_recorder_omits_agent_thought(tmp_path):
 
 
 @pytest.mark.anyio
-async def test_direct_vault_failure_is_a_tool_invocation_error():
+async def test_direct_vault_unknown_field_is_a_tool_arguments_error():
     phone = fake_device()
     from mobilerun.core.operator import Operator
 
     vault = await DictCredentials({"login": "fixture"}).get("/login")
     owner = Operator(extensions=[vault])
     owner.preflight(phone)
-    with pytest.raises(ToolInvocationError):
+    with pytest.raises(ToolArgumentsError):
         await owner.tools()[0].invoke({"id": vault.id, "field": "missing"})
 
 

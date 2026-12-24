@@ -8,6 +8,8 @@
 
 **Examples:** `await registry.atomic_tools()` creates one `tap_element` choice per element, four `swipe` directions, one `start_app` per installed app, and completion choices with free-form messages.
 
-With `mobilerun --debug agent run …`, `tools:` reports exceptions, finite schema expansions, parameterless pass-throughs, and drops, in that order. Unchanged counts aren't repeated on later turns.
+Domain tools and your own functions get one option per combination of finite argument values. An optional argument with a default and no finite value set is omitted so the tool uses its default. A required argument without a finite value set prevents the tool from becoming an option. Classic extensions offer parameterless methods and aliases declared with `to_atomic`.
+
+Only combinations the tool accepts count toward the per-tool option limit.
 
 **Depends on / used by:** The registry calls this package; it uses tool metadata and shared helpers.

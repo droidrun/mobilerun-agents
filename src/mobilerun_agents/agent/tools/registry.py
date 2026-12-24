@@ -21,6 +21,7 @@ from mobilerun.core.operator.bindings import (
     InvalidOperation,
     RunFacts,
 )
+from mobilerun.models.context import JSONValue
 from pydantic import BaseModel, ValidationError
 
 from mobilerun_agents.agent.models.selection import SelectedCall
@@ -154,7 +155,18 @@ class ToolRegistry:
                 self.config,
                 self.decision_config,
             ),
+            self._accepts_atomic_arguments,
         )
+
+    def _accepts_atomic_arguments(self, name: str, arguments: dict[str, JSONValue]) -> bool:
+        entry = self._entries.get(name)
+        match entry:
+            case ToolEntry(extension=FrameworkTool()) | ToolEntry(local=Tool(internal=False)):
+                try:
+                    entry.validate(arguments)
+                except (ToolArgumentsError, ValidationError):
+                    return False
+        return True
 
     def validate(self, call: SelectedCall) -> str | None:
         """Check arguments without dispatching a tool or writing evidence."""
