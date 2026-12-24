@@ -24,7 +24,7 @@ from mobilerun_agents.config.user_config import AgentConfig
 from mobilerun_agents.errors import StopRun
 
 from .core.state import ActionRecord, AgentState, Outcome, TerminalStatus
-from .resources import MemoryResource, SessionResource, screen_location
+from .resources import MemoryResource, SessionResource
 
 
 class Begin(StartEvent):
@@ -110,7 +110,7 @@ class AgentWorkflow(Workflow):
             stopped = check(state, self.config)
         if stopped is not None:
             return Done(outcome=Outcome(status=stopped))
-        package, activity = screen_location(snapshot)
+        package, activity = snapshot.location
         ctx.write_event_to_stream(
             Observed(
                 step=number + 1,

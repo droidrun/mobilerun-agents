@@ -42,6 +42,8 @@ from mobilerun_agents import (
     Selected,
     Selection,
     StopRun,
+    UserActionRequest,
+    request_user_action,
     tool,
 )
 from mobilerun_agents.agent.action_selector import ActionSelector
@@ -2702,3 +2704,61 @@ async def test_planner_memory_tool_stops_run(config):
             with pytest.raises(StopRun) as stopped:
                 await agent.do(phone, "stop")
     assert stopped.value is refusal
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("planning", [False, True])
+@pytest.mark.parametrize("challenge", ["input", "persistent", "clears"])
+async def test_user_action_resumes_on_fresh_screen(config, planning, challenge):
+    driver = FakeDriver()
+    requests = []
+    observed = []
+    config.tools.wait_duration = 0.001
+    driver.ui_tree["a11y_tree"][0]["text"] = (
+        "Enter the code" if challenge == "input" else "Checking"
+    )
+
+    async def ask(request):
+        requests.append(request)
+        driver.ui_tree["phone_state"]["packageName"] = "signed.in"
+
+    class Login(Script):
+        async def select(self, ctx, device, memory, registry):
+            state = await ctx.store.get_state()
+            observed.append(state.current.ui.phone_state["packageName"])
+            assert "tap" in registry.by_name
+            assert "wait" in registry.by_name
+            description = registry.by_name["request_user_action"].metadata.description
+            assert "use wait once and read" in description
+            if state.actions and state.actions[-1].action.name == "request_user_action":
+                assert state.actions[-1].summary == "Read the screen again and continue."
+            if not state.actions and challenge == "clears":
+                driver.ui_tree["phone_state"]["packageName"] = "signed.in"
+            return await super().select(ctx, device, memory, registry)
+
+    wait = [] if challenge == "input" else [("wait", {})]
+    handoff = [] if challenge == "clears" else [("request_user_action", {"reason": "captcha"})]
+    selector = Login(
+        *wait,
+        *handoff,
+        ("complete", {"success": True, "message": "done"}),
+    )
+    tools = [request_user_action(ask)]
+    agent = (
+        PlanningOperator(ScriptPlanner(), selector, tools=tools, record=False)
+        if planning
+        else MobilerunAgent(selector, tools=tools, record=False)
+    )
+    with ConfigLoader.override(config):
+        async with fake_device(driver=driver) as phone:
+            result = await agent.do(phone, "Sign in")
+    assert result.success
+    assert requests == (
+        [] if challenge == "clears" else [UserActionRequest("captcha", "example.app")]
+    )
+    assert observed == (
+        ["example.app", "example.app", "signed.in"]
+        if challenge == "persistent"
+        else ["example.app", "signed.in"]
+    )
+    assert {name for name, _, _ in driver.calls} <= {"get_ui_tree", "screenshot"}

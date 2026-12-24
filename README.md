@@ -86,6 +86,32 @@ async with await LocalDevices().get("emulator-5554") as device:
 
 Everything you pass adds to the phone's standard actions. Name single phone actions, such as `phone.tap`, to limit the phone to these. Use `native_names=()` for an agent without phone actions. Completion and configured memory tools remain available. Framework extensions use `@tool` from `mobilerun.core.extensions`. The `AgentOperator` name still works. Pass extensions and Core resources in `tools=`. See the [tool selection guide](src/mobilerun_agents/agent/operators/README.md#tool-selection-and-compatibility).
 
+### Ask a person to solve a CAPTCHA
+
+Pass `request_user_action(ask)` to either built-in operator. The run waits for your host
+function to return, then reads the screen again. For a check that only shows a
+spinner or says "checking", the agent waits once before asking for help. Raise
+`StopRun` to end the run.
+This tool asks for help and grants no permissions.
+
+```python
+import asyncio
+
+from mobilerun_agents import MobilerunAgent, StopRun, UserActionRequest, request_user_action
+
+
+async def ask(request: UserActionRequest) -> None:
+    app = request.package or "the current app"
+    answer = await asyncio.to_thread(input, f"Solve the CAPTCHA in {app}. Continue? [y/N] ")
+    if answer.strip().lower() != "y":
+        raise StopRun("The person declined to continue.")
+
+
+agent = MobilerunAgent(tools=[request_user_action(ask)])
+```
+
+### Credentials
+
 For a login screen already open in the target app, supply one credential and allow taps to focus the password field. Here `values` is a caller-provided mapping of package names to credential names and fields.
 
 ```python

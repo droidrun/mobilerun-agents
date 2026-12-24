@@ -47,7 +47,7 @@ from .core.state import (
     SubgoalResult,
     TerminalStatus,
 )
-from .resources import MemoryResource, SessionResource, run_resources, screen_location
+from .resources import MemoryResource, SessionResource, run_resources
 
 _log = logging.getLogger(__name__)
 
@@ -100,7 +100,7 @@ def _offset(action: ActionRecord, offset: int) -> ActionRecord:
 def _record_subgoal_screen(
     result: SubgoalResult, before: StepSnapshot, after: StepSnapshot
 ) -> None:
-    result.before_screen, result.after_screen = screen_location(before), screen_location(after)
+    result.before_screen, result.after_screen = before.location, after.location
     result.screen_changed = before.compare(after)
 
 
@@ -176,6 +176,7 @@ class PlanningWorkflow(Workflow):
                     goal=goal,
                     max_steps=max_steps or self.config.planning_max_steps,
                     executor=executor_kind(self.executor),
+                    can_request_user_action="request_user_action" in session.registry.by_name,
                 )
             case SubgoalDone():
                 pass
@@ -190,7 +191,7 @@ class PlanningWorkflow(Workflow):
                 state.results[-1] = result
         state.current = snapshot
         await ctx.store.set_state(state)
-        package, activity = screen_location(snapshot)
+        package, activity = snapshot.location
         ctx.write_event_to_stream(
             Observed(
                 step=state.executor_steps + state.planner_turns,

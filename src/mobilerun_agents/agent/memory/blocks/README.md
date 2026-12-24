@@ -13,6 +13,7 @@
 - `history.py` — older executor steps, plus progress warnings if `progress` is not configured.
 - `last_step.py` — the previous executor step and a text summary of its screen transition. It does not store or render screenshots.
 - `last_subgoal.py` — the latest planner subgoal result and failure evidence.
+- `planner_setup.py` — Describe executor capabilities available in this run.
 - `progress.py` — guard warnings and latest action on the current screen, without older step history.
 - `subgoals.py` — older planner subgoal history.
 - `unavailable.py` — marker for a block not supported on the current platform.
