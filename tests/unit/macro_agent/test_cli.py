@@ -7,6 +7,7 @@ import pytest
 from click.testing import CliRunner
 from llama_index.core.base.llms.types import ChatMessage, ChatResponse, ToolCallBlock
 from llama_index.core.llms import MockLLM
+from mobilerun.cli.app import cli
 from mobilerun.cli.base import menu
 from mobilerun.core.extensions import Extension, function, tool
 from mobilerun.core.operator.bindings import NATIVE_NAMES
@@ -15,12 +16,11 @@ from PIL import Image
 
 from mobilerun_agents.agent.action_selector import loader
 from mobilerun_agents.agent.action_selector.llm.llama_index import LlamaIndexLLMSelector
-from mobilerun_agents.cli.macro_agent.group import macro_agent
-from mobilerun_agents.cli.macro_agent.replay import replay_handoff
 from mobilerun_agents.config.loader import ConfigLoader
 from mobilerun_agents.config.user_config import MobileConfig as AgentConfig
 from mobilerun_agents.config.user_config import ToolsConfig
 from mobilerun_agents.macro_agent import MacroAgentOperator
+from mobilerun_agents.macro_agent.handoff import replay_handoff
 from tests.unit.device_fixtures import FakeDriver, fake_device
 
 base_replay_module = import_module("mobilerun.macro.cli.replay")
@@ -47,28 +47,43 @@ def test_replay_prompts_for_missing_macro(monkeypatch):
     prompt = Mock(return_value="")
     monkeypatch.setattr(menu, "is_interactive", lambda: True)
     monkeypatch.setattr(menu, "text_prompt", prompt)
-    result = CliRunner().invoke(macro_agent, ["replay"])
+    result = CliRunner().invoke(cli, ["macro", "replay", "--on-mismatch", "agent"])
     assert result.exit_code == 0, result.output
     prompt.assert_called_once_with("Path")
     assert "Cancelled." in result.output
 
 
 @pytest.mark.parametrize("folder", [True, False])
-def test_replay_dispatches_path_target_and_model(write_macro, monkeypatch, folder):
-    module = import_module("mobilerun_agents.cli.macro_agent.replay")
+def test_replay_dispatches_path_target_and_model_and_masks(write_macro, monkeypatch, folder):
+    module = import_module("mobilerun_agents.macro_agent.handoff")
     run = Mock()
     monkeypatch.setattr(module, "run_replay", run)
     pinned = write_macro([wait(0)])
     path = pinned.parent if folder else pinned
     result = CliRunner().invoke(
-        macro_agent,
-        ["replay", str(path), "emulator-5554", "--provider", "openai", "--model", "mock"],
+        cli,
+        [
+            "macro",
+            "replay",
+            "--on-mismatch",
+            "agent",
+            str(path),
+            "emulator-5554",
+            "--provider",
+            "openai",
+            "--model",
+            "mock",
+            "--mask",
+            "--mask-recording",
+        ],
     )
     assert result.exit_code == 0, result.exception
     assert run.call_args.args == (MacroAgentOperator,)
     options = run.call_args.kwargs
     assert options["path"] == str(pinned)
     assert options["target"] == "emulator-5554"
+    assert options["mask_screens"] is True
+    assert options["mask_recordings"] is True
     config = options["config"]
     profile = config.profiles["recovery"]
     assert (profile.provider, profile.model) == ("openai", "mock")
@@ -77,7 +92,17 @@ def test_replay_dispatches_path_target_and_model(write_macro, monkeypatch, folde
 def test_missing_model_rejected_before_replay(write_macro):
     path = write_macro([wait(0)])
     result = CliRunner().invoke(
-        macro_agent, ["replay", str(path), "--dry-run", "--provider", "openai"]
+        cli,
+        [
+            "macro",
+            "replay",
+            "--on-mismatch",
+            "agent",
+            str(path),
+            "--dry-run",
+            "--provider",
+            "openai",
+        ],
     )
     assert result.exit_code == 2 and "both --provider and --model" in result.output
 
@@ -195,7 +220,9 @@ def test_dry_run_resolves_latest_numeric_or_pinned_version(write_macro, target):
     for version in (9, 10):
         write_macro([wait(version)], version)
     value = {"name": "inbox", "folder": str(pinned.parent), "file": str(pinned)}[target]
-    result = CliRunner().invoke(macro_agent, ["replay", value, "--dry-run"])
+    result = CliRunner().invoke(
+        cli, ["macro", "replay", "--on-mismatch", "agent", value, "--dry-run"]
+    )
     assert result.exit_code == 0, result.exception
     assert result.output == f"1: wait seconds={0 if target == 'file' else 10}\n"
 
@@ -208,7 +235,7 @@ def test_invalid_agent_config_only_blocks_live_replay(write_macro, no_replay_cli
     macro = write_macro([wait(0)])
 
     args = [str(macro), "--dry-run"] if dry_run else [str(macro), "emulator-5554"]
-    result = CliRunner().invoke(macro_agent, ["replay", *args])
+    result = CliRunner().invoke(cli, ["macro", "replay", "--on-mismatch", "agent", *args])
 
     if dry_run:
         assert result.exit_code == 0, result.exception
@@ -240,7 +267,9 @@ def test_direct_agent_replay_preflights_commerce_before_opening(
 
     monkeypatch.setattr(module, "confirm_paid_action", reject)
     result = CliRunner().invoke(
-        macro_agent, ["replay", str(path), "emulator-5554"], standalone_mode=False
+        cli,
+        ["macro", "replay", "--on-mismatch", "agent", str(path), "emulator-5554"],
+        standalone_mode=False,
     )
     assert isinstance(result.exception, RuntimeError)
     assert str(result.exception) == "not authorized"
@@ -286,7 +315,7 @@ def sms_replay(write_macro, monkeypatch):
 
 def test_agent_cli_yes_allows_replaying_sms(sms_replay, monkeypatch):
     path, messages, opened, service = sms_replay
-    module = import_module("mobilerun_agents.cli.macro_agent.replay")
+    module = import_module("mobilerun_agents.macro_agent.handoff")
     base_replay = module.run_replay
 
     def with_sms(operator_type, **options):
@@ -294,7 +323,9 @@ def test_agent_cli_yes_allows_replaying_sms(sms_replay, monkeypatch):
         base_replay(operator_type, **options)
 
     monkeypatch.setattr(module, "run_replay", with_sms)
-    result = CliRunner().invoke(macro_agent, ["replay", str(path), "emulator-5554", "--yes"])
+    result = CliRunner().invoke(
+        cli, ["macro", "replay", "--on-mismatch", "agent", str(path), "emulator-5554", "--yes"]
+    )
 
     assert result.exit_code == 0, result.output
     assert opened == ["emulator-5554"]
@@ -330,6 +361,8 @@ def test_python_handoff_forwards_explicit_sms_consent(sms_replay, monkeypatch):
 
 def test_schema_one_requires_rerecording_before_open(write_macro, no_replay_client):
     path = write_macro([wait(0, schema_version=1)])
-    result = CliRunner().invoke(macro_agent, ["replay", str(path), "--dry-run"])
+    result = CliRunner().invoke(
+        cli, ["macro", "replay", "--on-mismatch", "agent", str(path), "--dry-run"]
+    )
     assert result.exit_code != 0
     assert "record it again with this version" in f"{result.output}{result.exception}"

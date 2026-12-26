@@ -77,7 +77,7 @@ assert "Read the battery" in render_prompt("assets/prompts/llm/selection_request
         (["agent", "profiles", "add", "--help"], ("--model", "--reasoning", "--min-confidence")),
         (["agent", "configure", "--help"], ("--selector", "--planner", "--executor", "--delegate")),
         (["agent", "run", "--help"], ("--steps", "--setup", "--vision", "--agent-config", "--yes")),
-        (["macro-agent", "--help"], ("replay",)),
+        (["macro", "replay", "--help"], ("--on-mismatch", "--mask", "--mask-recording")),
     ],
 )
 def test_installed_cli_help_from_empty_cwd(args, expected, tmp_path):
@@ -106,7 +106,7 @@ def test_installed_cli_help_from_empty_cwd(args, expected, tmp_path):
         check=True,
         env=env,
     ).stdout.strip()
-    required = SpecifierSet(">=1.0.0,<2")
+    required = SpecifierSet(">=1.1.0.dev0,<2")
     assert (
         installed in required
     ), f"Installed framework version mismatch: mobilerun {installed}; requires {required}"
