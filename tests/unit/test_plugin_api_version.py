@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 from mobilerun.addons.plugins import load_entry
+from mobilerun.cli.agent import operator_options
 
 _PROJECT = tomllib.loads((Path(__file__).parents[2] / "pyproject.toml").read_text())
 _ENTRIES = [
@@ -27,4 +28,8 @@ def test_entry_point_modules_declare_supported_plugin_api_version() -> None:
     ids=lambda entry: f"{entry.group}:{entry.name}",
 )
 def test_framework_loads_addon_entry_point(entry: EntryPoint) -> None:
-    assert callable(load_entry(entry))
+    plugin = load_entry(entry)
+    if entry.group == "mobilerun.operator_cli":
+        assert operator_options(entry.name, plugin)
+    else:
+        assert callable(plugin)

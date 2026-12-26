@@ -658,7 +658,7 @@ async def test_planning_console_reports_subgoal_turn_and_final_budgets(phone, ca
     from mobilerun_agents.config.loader import ConfigLoader
     from mobilerun_agents.config.user_config import MobileConfig
 
-    caplog.set_level("INFO", logger="mobilerun_agents.agent.logs.console")
+    caplog.set_level("DEBUG", logger="mobilerun_agents.agent.logs.console")
     config = MobileConfig()
     config.tracing.enabled = False
     operator = PlanningOperator(
@@ -672,7 +672,7 @@ async def test_planning_console_reports_subgoal_turn_and_final_budgets(phone, ca
     assert not result.success and result.answer == "Price hidden" and result.steps == 5
     assert "→ subgoal (step 1/60): Search eBay" in caplog.messages
     assert "→ subgoal (step 3/60): Try again" in caplog.messages
-    assert "✗ Price hidden (5/60 steps · 3 planner, 2 actions)" in caplog.messages
+    assert "  failed (5/60 steps · 3 planner, 2 actions)" in caplog.messages
 
 
 @pytest.mark.anyio

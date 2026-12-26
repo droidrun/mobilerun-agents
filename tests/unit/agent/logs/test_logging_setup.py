@@ -30,11 +30,8 @@ def test_cli_logging_levels_and_routing(debug, env, monkeypatch, capsys, caplog)
         logger.debug("transport diagnostic")
     logging.getLogger("mobilerun_agents.agent.selector").debug("agent debug")
     logging.getLogger("mobilerun_agents.agent.logs.console").info("progress")
-    logging.getLogger("mobilerun_agents.agent.logs.console").info(
-        "answer", extra={"agent_result": True}
-    )
     streams = capsys.readouterr()
-    assert streams.out == "answer\n"
+    assert streams.out == ""
     assert streams.err.count("progress") == 1
     assert ("agent debug" in streams.err) == (debug or bool(env))
     assert caplog.messages.count("transport diagnostic") == (len(transport) if env else 0)

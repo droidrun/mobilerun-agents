@@ -11,7 +11,6 @@ _COMMANDS = {
     "configure": "Create, inspect and choose named setups.",
     "profiles": "Manage named model profiles.",
     "providers": "Manage provider credentials.",
-    "run": "Run a command on your mobile device.",
 }
 
 
@@ -27,10 +26,6 @@ class AgentGroup(MenuGroup):
         return [SelectChoice(name, name, hint) for name, hint in _COMMANDS.items()]
 
     def get_command(self, ctx: click.Context, cmd_name: str) -> click.Command | None:
-        if cmd_name == "run":
-            from .run import run
-
-            return run
         if cmd_name == "configure":
             from .configure import configure
 
@@ -48,4 +43,4 @@ class AgentGroup(MenuGroup):
 
 @click.group(cls=AgentGroup)
 def agent() -> None:
-    """Run an agent on a mobile device."""
+    """Configure models and setups for the agent."""

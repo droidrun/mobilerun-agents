@@ -395,7 +395,7 @@ async def _consume(
                 device=session.facts.device_id or session.platform,
                 trajectory_path=str(folder) if folder else None,
             )
-            console.finish(success, answer, finished, folder)
+            console.finish("completed" if success else "failed", finished, folder)
             trace.finish(success, steps)
             await analytics.finish(success, steps)
             return result
@@ -421,7 +421,6 @@ async def _consume(
                 # State is best-effort here; preserve the error that ended the run.
                 pass
             console.finish(
-                False,
                 "cancelled" if cancelled else type(error).__name__,
                 console_steps,
                 folder,

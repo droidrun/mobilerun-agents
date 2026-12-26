@@ -1,16 +1,17 @@
 import asyncio
-from importlib import import_module
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
+import click
 import pytest
 from click.testing import CliRunner
 from llama_index.core.llms import MockLLM
+from mobilerun.cli.app import cli
 from mobilerun.cli.base import menu, prompts
 from mobilerun.cli.devices.base import device as device_cli
 from mobilerun.cli.devices.utils.connection import device as connection_cli
 from mobilerun.clients.local.login_store import LoginStore
-from mobilerun.core.operator import CloudAgentOperator, Operator
+from mobilerun.core.runs import recording_policy
 from mobilerun.models.results import ExecutionResult
 from mobilerun_core import DeviceInfo
 
@@ -19,7 +20,7 @@ from mobilerun_agents.agent.action_selector import loader
 from mobilerun_agents.agent.action_selector.decision_model.base import DecisionSelector
 from mobilerun_agents.agent.action_selector.delegating import DelegatingSelector
 from mobilerun_agents.agent.action_selector.llm.llama_index import LlamaIndexLLMSelector
-from mobilerun_agents.cli.agent.run import run
+from mobilerun_agents.cli.agent import adapter
 from mobilerun_agents.config.loader import ConfigLoader
 from tests.unit.device_fixtures import FakeDriver, fake_device
 
@@ -47,155 +48,47 @@ def connection(monkeypatch):
 
 
 def test_keyboard_interrupt_exits_with_130_without_traceback(monkeypatch, connection):
-    module = import_module("mobilerun_agents.cli.agent.run")
-    monkeypatch.setattr(module, "build_setup", AsyncMock(side_effect=KeyboardInterrupt))
-    result = CliRunner().invoke(run, ["do something", "serial"])
+    monkeypatch.setattr(adapter, "build_setup", AsyncMock(side_effect=KeyboardInterrupt))
+    result = CliRunner().invoke(cli, ["agent", "run", "do something", "serial"])
     assert result.exit_code == 130
     assert "Traceback" not in result.output
 
 
 def test_failed_operator_result_exits_one(monkeypatch, connection):
-    module = import_module("mobilerun_agents.cli.agent.run")
-    monkeypatch.setattr(module, "build_setup", AsyncMock(return_value=Mock(planner=None)))
+    monkeypatch.setattr(adapter, "build_setup", AsyncMock(return_value=Mock(planner=None)))
 
     monkeypatch.setattr(
         MobilerunAgent,
         "do",
         AsyncMock(return_value=ExecutionResult(success=False, answer="failed", device="memory")),
     )
-    result = CliRunner().invoke(run, ["goal", "serial"])
+    result = CliRunner().invoke(cli, ["agent", "run", "goal", "serial"])
     assert result.exit_code == 1
-    assert isinstance(result.exception, SystemExit)
-
-
-@pytest.mark.parametrize(("base", "expected"), [(Operator, ()), (CloudAgentOperator, None)])
-@pytest.mark.parametrize("keyword", ["tools", "extensions"])
-def test_installed_operator_can_be_selected(monkeypatch, connection, base, expected, keyword):
-    module = import_module("mobilerun_agents.cli.agent.run")
-    constructed = Mock()
-    execute = AsyncMock(return_value=Mock(success=True))
-
-    class CurrentPlugin(base):
-        def __init__(self, *, tools):
-            constructed(tools=tools)
-
-        do = execute
-
-    class LegacyPlugin(base):
-        def __init__(self, *, extensions):
-            constructed(extensions=extensions)
-
-        do = execute
-
-    plugin = CurrentPlugin if keyword == "tools" else LegacyPlugin
-
-    loader = Mock(return_value=plugin)
-    monkeypatch.setattr(module, "load_operator", loader, raising=False)
-    result = CliRunner().invoke(run, ["goal", "serial", "--operator", "custom"])
-    assert result.exit_code == 0, result.output
-    loader.assert_called_once_with("custom")
-    constructed.assert_called_once_with(**{keyword: expected})
-    execute.assert_awaited_once_with(connection.device, "goal", max_steps=None)
-
-
-def test_plugin_constructor_type_error_is_reported_without_traceback(monkeypatch, connection):
-    module = import_module("mobilerun_agents.cli.agent.run")
-
-    class Plugin(Operator):
-        def __init__(self, *, extensions):
-            raise TypeError("bad constructor")
-
-    monkeypatch.setattr(module, "load_operator", Mock(return_value=Plugin))
-    result = CliRunner().invoke(run, ["goal", "serial", "--operator", "custom"])
-    assert result.exit_code == 1
-    assert "custom" in result.output
-    assert "bad constructor" in result.output
-    assert "Traceback" not in result.output
-
-
-@pytest.mark.parametrize("setting", ["agent", "recording"])
-def test_plugin_rejects_config_mask_options(monkeypatch, connection, setting):
-    from mobilerun_agents.config.user_config import MobileConfig
-
-    module = import_module("mobilerun_agents.cli.agent.run")
-    config = MobileConfig()
-    if setting == "agent":
-        config.agent.mask_screens = True
-    else:
-        config.recording.mask_recordings = True
-    monkeypatch.setattr(module, "load_config", lambda _: config)
-    loader = Mock()
-    monkeypatch.setattr(module, "load_operator", loader)
-    result = CliRunner().invoke(run, ["goal", "serial", "--operator", "custom"])
-    assert result.exit_code == 2
-    assert "--operator cannot be combined" in result.output
-    loader.assert_not_called()
-
-
-@pytest.mark.parametrize("no_record", [False, True])
-def test_cli_loads_operator_entry_point(monkeypatch, connection, tmp_path, no_record):
-    from importlib.metadata import EntryPoint
-
-    from mobilerun.core.operator.helpers import plugins
-    from mobilerun.core.runs import recording_policy
-
-    (tmp_path / "custom_operator.py").write_text(
-        "PLUGIN_API_VERSION = 1\n"
-        "from mobilerun.core.operator import Operator\n"
-        "from mobilerun.core.runs import recording_policy\n"
-        "from mobilerun.models.results import ExecutionResult\n"
-        "class CustomOperator(Operator):\n"
-        "    async def _execute(self, device, instruction, **kwargs):\n"
-        "        assert recording_policy()[0] == (instruction == 'record')\n"
-        "        return ExecutionResult(success=True, answer=instruction, device='fake')\n"
-    )
-    monkeypatch.syspath_prepend(str(tmp_path))
-    entry = EntryPoint(
-        name="custom", value="custom_operator:CustomOperator", group="mobilerun.operators"
-    )
-    monkeypatch.setattr(plugins, "discover", lambda group: {"custom": entry})
-    goal = "do not record" if no_record else "record"
-    flags = ["--no-record"] if no_record else []
-    result = CliRunner().invoke(run, [goal, "serial", "--operator", "custom", *flags])
-    assert result.exit_code == 0, result.exception
-    assert recording_policy()[0]
-
-
-@pytest.mark.parametrize("flag,value", [("--setup", "named"), ("--vision", "off")])
-def test_plugin_options_conflict_before_loading_config_or_connecting(monkeypatch, flag, value):
-    module = import_module("mobilerun_agents.cli.agent.run")
-    config = Mock(side_effect=AssertionError("loaded agent config"))
-    device_config = Mock(side_effect=AssertionError("loaded device config"))
-    client = Mock(side_effect=AssertionError("opened client"))
-    monkeypatch.setattr(module, "load_config", config)
-    monkeypatch.setattr(device_cli.ConfigLoader, "load", device_config)
-    monkeypatch.setattr(device_cli, "open_client", client)
-
-    result = CliRunner().invoke(run, ["goal", "serial", flag, value, "--operator", "custom"])
-
-    assert result.exit_code == 2, result.exception
-    assert "--operator cannot be combined with --setup, --vision, --mask" in result.output
-    config.assert_not_called()
-    device_config.assert_not_called()
-    client.assert_not_called()
+    assert result.stderr == "✗ failed\n"
 
 
 @pytest.mark.parametrize("planner", [None, object()])
-@pytest.mark.parametrize("flags", [[], ["--no-record"]])
+@pytest.mark.parametrize(("flags", "record"), [([], True), (["--no-record"], False)])
 def test_recording_override_is_forwarded_to_the_selected_operator(
-    monkeypatch, connection, planner, flags
+    monkeypatch, connection, planner, flags, record
 ):
-    module = import_module("mobilerun_agents.cli.agent.run")
     spec = Mock(planner=planner)
-    monkeypatch.setattr(module, "build_setup", AsyncMock(return_value=spec))
-    operator = Mock(do=AsyncMock(return_value=Mock(success=True)))
-    agent, planning = Mock(return_value=operator), Mock(return_value=operator)
-    monkeypatch.setattr(module, "MobilerunAgent", agent)
-    monkeypatch.setattr(module, "PlanningOperator", planning)
+    monkeypatch.setattr(adapter, "build_setup", AsyncMock(return_value=spec))
 
-    result = CliRunner().invoke(run, ["goal", "serial", *flags])
+    async def execute(*args, **kwargs):
+        assert recording_policy()[0] is record
+        return ExecutionResult(success=True, device="fake")
+
+    operator = Mock(do=AsyncMock(side_effect=execute))
+    agent, planning = Mock(return_value=operator), Mock(return_value=operator)
+    monkeypatch.setattr(adapter, "MobilerunAgent", agent)
+    monkeypatch.setattr(adapter, "PlanningOperator", planning)
+
+    result = CliRunner().invoke(cli, ["agent", "run", "goal", "serial", *flags])
 
     assert result.exit_code == 0, result.output
+    operator.do.assert_awaited_once()
+    assert recording_policy()[0] is True
     if planner is None:
         agent.assert_called_once_with(
             selector=spec.selector,
@@ -258,10 +151,9 @@ def test_agent_run_flags_independently_mask_tree_and_image(
     )
     values = ("private-password", "password description", "password hint", "vault-value")
 
-    module = import_module("mobilerun_agents.cli.agent.run")
-    monkeypatch.setattr(module, "build_setup", AsyncMock(return_value=Mock(planner=None)))
+    monkeypatch.setattr(adapter, "build_setup", AsyncMock(return_value=Mock(planner=None)))
     monkeypatch.setattr(
-        module,
+        adapter,
         "MobilerunAgent",
         lambda **kw: MobilerunAgent(tools=[vault], **kw),
     )
@@ -280,7 +172,7 @@ def test_agent_run_flags_independently_mask_tree_and_image(
         return ExecutionResult(success=True, device="fake")
 
     monkeypatch.setattr(consumers, "_consume", consume)
-    result = CliRunner().invoke(run, ["goal", "serial", "--full-evidence", *flags])
+    result = CliRunner().invoke(cli, ["agent", "run", "goal", "serial", "--full-evidence", *flags])
     assert result.exit_code == 0, (result.output, result.exception)
     screens = list(tmp_path.glob("*/screens/1.*.json"))
     assert len(screens) == 2
@@ -293,15 +185,20 @@ def test_agent_run_flags_independently_mask_tree_and_image(
 
 
 def test_unknown_setup_reports_error_after_device_connects(connection):
-    result = CliRunner().invoke(run, ["goal", "serial", "--setup", "missing"])
+    result = CliRunner().invoke(cli, ["agent", "run", "goal", "serial", "--setup", "missing"])
     assert result.exit_code == 1 and "Unknown setup 'missing'" in result.output
     connection.connect.assert_awaited_once_with(
         "serial", backend="local-android-adb", portal_mode="auto", use_tcp=False
     )
 
 
-def test_run_loads_device_and_agent_config_separately(monkeypatch, connection, tmp_path):
-    module = import_module("mobilerun_agents.cli.agent.run")
+@pytest.mark.parametrize(
+    ("run_result", "exit_code"),
+    [(ExecutionResult(success=True, device="fake"), 0), (click.ClickException("run failed"), 1)],
+)
+def test_run_loads_device_and_agent_config_separately(
+    monkeypatch, connection, tmp_path, run_result, exit_code
+):
     device_config = tmp_path / "config.yaml"
     device_config.write_text("device: {serial: configured-device}\n")
     agent_config = tmp_path / "agents.yaml"
@@ -312,21 +209,45 @@ def test_run_loads_device_and_agent_config_separately(monkeypatch, connection, t
         return Mock(planner=None)
 
     monkeypatch.delenv("ANDROID_SERIAL", raising=False)
-    monkeypatch.setattr(module, "build_setup", build)
-    monkeypatch.setattr(MobilerunAgent, "do", AsyncMock(return_value=Mock(success=True)))
+    monkeypatch.setattr(adapter, "build_setup", build)
+
+    async def execute(*args, **kwargs):
+        assert ConfigLoader.load().agent.max_steps == 23
+        return await run()
+
+    async def close(device):
+        observed_on_close.append(ConfigLoader.load().agent.max_steps)
+        await original_close(device)
+
+    run = AsyncMock(side_effect=[run_result])
+    default_config = ConfigLoader.load()
+    observed_on_close = []
+    device_type = type(fake_device())
+    original_close = device_type.aclose
+    monkeypatch.setattr(device_type, "aclose", close)
+    monkeypatch.setattr(MobilerunAgent, "do", execute)
 
     result = CliRunner().invoke(
-        run, ["goal", "--config", str(device_config), "--agent-config", str(agent_config)]
+        cli,
+        [
+            "agent",
+            "run",
+            "goal",
+            "--config",
+            str(device_config),
+            "--agent-config",
+            str(agent_config),
+        ],
     )
 
-    assert result.exit_code == 0, result.exception
+    assert result.exit_code == exit_code, result.exception
+    assert observed_on_close == [default_config.agent.max_steps]
     connection.connect.assert_awaited_once_with(
         "configured-device", backend="local-android-adb", portal_mode="auto", use_tcp=False
     )
 
 
 def test_goal_prompt_runs_after_device_picker_on_command_loop(monkeypatch, connection):
-    module = import_module("mobilerun_agents.cli.agent.run")
     events = []
 
     def entry(serial):
@@ -361,10 +282,10 @@ def test_goal_prompt_runs_after_device_picker_on_command_loop(monkeypatch, conne
     monkeypatch.setattr(menu, "is_interactive", lambda: True)
     monkeypatch.setattr(prompts, "text_prompt_async", prompt)
     connection.list_devices.return_value = [entry("first"), entry("second")]
-    monkeypatch.setattr(module, "build_setup", build)
+    monkeypatch.setattr(adapter, "build_setup", build)
     monkeypatch.setattr(MobilerunAgent, "do", do)
 
-    result = CliRunner().invoke(run, [])
+    result = CliRunner().invoke(cli, ["agent", "run"])
 
     assert result.exit_code == 0, result.exception
     loop = events[0][1]
@@ -401,7 +322,18 @@ def test_run_selects_setup_and_overrides_vision_without_writing(monkeypatch, nam
     monkeypatch.setattr(PlanningOperator, "do", do)
     setup_args = [] if name is None else ["--setup", name]
     result = CliRunner().invoke(
-        run, ["count things", "emulator-5554", *setup_args, "--vision", "only", "--steps", "2"]
+        cli,
+        [
+            "agent",
+            "run",
+            "count things",
+            "emulator-5554",
+            *setup_args,
+            "--vision",
+            "only",
+            "--steps",
+            "2",
+        ],
     )
     assert result.exit_code == 0, result.output
     [(op, device, goal, options)] = calls
@@ -416,3 +348,62 @@ def test_run_selects_setup_and_overrides_vision_without_writing(monkeypatch, nam
         assert type(op) is MobilerunAgent and type(op._selector) is expected
         assert op._selector.vision == "only"
     assert path.read_bytes() == saved
+
+
+@pytest.mark.parametrize("root_flags", [[], ["--debug"]])
+def test_agent_run_prints_one_answer(monkeypatch, connection, root_flags):
+    from pathlib import Path
+
+    from mobilerun_agents.agent.events import Detail
+    from mobilerun_agents.agent.logs import ConsoleLog
+
+    monkeypatch.setattr(adapter, "build_setup", AsyncMock(return_value=Mock(planner=None)))
+
+    async def execute(*args, **kwargs):
+        console = ConsoleLog()
+        console.event(Detail(section="selector", text="model ready"))
+        console.finish("completed", 2, Path("runs/example"))
+        return ExecutionResult(
+            success=True,
+            device="fake",
+            answer="Android version is 15.",
+            steps=2,
+            trajectory_path="runs/example",
+        )
+
+    monkeypatch.setattr(MobilerunAgent, "do", execute)
+    result = CliRunner().invoke(cli, [*root_flags, "agent", "run", "goal", "serial"])
+
+    assert result.exit_code == 0, result.output
+    assert result.stdout == "Android version is 15.\nSteps: 2\nRecording: runs/example\n"
+    assert result.output.count("Android version is 15.") == 1
+    assert ("selector: model ready" in result.stderr) is bool(root_flags)
+
+
+@pytest.mark.parametrize("root_flags", [[], ["--debug"]])
+def test_missing_key_reports_one_line(monkeypatch, connection, root_flags):
+    path = ConfigLoader.get_user_config_path()
+    path.parent.mkdir(parents=True)
+    path.write_text("profiles: {local: {provider: openai, model: gpt-4o}}\n")
+
+    result = CliRunner().invoke(cli, [*root_flags, "agent", "run", "goal", "serial"])
+
+    assert result.exit_code == 1
+    assert result.stderr.splitlines() == [
+        "Error: No API key for openai: pass api_key or set OPENAI_API_KEY. "
+        "You can also save a key with `mobilerun agent providers add`."
+    ]
+
+
+def test_unknown_model_reports_one_line(monkeypatch, connection):
+    from mobilerun_agents.errors import UnknownModel
+
+    monkeypatch.setattr(
+        adapter, "build_setup", AsyncMock(side_effect=UnknownModel("openai", "missing-model"))
+    )
+    result = CliRunner().invoke(cli, ["--debug", "agent", "run", "goal", "serial"])
+
+    assert result.exit_code == 1
+    [message] = result.stderr.splitlines()
+    assert message.startswith("Error: openai adapter")
+    assert "doesn't know model 'missing-model'" in message

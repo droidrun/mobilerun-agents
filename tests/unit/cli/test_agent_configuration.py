@@ -4,6 +4,7 @@ import pytest
 import yaml
 from click.testing import CliRunner
 from filelock import FileLock
+from mobilerun.cli.app import cli
 from mobilerun.cli.base import menu, prompts
 from mobilerun_core import LocalDevices
 from pydantic import ValidationError
@@ -520,7 +521,7 @@ def test_run_on_old_config_has_one_actionable_error(monkeypatch):
     path = ConfigLoader.get_user_config_path()
     path.parent.mkdir(parents=True)
     path.write_text("agent: {selector: old-secret}\n")
-    result = invoke("run", "do something", "serial")
+    result = CliRunner().invoke(cli, ["agent", "run", "do something", "serial"])
     assert result.exit_code == 1
     assert result.output.strip() == (
         "Error: Config uses old keys; run: mobilerun agent profiles add … / agent configure …"

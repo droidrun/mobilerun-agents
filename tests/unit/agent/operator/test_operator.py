@@ -1539,7 +1539,7 @@ async def test_absent_completion_message_only_gets_a_display_default(
     with ConfigLoader.override(config):
         result = await MobilerunAgent(selector).do(fake_device(), "do the task")
     assert result.answer == expected and result.success is success
-    assert any(expected in message for message in caplog.messages)
+    assert all(expected not in message for message in caplog.messages)
     source = (Path(result.trajectory_path) / "agent.json").read_text()
     assert expected not in source
 
@@ -1787,9 +1787,9 @@ async def test_abnormal_planning_finish_reports_shared_step_count(config, monkey
 
     original_finish = consumers.ConsoleLog.finish
 
-    def capture(console, success, message, steps, folder):
+    def capture(console, status, steps, folder):
         finished.append(steps)
-        return original_finish(console, success, message, steps, folder)
+        return original_finish(console, status, steps, folder)
 
     monkeypatch.setattr(consumers.ConsoleLog, "finish", capture)
     with (
@@ -1811,7 +1811,7 @@ async def test_cancellation_during_second_planner_turn_reports_three_steps(confi
                 await asyncio.Future()
             return await super().plan(ctx, memory)
 
-    caplog.set_level(logging.INFO, logger="mobilerun_agents.agent.logs.console")
+    caplog.set_level(logging.DEBUG, logger="mobilerun_agents.agent.logs.console")
     config.recording.enabled = False
     selector = Script(("complete", {"success": True, "message": "done"}))
     with ConfigLoader.override(config):

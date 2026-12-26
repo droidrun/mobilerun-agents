@@ -67,6 +67,9 @@ follow_imports = "silent"
 agent = "mobilerun_agents.cli.agent.group:agent"
 macro-agent = "mobilerun_agents.cli.macro_agent.group:macro_agent"
 
+[project.entry-points."mobilerun.operator_cli"]
+agent = "mobilerun_agents.cli.agent.adapter:adapter"
+
 [project.entry-points."mobilerun.macro_handoff"]
 agent_macro = "mobilerun_agents.cli.macro_agent.replay:replay_handoff"
 
