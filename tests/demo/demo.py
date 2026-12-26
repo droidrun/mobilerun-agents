@@ -486,15 +486,6 @@ async def main() -> None:
 
 
 def run_main() -> None:
-    console = AGENT_CONSOLE
-    reported = False
-
-    def observe_result(record: logging.LogRecord) -> bool:
-        nonlocal reported
-        if record.__dict__.get("agent_result") and record.getMessage().startswith("✗ cancelled"):
-            reported = True
-        return True
-
     async def run_interruptible() -> bool:
         loop = asyncio.get_running_loop()
         task = asyncio.current_task()
@@ -519,7 +510,6 @@ def run_main() -> None:
                 deadline.cancel()
         return False
 
-    console.addFilter(observe_result)
     try:
         interrupted = asyncio.run(run_interruptible())
     except KeyboardInterrupt:
@@ -528,11 +518,8 @@ def run_main() -> None:
         raise SystemExit(str(error)) from None
     except Exception as error:
         raise SystemExit(type(error).__name__) from None
-    finally:
-        console.removeFilter(observe_result)
     if interrupted:
-        if not reported:
-            print("✗ cancelled")
+        print("✗ cancelled")
         raise SystemExit(130) from None
 
 

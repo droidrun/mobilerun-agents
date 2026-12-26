@@ -1787,9 +1787,9 @@ async def test_abnormal_planning_finish_reports_shared_step_count(config, monkey
 
     original_finish = consumers.ConsoleLog.finish
 
-    def capture(console, status, steps, folder):
+    def capture(console, status, steps, folder, *, aborted):
         finished.append(steps)
-        return original_finish(console, status, steps, folder)
+        return original_finish(console, status, steps, folder, aborted=aborted)
 
     monkeypatch.setattr(consumers.ConsoleLog, "finish", capture)
     with (

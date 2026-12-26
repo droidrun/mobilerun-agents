@@ -36,6 +36,6 @@ def test_metadata():
     }
     assert set(groups["mobilerun.macro_handoff"]) == {"agent_macro"}
     assert set(groups["mobilerun.cli"]) == {"agent"}
-    assert set(groups["mobilerun.operator_cli"]) == {"agent"}
+    assert set(groups["mobilerun.operator_cli"]) == {"agent", "planning"}
     assert "mobilerun.agents" not in groups
     assert not (ROOT / "package.json").exists()

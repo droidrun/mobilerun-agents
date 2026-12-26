@@ -26,12 +26,12 @@ For the example below, have OpenAI and TypeSafe keys ready and start a local And
 ```sh
 mobilerun agent providers add openai
 mobilerun agent providers add typesafe
-mobilerun agent profiles add local --provider openai --model gpt-4o-mini
-mobilerun agent profiles add manager --provider openai --model gpt-4o
+mobilerun agent profiles add luna --provider openai --model gpt-6-luna --reasoning low
+mobilerun agent profiles add sol --provider openai --model gpt-6.1-sol --reasoning high
 mobilerun agent profiles add jev-on --provider typesafe --vision on --min-confidence 0.7
 mobilerun agent profiles list
-mobilerun agent configure fast --selector local
-mobilerun agent configure deep --planner manager --executor jev-on --delegate local
+mobilerun agent configure fast --selector luna
+mobilerun agent configure deep --planner sol --executor jev-on --delegate luna
 mobilerun agent configure show deep
 mobilerun agent configure default fast
 mobilerun agent configure default --unset

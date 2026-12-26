@@ -14,6 +14,7 @@ from mobilerun.clients.local.login_store import LoginStore
 from mobilerun.core.runs import recording_policy
 from mobilerun.models.results import ExecutionResult
 from mobilerun_core import DeviceInfo
+from workflows.errors import WorkflowTimeoutError
 
 from mobilerun_agents import MobilerunAgent, PlanningOperator
 from mobilerun_agents.agent.action_selector import loader
@@ -64,14 +65,16 @@ def test_failed_operator_result_exits_one(monkeypatch, connection):
     )
     result = CliRunner().invoke(cli, ["agent", "run", "goal", "serial"])
     assert result.exit_code == 1
-    assert result.stderr == "✗ failed\n"
+    assert result.stderr == "failed\n"
 
 
 @pytest.mark.parametrize("planner", [None, object()])
 @pytest.mark.parametrize(("flags", "record"), [([], True), (["--no-record"], False)])
 def test_recording_override_is_forwarded_to_the_selected_operator(
-    monkeypatch, connection, planner, flags, record
+    monkeypatch, connection, tmp_path, planner, flags, record
 ):
+    settings = tmp_path / "agents.yaml"
+    settings.write_text("agent: {mask_screens: true}\nrecording: {mask_recordings: true}\n")
     spec = Mock(planner=planner)
     monkeypatch.setattr(adapter, "build_setup", AsyncMock(return_value=spec))
 
@@ -79,12 +82,14 @@ def test_recording_override_is_forwarded_to_the_selected_operator(
         assert recording_policy()[0] is record
         return ExecutionResult(success=True, device="fake")
 
-    operator = Mock(do=AsyncMock(side_effect=execute))
+    operator = Mock(spec=MobilerunAgent, do=AsyncMock(side_effect=execute))
     agent, planning = Mock(return_value=operator), Mock(return_value=operator)
     monkeypatch.setattr(adapter, "MobilerunAgent", agent)
     monkeypatch.setattr(adapter, "PlanningOperator", planning)
 
-    result = CliRunner().invoke(cli, ["agent", "run", "goal", "serial", *flags])
+    result = CliRunner().invoke(
+        cli, ["agent", "run", "goal", "serial", "--agent-config", str(settings), *flags]
+    )
 
     assert result.exit_code == 0, result.output
     operator.do.assert_awaited_once()
@@ -407,3 +412,119 @@ def test_unknown_model_reports_one_line(monkeypatch, connection):
     [message] = result.stderr.splitlines()
     assert message.startswith("Error: openai adapter")
     assert "doesn't know model 'missing-model'" in message
+
+
+@pytest.mark.parametrize(("root_flags", "detail_shown"), [([], False), (["--debug"], True)])
+def test_planning_run_configures_progress_and_debug(
+    monkeypatch, connection, root_flags, detail_shown
+):
+    from mobilerun_agents.agent.events import Detail, Subgoal
+    from mobilerun_agents.agent.logs import ConsoleLog
+
+    async def execute(*args, **kwargs):
+        console = ConsoleLog()
+        console.event(Subgoal(text="Open settings"))
+        console.event(Detail(section="selector", text="model ready"))
+        return ExecutionResult(success=True, device="fake")
+
+    monkeypatch.setattr(PlanningOperator, "do", execute)
+    result = CliRunner().invoke(
+        cli, [*root_flags, "agent", "run", "goal", "serial", "--operator", "planning"]
+    )
+
+    assert result.exit_code == 0, result.output
+    assert "subgoal: Open settings" in result.stderr
+    assert ("selector: model ready" in result.stderr) is detail_shown
+
+
+def test_planning_run_uses_agent_config(monkeypatch, connection, tmp_path):
+    settings = tmp_path / "agents.yaml"
+    settings.write_text("agent: {max_steps: 3}\n")
+
+    async def execute(*args, **kwargs):
+        assert ConfigLoader.load().agent.max_steps == 3
+        return ExecutionResult(success=True, device="fake")
+
+    monkeypatch.setattr(PlanningOperator, "do", execute)
+    result = CliRunner().invoke(
+        cli,
+        [
+            "agent",
+            "run",
+            "goal",
+            "serial",
+            "--operator",
+            "planning",
+            "--agent-config",
+            str(settings),
+        ],
+    )
+
+    assert result.exit_code == 0, result.output
+
+
+@pytest.mark.parametrize(
+    ("error", "exit_code", "status"),
+    [
+        (KeyboardInterrupt, 130, "cancelled"),
+        (WorkflowTimeoutError, 1, "WorkflowTimeoutError"),
+        (RuntimeError, 1, "RuntimeError"),
+    ],
+)
+def test_agent_run_reports_aborted_recording(
+    monkeypatch, connection, tmp_path, error, exit_code, status
+):
+    from mobilerun_agents.agent.events import Subgoal
+    from mobilerun_agents.agent.operators.consumers import AgentWorkflow
+
+    class FailedRun:
+        ctx = SimpleNamespace(store=SimpleNamespace(get_state=AsyncMock(return_value=None)))
+
+        async def stream_events(self):
+            yield Subgoal(text="Open settings", step=7)
+
+        def is_done(self):
+            return True
+
+        async def outcome(self):
+            raise error()
+
+        def __await__(self):
+            return self.outcome().__await__()
+
+    monkeypatch.setenv("MOBILERUN_RUNS_DIR", str(tmp_path))
+    monkeypatch.setenv("MOBILERUN_RUN_SETTLE_SECONDS", "0")
+    monkeypatch.setenv("COLUMNS", "240")
+    monkeypatch.setattr(AgentWorkflow, "run", Mock(return_value=FailedRun()))
+    monkeypatch.setattr(adapter, "build_setup", AsyncMock(return_value=Mock(planner=None)))
+    result = CliRunner().invoke(cli, ["agent", "run", "goal", "serial"])
+
+    assert result.exit_code == exit_code, result.output
+    assert result.stdout == ""
+    [recording] = tmp_path.glob("*/run.json")
+    assert result.stderr.count(f"{status} (7 steps · {recording.parent})") == 1
+
+
+@pytest.mark.parametrize(
+    ("module", "planner"),
+    [
+        ("mobilerun_agents.agent.operators.agent", None),
+        ("mobilerun_agents.agent.operators.planning", object()),
+    ],
+)
+def test_agent_run_uses_configured_masks_without_flags(
+    monkeypatch, connection, tmp_path, module, planner
+):
+    settings = tmp_path / "agents.yaml"
+    settings.write_text("agent: {mask_screens: true}\nrecording: {mask_recordings: true}\n")
+    execute = AsyncMock(return_value=ExecutionResult(success=True, device="fake"))
+    monkeypatch.setattr(f"{module}.execute_workflow", execute)
+    monkeypatch.setattr(adapter, "build_setup", AsyncMock(return_value=Mock(planner=planner)))
+
+    result = CliRunner().invoke(
+        cli, ["agent", "run", "goal", "serial", "--agent-config", str(settings)]
+    )
+
+    assert result.exit_code == 0, result.output
+    assert execute.await_args.kwargs["mask_screens"] is True
+    assert execute.await_args.kwargs["mask_recordings"] is True

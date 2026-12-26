@@ -43,8 +43,8 @@ The Mobilerun Framework provides `mobilerun agent run`. The add-on supplies the 
 
 ```sh
 mobilerun agent providers add openai
-mobilerun agent profiles add local --provider openai --model gpt-4o-mini
-mobilerun agent configure fast --selector local
+mobilerun agent profiles add luna --provider openai --model gpt-6-luna
+mobilerun agent configure fast --selector luna
 mobilerun agent run "Open Settings and read the Android version" emulator-5554 --setup fast
 ```
 

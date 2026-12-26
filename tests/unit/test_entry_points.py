@@ -12,7 +12,7 @@ def test_declared_entry_points_are_importable():
     config = tomllib.loads((Path(__file__).resolve().parents[2] / "pyproject.toml").read_text())
     groups = config["project"]["entry-points"]
     assert set(groups["mobilerun.cli"]) == {"agent"}
-    assert set(groups["mobilerun.operator_cli"]) == {"agent"}
+    assert set(groups["mobilerun.operator_cli"]) == {"agent", "planning"}
     assert set(groups["mobilerun.macro_handoff"]) == {"agent_macro"}
     assert "mobilerun.agents" not in groups
     assert "agent_macro" not in groups.get("mobilerun.operators", {})

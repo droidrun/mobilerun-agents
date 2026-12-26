@@ -1,7 +1,7 @@
-"""Configure the default operator for the Framework CLI."""
+"""Configure agent operators for the Framework CLI."""
 
-from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from collections.abc import AsyncIterator, Iterator
+from contextlib import asynccontextmanager, contextmanager
 
 import click
 
@@ -18,13 +18,35 @@ from mobilerun_agents.errors import UnknownModel
 PLUGIN_API_VERSION = 1
 
 
-class AgentCLI:
-    options = (
+class _ConfiguredCLI:
+    options: tuple[click.Option, ...] = (
         click.Option(
             ["--agent-config"],
             type=click.Path(exists=True, dir_okay=False),
             help="Agent settings file.",
         ),
+    )
+
+    @staticmethod
+    @contextmanager
+    def _configured(agent_config: str | None) -> Iterator[None]:
+        configure_cli_logging(
+            debug=bool(click.get_current_context().find_root().params.get("debug"))
+        )
+        with ConfigLoader.override(load_config(agent_config)):
+            yield
+
+
+class PlanningCLI(_ConfiguredCLI):
+    @asynccontextmanager
+    async def open(self, *, agent_config: str | None) -> AsyncIterator[PlanningOperator]:
+        with self._configured(agent_config):
+            yield PlanningOperator()
+
+
+class AgentCLI(_ConfiguredCLI):
+    options = (
+        *_ConfiguredCLI.options,
         click.Option(["--setup"], help="Use this named setup instead of the default."),
         click.Option(
             ["--full-evidence"],
@@ -62,34 +84,29 @@ class AgentCLI:
         mask_recording: bool,
         full_evidence: bool,
     ) -> AsyncIterator[MobilerunAgent | PlanningOperator]:
-        configure_cli_logging(
-            debug=bool(click.get_current_context().find_root().params.get("debug"))
-        )
-        config = load_config(agent_config)
-        with ConfigLoader.override(config):
+        with self._configured(agent_config):
             try:
                 spec = await build_setup(setup, vision)
             except (CredentialMissing, UnknownModel) as exc:
                 click.ClickException(" ".join(str(exc).split())).show()
                 raise click.exceptions.Exit(1) from None
 
-            mask_screens = mask or config.agent.mask_screens
-            mask_recordings = mask_recording or config.recording.mask_recordings
             if spec.planner is not None:
                 yield PlanningOperator(
                     planner=spec.planner,
                     executor=spec.executor,
                     full_evidence=full_evidence,
-                    mask_screens=mask_screens,
-                    mask_recordings=mask_recordings,
+                    mask_screens=mask,
+                    mask_recordings=mask_recording,
                 )
             else:
                 yield MobilerunAgent(
                     selector=spec.selector,
                     full_evidence=full_evidence,
-                    mask_screens=mask_screens,
-                    mask_recordings=mask_recordings,
+                    mask_screens=mask,
+                    mask_recordings=mask_recording,
                 )
 
 
 adapter = AgentCLI()
+planning_adapter = PlanningCLI()

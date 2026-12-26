@@ -97,7 +97,14 @@ class ConsoleLog:
     def subgoal_finished(self, success: bool, message: str) -> None:
         _log.info("%s subgoal: %s", "✓" if success else "✗", self._line(message))
 
-    def finish(self, status: str, steps: int | Finished, folder: Path | None = None) -> None:
+    def finish(
+        self,
+        status: str,
+        steps: int | Finished,
+        folder: Path | None = None,
+        *,
+        aborted: bool = False,
+    ) -> None:
         breakdown = ""
         match steps:
             case Finished(steps=count, budget=budget, planner_turns=turn) if (
@@ -109,7 +116,8 @@ class ConsoleLog:
             case Finished(steps=count) | (int() as count):
                 step_count = str(count)
                 unit = "step" if count == 1 else "steps"
-        _log.debug(
+        _log.log(
+            logging.INFO if aborted else logging.DEBUG,
             "  %s (%s %s%s%s)",
             status,
             step_count,

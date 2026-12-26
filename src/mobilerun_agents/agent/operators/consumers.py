@@ -424,6 +424,7 @@ async def _consume(
                 "cancelled" if cancelled else type(error).__name__,
                 console_steps,
                 folder,
+                aborted=True,
             )
             if not cancelled:
                 await analytics.finish(False, steps)
