@@ -88,6 +88,7 @@ class AgentCLI(_ConfiguredCLI):
             try:
                 spec = await build_setup(setup, vision)
             except (CredentialMissing, UnknownModel) as exc:
+                # Show the error before exiting to avoid a traceback under --debug.
                 click.ClickException(" ".join(str(exc).split())).show()
                 raise click.exceptions.Exit(1) from None
 

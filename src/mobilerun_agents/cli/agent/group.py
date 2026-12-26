@@ -2,28 +2,14 @@
 
 import click
 from mobilerun.cli.base.menu import MenuGroup
-from mobilerun.cli.base.prompts import SelectChoice
 
 # Mobilerun's loader checks this plugin API version.
 PLUGIN_API_VERSION = 1
 
-_COMMANDS = {
-    "configure": "Create, inspect and choose named setups.",
-    "profiles": "Manage named model profiles.",
-    "providers": "Manage provider credentials.",
-}
-
 
 class AgentGroup(MenuGroup):
     def list_commands(self, ctx: click.Context) -> list[str]:
-        return sorted(_COMMANDS)
-
-    def format_commands(self, ctx: click.Context, formatter: click.HelpFormatter) -> None:
-        with formatter.section("Commands"):
-            formatter.write_dl(list(_COMMANDS.items()))
-
-    def menu_choices(self, ctx: click.Context) -> list[SelectChoice]:
-        return [SelectChoice(name, name, hint) for name, hint in _COMMANDS.items()]
+        return ["configure", "profiles", "providers"]
 
     def get_command(self, ctx: click.Context, cmd_name: str) -> click.Command | None:
         if cmd_name == "configure":

@@ -32,25 +32,35 @@ class ForegroundOperator(Operator):
         steps = 0
         loop = asyncio.get_running_loop()
         deadline = loop.time() + (10 if timeout is None else timeout)
-        async with asyncio.timeout_at(deadline):
-            while True:
-                screen = await device.observe(screenshot=False)
-                if loop.time() >= deadline:
-                    raise TimeoutError
-                reached = bool(screen.focused_app) and screen.focused_app == instruction
-                if not screen.focused_app:
-                    answer = "Foreground app unavailable"
-                    break
-                if reached:
-                    answer = "App is in the foreground"
-                    break
-                if start is None:
-                    answer = "start_app unavailable"
-                    break
-                if steps >= limit:
-                    answer = "Step limit reached"
-                    break
-                await start.invoke({"app_id": instruction}, None)
-                steps += 1
+        waiting_for_focus = False
+        timer = asyncio.timeout_at(deadline)
+        try:
+            async with timer:
+                while True:
+                    screen = await device.observe(screenshot=False)
+                    if not screen.focused_app:
+                        waiting_for_focus = True
+                        await asyncio.sleep(0.1)
+                        continue
+                    waiting_for_focus = False
+                    if loop.time() >= deadline:
+                        raise TimeoutError
+                    reached = screen.focused_app == instruction
+                    if reached:
+                        answer = "App is in the foreground"
+                        break
+                    if start is None:
+                        answer = "start_app unavailable"
+                        break
+                    if steps >= limit:
+                        answer = "Step limit reached"
+                        break
+                    await start.invoke({"app_id": instruction}, None)
+                    steps += 1
+        except TimeoutError:
+            if not (waiting_for_focus and timer.expired()):
+                raise
+            reached = False
+            answer = "Foreground app unavailable"
 
         return ExecutionResult(device=device.id, success=reached, answer=answer, steps=steps)

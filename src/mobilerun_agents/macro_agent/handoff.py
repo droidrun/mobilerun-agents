@@ -25,11 +25,6 @@ def replay_handoff(
     **options: Unpack[ReplayOptions],
 ) -> None:
     """Replay with repair; forward explicit SMS consent (`yes`) to base replay."""
-    if bool(provider) != bool(model):
-        raise click.UsageError("Provide both --provider and --model, or neither")
-    if options["dry_run"]:
-        run_replay(MacroAgentOperator, extensions=extensions, **options)
-        return
     try:
         config = ConfigLoader.load()
     except (OSError, ValueError) as exc:
@@ -43,7 +38,7 @@ def replay_handoff(
         MacroAgentOperator,
         config=config,
         extensions=extensions,
-        mask_screens=mask or config.agent.mask_screens,
-        mask_recordings=mask_recording or config.recording.mask_recordings,
+        mask_screens=mask,
+        mask_recordings=mask_recording,
         **options,
     )

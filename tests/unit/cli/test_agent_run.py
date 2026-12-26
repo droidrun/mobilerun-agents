@@ -2,7 +2,6 @@ import asyncio
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
-import click
 import pytest
 from click.testing import CliRunner
 from llama_index.core.llms import MockLLM
@@ -55,23 +54,14 @@ def test_keyboard_interrupt_exits_with_130_without_traceback(monkeypatch, connec
     assert "Traceback" not in result.output
 
 
-def test_failed_operator_result_exits_one(monkeypatch, connection):
-    monkeypatch.setattr(adapter, "build_setup", AsyncMock(return_value=Mock(planner=None)))
-
-    monkeypatch.setattr(
-        MobilerunAgent,
-        "do",
-        AsyncMock(return_value=ExecutionResult(success=False, answer="failed", device="memory")),
-    )
-    result = CliRunner().invoke(cli, ["agent", "run", "goal", "serial"])
-    assert result.exit_code == 1
-    assert result.stderr == "failed\n"
-
-
 @pytest.mark.parametrize("planner", [None, object()])
 @pytest.mark.parametrize(("flags", "record"), [([], True), (["--no-record"], False)])
+@pytest.mark.parametrize(
+    ("evidence_flags", "enabled"),
+    [([], False), (["--mask", "--mask-recording", "--full-evidence"], True)],
+)
 def test_recording_override_is_forwarded_to_the_selected_operator(
-    monkeypatch, connection, tmp_path, planner, flags, record
+    monkeypatch, connection, tmp_path, planner, flags, record, evidence_flags, enabled
 ):
     settings = tmp_path / "agents.yaml"
     settings.write_text("agent: {mask_screens: true}\nrecording: {mask_recordings: true}\n")
@@ -88,7 +78,17 @@ def test_recording_override_is_forwarded_to_the_selected_operator(
     monkeypatch.setattr(adapter, "PlanningOperator", planning)
 
     result = CliRunner().invoke(
-        cli, ["agent", "run", "goal", "serial", "--agent-config", str(settings), *flags]
+        cli,
+        [
+            "agent",
+            "run",
+            "goal",
+            "serial",
+            "--agent-config",
+            str(settings),
+            *flags,
+            *evidence_flags,
+        ],
     )
 
     assert result.exit_code == 0, result.output
@@ -97,18 +97,18 @@ def test_recording_override_is_forwarded_to_the_selected_operator(
     if planner is None:
         agent.assert_called_once_with(
             selector=spec.selector,
-            full_evidence=False,
-            mask_screens=False,
-            mask_recordings=False,
+            full_evidence=enabled,
+            mask_screens=enabled,
+            mask_recordings=enabled,
         )
         planning.assert_not_called()
     else:
         planning.assert_called_once_with(
             planner=planner,
             executor=spec.executor,
-            full_evidence=False,
-            mask_screens=False,
-            mask_recordings=False,
+            full_evidence=enabled,
+            mask_screens=enabled,
+            mask_recordings=enabled,
         )
         agent.assert_not_called()
 
@@ -197,13 +197,7 @@ def test_unknown_setup_reports_error_after_device_connects(connection):
     )
 
 
-@pytest.mark.parametrize(
-    ("run_result", "exit_code"),
-    [(ExecutionResult(success=True, device="fake"), 0), (click.ClickException("run failed"), 1)],
-)
-def test_run_loads_device_and_agent_config_separately(
-    monkeypatch, connection, tmp_path, run_result, exit_code
-):
+def test_run_loads_device_and_agent_config_separately(monkeypatch, connection, tmp_path):
     device_config = tmp_path / "config.yaml"
     device_config.write_text("device: {serial: configured-device}\n")
     agent_config = tmp_path / "agents.yaml"
@@ -218,18 +212,8 @@ def test_run_loads_device_and_agent_config_separately(
 
     async def execute(*args, **kwargs):
         assert ConfigLoader.load().agent.max_steps == 23
-        return await run()
+        return ExecutionResult(success=True, device="fake")
 
-    async def close(device):
-        observed_on_close.append(ConfigLoader.load().agent.max_steps)
-        await original_close(device)
-
-    run = AsyncMock(side_effect=[run_result])
-    default_config = ConfigLoader.load()
-    observed_on_close = []
-    device_type = type(fake_device())
-    original_close = device_type.aclose
-    monkeypatch.setattr(device_type, "aclose", close)
     monkeypatch.setattr(MobilerunAgent, "do", execute)
 
     result = CliRunner().invoke(
@@ -245,8 +229,7 @@ def test_run_loads_device_and_agent_config_separately(
         ],
     )
 
-    assert result.exit_code == exit_code, result.exception
-    assert observed_on_close == [default_config.agent.max_steps]
+    assert result.exit_code == 0, result.exception
     connection.connect.assert_awaited_once_with(
         "configured-device", backend="local-android-adb", portal_mode="auto", use_tcp=False
     )

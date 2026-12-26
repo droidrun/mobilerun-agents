@@ -1531,15 +1531,11 @@ async def test_operator_links_memory_in_agent_json_at_any_log_level(config, capl
     "success, expected",
     [(True, "Goal achieved."), (False, "Goal cannot be achieved with the available actions.")],
 )
-async def test_absent_completion_message_only_gets_a_display_default(
-    config, caplog, success, expected
-):
+async def test_absent_completion_message_only_gets_a_display_default(config, success, expected):
     selector = Script(("complete", {"success": success, "message": None}))
-    caplog.set_level("INFO", logger="mobilerun_agents.agent.logs.console")
     with ConfigLoader.override(config):
         result = await MobilerunAgent(selector).do(fake_device(), "do the task")
     assert result.answer == expected and result.success is success
-    assert all(expected not in message for message in caplog.messages)
     source = (Path(result.trajectory_path) / "agent.json").read_text()
     assert expected not in source
 

@@ -55,11 +55,30 @@ def test_missing_focus_prevents_launch() -> None:
             screen = await phone.observe(screenshot=False)
             with patch.object(phone, "observe", return_value=replace(screen, focused_app=None)):
                 operator = ForegroundOperator(tools=[phone.start_app])
-                tasks = Tasks(device=phone, agent=operator)
-                result = await wait_or_stop(await tasks.run(task="com.example.notes"))
-            assert not result.succeeded
-            assert result.message == "Foreground app unavailable"
+                result = await operator.do(phone, "com.example.notes", timeout=0.01)
+            assert not result.success
+            assert result.answer == "Foreground app unavailable"
             assert phone.calls == []
+
+    asyncio.run(run())
+
+
+def test_missing_focus_after_launch_recovers_without_relaunching() -> None:
+    async def run() -> None:
+        async with FakeDevice.build() as phone:
+            screen = await phone.observe(screenshot=False)
+            observations = [
+                screen,
+                replace(screen, focused_app=None),
+                replace(screen, focused_app="com.example.notes"),
+            ]
+            operator = ForegroundOperator(tools=[phone.start_app])
+            with patch.object(phone, "observe", side_effect=observations):
+                result = await operator.do(phone, "com.example.notes", max_steps=1)
+
+            assert result.success
+            assert result.steps == 1
+            assert phone.calls == [("start_app", "com.example.notes")]
 
     asyncio.run(run())
 
