@@ -18,14 +18,13 @@ After installing the plugin, run
 
 ```bash
 mobilerun plugins list
-mobilerun agent run --operator inventory "Open inventory"
+mobilerun agent run --operator inventory "Open inventory" emulator-5554
 ```
 
-The CLI passes an empty tool selection to operator plugins. For `CloudAgentOperator` plugins it passes `None` to select the hosted defaults.
-`--operator` cannot be combined with `--setup`, `--vision`, `--mask`,
-`--mask-recording`, or `--full-evidence`; the plugin owns those behaviors.
-Configured `agent.mask_screens` or `recording.mask_recordings` also conflicts
-with `--operator`, because plugin masking cannot be verified.
+The Framework passes an empty tool selection to plugins without a CLI adapter,
+or `None` to select the hosted defaults for `CloudAgentOperator`. The selected
+operator controls masking and can supply its own CLI options. Run
+`mobilerun agent run --operator inventory --help` to see the available options.
 Python callers can use `ExternalOperator("inventory", tools=[extension])`
 from `mobilerun_agents.agent.operators` and call `do(device, goal)`. It loads
 the plugin lazily and delegates to one instance. Plugin code can use models

@@ -9,7 +9,7 @@
 - `__init__.py` — public operator, workflow, selector and tool imports.
 - [agent/](agent/README.md) — select and execute actions for a goal.
 - [macro_agent/](macro_agent/README.md) — replay a macro with agent recovery.
-- `cli/` — agent and macro-agent command groups.
+- `cli/` — Agent setup commands and options for the Framework’s `mobilerun agent run`.
 - `config/`, `errors/`, `assets/` — settings, exceptions, prompts and app cards.
 
 **Examples:** `from mobilerun_agents import MobilerunAgent`; pass `MobilerunAgent()` to your device code. See the [quickstart](../../README.md).

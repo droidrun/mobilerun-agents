@@ -39,14 +39,26 @@ For typed output, pass a Pydantic model class as `output_schema=` to `run()` and
 
 ### CLI setup
 
+The Mobilerun Framework provides `mobilerun agent run`. The add-on supplies the default `agent` operator, its options, and the setup commands below. With a local Android emulator running as `emulator-5554`:
+
 ```sh
 mobilerun agent providers add openai
-mobilerun agent profiles add luna --provider openai --model gpt-6-luna
-mobilerun agent configure fast --selector luna
-mobilerun agent run "Open Settings and read the Android version" DEVICE --setup fast
+mobilerun agent profiles add local --provider openai --model gpt-4o-mini
+mobilerun agent configure fast --selector local
+mobilerun agent run "Open Settings and read the Android version" emulator-5554 --setup fast
 ```
 
 Set the provider API key in the environment or save it with `agent providers add`. Profiles name reusable models, including Jev (TypeSafe). Setups choose a selector or a planner and executor, with optional LLM delegation for Jev. See the [agent CLI guide](src/mobilerun_agents/cli/agent/README.md). Agent runs may send screen contents to a model and incur provider charges. `agent run` executes without per-action approval, within its configured tools and extensions and, for a cloud phone, the permissions of its scoped API key. Commands such as `device cloud resume` handle their own confirmation. Use `--agent-config` for agent settings and `--config` for device settings.
+
+### Replay with agent recovery
+
+With a recorded macro called `inbox` and the same emulator running:
+
+```sh
+mobilerun macro replay --on-mismatch agent inbox emulator-5554
+```
+
+See the [macro recovery guide](src/mobilerun_agents/macro_agent/README.md) for recording and repair requirements.
 
 ## Operators
 
@@ -135,7 +147,7 @@ Pass credential references as arguments. The built-in `complete` and memory tool
 A caller's own `complete` records its message, `mask_recordings` leaves tool arguments visible, and
 `full_evidence=True` also captures the screen before and after each supplied tool call.
 
-Use `mobilerun --debug agent run …` for selector choices, model-call diagnostics, run details and tracebacks. Treat run data, screenshots and macros as private device data.
+Add the root `--debug` option, as in `mobilerun --debug agent run "Read the battery level" emulator-5554`, for selector choices, model-call diagnostics, run details and unexpected error tracebacks. Treat run data, screenshots and macros as private device data.
 
 ### Telemetry
 
