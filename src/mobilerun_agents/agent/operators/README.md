@@ -10,8 +10,7 @@ inventory = "my_agent.operator:InventoryOperator"
 ```
 
 The entry module must declare `PLUGIN_API_VERSION = 1`. The class must accept
-`tools=` without other required arguments. Existing plugins that accept only
-`extensions=` still work. If you override public `do()`,
+`tools=` without other required arguments. If you override public `do()`,
 call `self.preflight(device)` on every run before binding actions. See the
 [standalone example](../../../../tests/demo/foreground_operator.py).
 After installing the plugin, run
@@ -40,7 +39,7 @@ The workflow streams live data; the operator writes only `agent.json` into the r
 
 Use the same `tools=` list for LLMs and decision models, with an LLM for tools that require free text such as `tasks_run`.
 
-The `extensions=` parameter on operators is deprecated. Pass the same items in `tools=`.
+Framework 2.0 removes the operator keyword `extensions=`. Pass the same items in `tools=`.
 An `Extension` bundles your own tools. Add the instance to `tools=` alongside any other selections.
 
 Everything you pass adds to the phone's standard actions. Name single phone actions, such as `phone.tap`, to limit the phone to these. Use `native_names=()` for an agent without phone actions. For example, `tools=[service, box.wait_for_otp]` exposes the custom service and the selected mailbox method alongside the phone actions. Completion and configured memory tools remain available.
@@ -57,6 +56,7 @@ An account proxy from `await AsyncConnectProxyManager(client).get(proxy_id)` add
 
 ```python
 from mobilerun.core.proxy import apply_proxy
+from mobilerun_agents import MobilerunAgent
 
 status_only = MobilerunAgent(tools=[proxy], native_names=())
 apply_only = MobilerunAgent(tools=[apply_proxy(proxy)], native_names=())
@@ -75,7 +75,7 @@ Pass an individual credential with `tools=[login]` to add its credential tools a
 
 Existing selectors that read `device.info().platform` and `device.state_provider.tree_supported` work unchanged. The selector receives read-only `RunFacts`, also available as `registry.facts`. Keep device actions in tools.
 
-Use `with_masking(screen_extensions=[vault], mask_screens=True)` for extra screen-only values. A borrowed screen recorder must cover the same vault instance.
+Use `agent.with_masking(screen_resources=[login], mask_screens=True)` to mask an additional Core credential without granting its tools. Include the same credential instance in a borrowed screen recorder’s `resources=`.
 
 Direct and planning operators borrow the caller's `Device` and selected resources. Use `do()` for instructions and `expect()` for typed verification. Framework tools are compiled once per run. Pass plain async functions with docstrings and typed parameters or add-on `@tool` declarations in `tools=`. The caller keeps ownership of the device and extensions.
 
@@ -92,7 +92,7 @@ When masking is enabled, screenshots are withheld if the tree is unavailable or 
 - `__init__.py` — public operator exports.
 - `agent.py` — `MobilerunAgent` for direct action selection.
 - `planning.py` — `PlanningOperator` starts `PlanningWorkflow` with a planner and executor, or uses the default planning setup when either is not supplied.
-- `external.py` — `ExternalOperator` loads one named `mobilerun.operators` entry point exporting a concrete base `Operator` subclass constructible with `tools=` alone or the legacy `extensions=` parameter. Domain handles and methods bind at construction so later changes cannot retarget the plug-in. Other selections load lazily. It forwards `do()` to the same plugin instance, which validates the device pairing and returns its result unchanged.
+- `external.py` — `ExternalOperator` loads one named `mobilerun.operators` entry point exporting a concrete base `Operator` subclass constructible with `tools=` alone. Domain handles and methods bind at construction so later changes cannot retarget the plug-in. Other selections load lazily. It forwards `do()` to the same plugin instance, which validates the device pairing and returns its result unchanged.
 - `consumers.py` — builds per-run resources, consumes one event stream, and maps the workflow result to `ExecutionResult`.
 - `recording.py` — resolves opt-in policy and recorder ownership.
 - `evidence.py` — writes sanitized entries to `agent.json` atomically.

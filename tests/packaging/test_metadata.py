@@ -21,8 +21,8 @@ def test_metadata():
         specifiers = {(item.operator, item.version) for item in dependency.specifier}
         if dependency.name == "mobilerun":
             assert "1.0.1" not in dependency.specifier
-            assert (">=", "1.1.0.dev0") in specifiers
-            assert ("<", "2") in specifiers
+            assert (">=", "2.0.0.dev0") in specifiers
+            assert ("<", "3") in specifiers
         else:
             assert len(specifiers) == 1
             assert next(iter(specifiers))[0] == ">="

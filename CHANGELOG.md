@@ -2,7 +2,9 @@
 
 ## Unreleased
 
-- Deprecate `extensions=` on operators. Pass the same items in `tools=`. Existing plugins that accept only `extensions=` still load.
+- Require Framework 2.0. Pass Core credential handles in `tools=[login]` on agents and macros. Existing schema-3 `vault.type_secret` rows replay with selected Core credentials.
+- Replace `extensions=` with `tools=` in operator calls and plugin constructors. Use `@tool` from `mobilerun.core.extensions` in place of `@function`.
+- Rename `with_masking(screen_extensions=...)` to `with_masking(screen_resources=...)`. A macro handoff with credentials requires a built-in agent even when replay records only actions.
 
 - Give decision models choices for domain tools and for your own functions with only optional free-form parameters.
 
