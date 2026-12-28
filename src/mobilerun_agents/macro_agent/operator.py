@@ -6,13 +6,12 @@ import logging
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from contextlib import AsyncExitStack, asynccontextmanager, nullcontext
 from datetime import datetime, timezone
-from inspect import ismethod
 from itertools import pairwise
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from typing import TypeVar, Unpack, cast
 
-from mobilerun.core.extensions import ToolCallInfo, tool_dispatch_guard
+from mobilerun.core.extensions import ToolCallInfo, is_credential, tool_dispatch_guard
 from mobilerun.core.operator import Operator
 from mobilerun.core.operator.bindings import Device, DeviceDisconnectedError
 from mobilerun.core.operator.recording import check_recorder
@@ -38,7 +37,6 @@ from mobilerun.macro.utils import compare_states
 from mobilerun.models.recording import RECORDING_SCHEMA_VERSION, RunStatus, RunStep
 from mobilerun.models.results import ExecutionResult
 from mobilerun.utils.prompts import PromptLoader
-from mobilerun_core.domains import Credential, interface_of, masking_secrets
 from pydantic import BaseModel, ValidationError
 
 from mobilerun_agents.agent.operators.recording import RecordingOperator
@@ -53,17 +51,6 @@ _LOG = logging.getLogger("mobilerun-macro")
 _HANDOFF_REFUSED = "Device screen could not be verified safe for handoff"
 _BUILTIN_REQUIRED = "Masked or credential-aware handoff requires a built-in agent"
 T = TypeVar("T", bound=BaseModel)
-
-
-def _is_credential(resource: object) -> bool:
-    item = resource.__self__ if ismethod(resource) else resource
-    if masking_secrets(item):
-        return True
-    try:
-        return interface_of(item).cls is Credential
-    except TypeError:
-        # A proxy application grant has no domain interface of its own.
-        return False
 
 
 def _deny_handoff_commerce(_call: ToolCallInfo) -> None:
@@ -194,7 +181,7 @@ class MacroAgentOperator(MacroOperator):
                 resources += agent._screen_resources
             if isinstance(recorder, ScreenRecording):
                 resources += recorder.resources
-            if mask_screens or mask_recordings or any(map(_is_credential, resources)):
+            if mask_screens or mask_recordings or any(map(is_credential, resources)):
                 return None
         try:
             screen = await ScreenProvider(device, resources=credentials, mask=True).observe(

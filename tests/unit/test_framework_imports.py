@@ -32,6 +32,7 @@ PUBLIC = {
         "ToolArgumentsError",
         "ToolCall",
         "ToolCallInfo",
+        "is_credential",
         "is_resource",
         "run_tool",
         "tool_dispatch_guard",
@@ -129,12 +130,6 @@ def test_addon_imports_only_allowed_framework_apis():
                 ):
                     targets = [arg.value]
             for target in targets:
-                if path == ROOT / "macro_agent/operator.py" and target in {
-                    "mobilerun_core.domains.Credential",
-                    "mobilerun_core.domains.interface_of",
-                    "mobilerun_core.domains.masking_secrets",
-                }:
-                    continue
                 assert target.partition(".")[0] not in {
                     "mobilerun_core",
                     "mobilerun_core_local",
