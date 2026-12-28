@@ -88,13 +88,13 @@ For a login screen already open in the target app, supply one credential and all
 from mobilerun_agents import MobilerunAgent
 from mobilerun_core.domains import DictCredentials
 
-vault = DictCredentials(values)
-login = await vault.get("com.example.app/login")
+credentials = DictCredentials(values)
+login = await credentials.get("com.example.app/login")
 agent = MobilerunAgent(tools=[login], native_names={"tap_element"}, mask_screens=True)
 result = await agent.do(device, "Tap the password field and enter the saved login password.")
 ```
 
-The credential tool types a field by reference. The model does not need the password or a general text-entry action. Macro repair keeps the supplied agent's native selection and blocks extension and resource calls. Schema-3 macros can still use `vault.type_secret` with selected Core credentials. Set both `mask_screens=True` and `mask_recordings=True` on the macro operator to mask the agent’s view and recorded evidence. A borrowed screen recorder must include the same credentials in `resources=` and use `mask=True` to mask its files.
+The credential tool types a field by reference. The model does not need the password or a general text-entry action. Macro repair keeps the supplied agent's native selection and blocks extension and resource calls. Schema-3 macros can still use `vault.type_secret` with selected Core credentials. Set `mask_screens=True` and `mask_recordings=True` on the macro or its built-in agent to mask the agent’s view and macro-owned evidence. A borrowed screen recorder keeps its own mask setting, so pass `resources=[login]` and `mask=True` when creating it.
 
 ### External operators
 
@@ -156,7 +156,7 @@ Product telemetry sends `run_started` (including the raw task goal and settings)
 
 ### Secrets
 
-Both outputs are raw by default. Use `mask_screens=True` / `--mask` for model input and `mask_recordings=True` / `--mask-recording` for operator-owned full evidence (`--full-evidence` on `agent run`). Each replaces password and held vault values in its UI tree text, descriptions and hints with `***` and blacks out their screenshot areas. Borrowed recordings keep their own `ScreenRecording(mask=...)` setting. Pass individual credentials through `tools=`. A borrowed screen recorder must cover the same objects that supply masking values. Mailboxes and their bound methods need no masking entry. Matching uses exact strings, so transformed or partial values may remain visible. Masking only uses values already held locally.
+Both outputs are raw by default. Use `mask_screens=True` / `--mask` for model input and `mask_recordings=True` / `--mask-recording` for operator-owned full evidence (`--full-evidence` on `agent run`). Each replaces password fields and values of the selected credentials in its UI tree text, descriptions and hints with `***` and blacks out their screenshot areas. Borrowed recordings keep their own `ScreenRecording(mask=...)` setting. Pass individual credentials through `tools=`. A borrowed screen recorder must cover the same objects that supply masking values. Mailboxes and their bound methods need no masking entry. Matching uses exact strings, so transformed or partial values may remain visible. Cloud credentials hold no value locally, so only password fields are masked for them.
 
 When masking is enabled, screenshots are withheld if the tree is unavailable or a sensitive region has unusable bounds. The tree and screenshot are separate device reads, so other sensitive content can still appear. Raw tap targets (for example `snapshot.element(i).text`) are not masked. Treat screen data and recordings as sensitive.
 

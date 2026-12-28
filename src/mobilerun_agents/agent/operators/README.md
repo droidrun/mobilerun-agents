@@ -39,7 +39,6 @@ The workflow streams live data; the operator writes only `agent.json` into the r
 
 Use the same `tools=` list for LLMs and decision models, with an LLM for tools that require free text such as `tasks_run`.
 
-Framework 2.0 removes the operator keyword `extensions=`. Pass the same items in `tools=`.
 An `Extension` bundles your own tools. Add the instance to `tools=` alongside any other selections.
 
 Everything you pass adds to the phone's standard actions. Name single phone actions, such as `phone.tap`, to limit the phone to these. Use `native_names=()` for an agent without phone actions. For example, `tools=[service, box.wait_for_otp]` exposes the custom service and the selected mailbox method alongside the phone actions. Completion and configured memory tools remain available.
@@ -50,7 +49,7 @@ On a cloud phone, `tools=[tasks.run]` or `tools=[tasks]` offers `tasks_run`. The
 
 An operator with `tasks` or `tasks.run` stays bound to the first device handle it passes preflight with. Reusing it with another handle fails, even if the device IDs match. For another phone, create a new operator or use `from copy import copy` and call `await copy(op).do(other_phone, goal)`. A copy keeps explicit selections such as `phone.tap`, so create a new operator with `other_phone.tap` if you selected a method on the first phone.
 
-Pass SDK handles through `tools=` instead of legacy phone number or proxy extensions. A number from `await AsyncPhoneNumberManager(client).get(number_id)` offers `phone_number_messages` and `phone_number_wait_for_code` for inbound SMS. The agent cannot send SMS. Keep the SDK client open during the run.
+Pass phone number and proxy handles through `tools=`. A number from `await AsyncPhoneNumberManager(client).get(number_id)` offers `phone_number_messages` and `phone_number_wait_for_code` for inbound SMS. The agent cannot send SMS. Keep the SDK client open during the run.
 
 An account proxy from `await AsyncConnectProxyManager(client).get(proxy_id)` adds `proxy_status`, which reads cached account status. Import `apply_proxy` to grant permission to apply that proxy to the run device.
 
@@ -65,7 +64,7 @@ both = MobilerunAgent(tools=[number, proxy, apply_proxy(proxy)])
 
 The `proxy_apply` grant covers only the selected account ID on the device handle checked at preflight. With `tools=[first, apply_proxy(second)]`, the agent can read status for `first` and apply only `second`. To inspect the device's current routing, call `await device.proxy_status()` in the host. Phone number and proxy grants require a local operator and are unavailable in hosted runs.
 
-Pass an individual credential with `tools=[login]` to add its credential tools alongside the phone actions. A bound mailbox method such as `tools=[box.wait_for_otp]` adds only that mailbox operation. To borrow a screen recorder, enter it with the operator's extensions and the same resources that contribute masking values. Mailbox resources need no masking entry. Legacy vault macro references are resolved by Framework.
+Pass an individual credential with `tools=[login]` to add its credential tools alongside the phone actions. A bound mailbox method such as `tools=[box.wait_for_otp]` adds only that mailbox operation. To borrow a screen recorder, enter it with the operator's extensions and the same resources that contribute masking values. Mailbox resources need no masking entry. Framework resolves schema-3 `vault.type_secret` rows against selected Core credentials.
 
 ### Migrating from 0.1.0
 
@@ -84,7 +83,7 @@ Pass credential references as arguments. The built-in `complete` and memory tool
 A caller's own `complete` records its message, `mask_recordings` leaves tool arguments visible, and
 `full_evidence=True` also captures the screen before and after each supplied tool call.
 
-`record=` overrides `MOBILERUN_AGENT_RECORDING_ENABLED`, then `agents.yaml` (`recording.enabled`, default `true`). An enclosing recording veto takes priority. The default `ActionRecording` installs device hooks without taking extra screenshots. `full_evidence=True` also saves before/after screen evidence. Both outputs are raw by default. Use `mask_screens=True` / `--mask` for model input and `mask_recordings=True` / `--mask-recording` for operator-owned full evidence (`--full-evidence` on `agent run`). Each replaces password and held vault values in its UI tree text, descriptions and hints with `***` and blacks out their screenshot areas. Borrowed recordings keep their own `ScreenRecording(mask=...)` setting. To reuse hooks, pass an already-entered recorder for the same device with `recorder=` at construction or on a single `do()` call. Construct it with the same extension instances as the operator so extension calls are recorded and held values can be masked when enabled. The caller owns a borrowed recorder; the operator does not finalize or detach it or export a macro from it. For a run it creates, the operator publishes a versioned macro only after successful completion with replayable actions.
+`record=` overrides `MOBILERUN_AGENT_RECORDING_ENABLED`, then `agents.yaml` (`recording.enabled`, default `true`). An enclosing recording veto takes priority. The default `ActionRecording` installs device hooks without taking extra screenshots. `full_evidence=True` also saves before/after screen evidence. Both outputs are raw by default. Use `mask_screens=True` / `--mask` for model input and `mask_recordings=True` / `--mask-recording` for operator-owned full evidence (`--full-evidence` on `agent run`). Each replaces password fields and values of the selected credentials in its UI tree text, descriptions and hints with `***` and blacks out their screenshot areas. Cloud credentials hold no value locally, so only password fields are masked for them. Borrowed recordings keep their own `ScreenRecording(mask=...)` setting. To reuse hooks, pass an already-entered recorder for the same device with `recorder=` at construction or on a single `do()` call. Use `extensions=operator.extensions` to record calls and `resources=[login]` to supply the same Core credential instance for masking. The caller owns a borrowed recorder; the operator does not finalize or detach it or export a macro from it. For a run it creates, the operator publishes a versioned macro only after successful completion with replayable actions.
 
 When masking is enabled, screenshots are withheld if the tree is unavailable or a sensitive region has unusable bounds. The tree and screenshot are separate device reads, so other sensitive content can still appear. Raw tap targets (for example `snapshot.element(i).text`) are not masked. See [Secrets](../../../../README.md#secrets).
 
