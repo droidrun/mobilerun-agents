@@ -9,7 +9,8 @@ from pathlib import Path
 import pytest
 from llama_index.core.base.llms.types import ChatMessage, ChatResponse, ImageBlock
 from llama_index.core.memory import Memory
-from mobilerun.core.extensions import Extension, function
+from mobilerun.core.extensions import Extension
+from mobilerun.core.extensions import tool as extension_tool
 from mobilerun.core.operator.bindings import NATIVE_NAMES
 from mobilerun.core.runs import ActionRecording, recording_scope
 from mobilerun.core.screen import ScreenProvider
@@ -29,7 +30,7 @@ class Output(BaseModel):
 class Bench(Extension):
     default_name = "bench"
 
-    @function
+    @extension_tool
     async def ping(self, text: str) -> str:
         """Report the bench status."""
         return text
@@ -593,7 +594,7 @@ def test_mailbox_output_is_ordinary_action_feedback(tmp_path, monkeypatch):
         default_name = "email"
         address = None
 
-        @function
+        @extension_tool
         async def wait_for_code(self) -> str:
             """Read the test code."""
             return code

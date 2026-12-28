@@ -10,10 +10,10 @@ from llama_index.core.tools import ToolSelection
 from mobilerun.core.extensions import (
     Extension,
     bind_atomic,
-    function,
     tool_dispatch_guard,
     tool_hooks,
 )
+from mobilerun.core.extensions import tool as extension_tool
 from mobilerun.core.operator import Operator
 from mobilerun.core.operator.bindings import NATIVE_NAMES
 from mobilerun.core.runs import ActionRecording
@@ -142,7 +142,7 @@ async def test_supplied_tool_dispatches_validated_arguments_through_hooks(fails,
 class Bench(Extension):
     default_name = "bench"
 
-    @function
+    @extension_tool
     async def ping(self, text: str) -> str:
         """Return the supplied bench label."""
         return text
@@ -156,7 +156,7 @@ class Inbox(Extension):
     def address(self) -> str | None:
         raise AssertionError("Tool discovery must not resolve the mailbox address")
 
-    @function
+    @extension_tool
     async def wait_for_code(
         self, *, sender: str | None = None, timeout: float = 60, after: datetime | None = None
     ) -> str:
@@ -451,7 +451,7 @@ async def test_recorded_extension_input_alias_replays(tmp_path, monkeypatch):
     class Service(Extension):
         default_name = "bench"
 
-        @function
+        @extension_tool
         async def ping(
             self,
             text: Annotated[str, Field(alias="wireText", serialization_alias="outText")],
@@ -490,7 +490,7 @@ async def test_recorded_atomic_input_alias_builds_and_replays(tmp_path, monkeypa
     class Service(Extension):
         default_name = "bench"
 
-        @function(to_atomic=choices)
+        @extension_tool(to_atomic=choices)
         async def ping(
             self,
             text: Annotated[str, Field(validation_alias="wireText", serialization_alias="outText")],
@@ -523,7 +523,7 @@ async def test_opaque_atomic_records_underlying_extension_call(tmp_path, monkeyp
         return (fixed,)
 
     class Service(Bench):
-        @function(to_atomic=opaque)
+        @extension_tool(to_atomic=opaque)
         async def fixed(self) -> None:
             """Perform an opaque action with the same name as its alias."""
 
@@ -549,11 +549,11 @@ def test_cloud_extension_send_alias_stays_blocked(monkeypatch, shadow):
     class Number(Extension):
         cloud_native = True
 
-        @function
+        @extension_tool
         async def messages(self) -> list[str]:
             return []
 
-        @function(name="deliver")
+        @extension_tool(name="deliver")
         async def send(self, to: str, text: str) -> None:
             pytest.fail("Sending must not reach the service")
 
@@ -568,14 +568,14 @@ def test_cloud_extension_send_alias_stays_blocked(monkeypatch, shadow):
 @pytest.mark.anyio
 async def test_mailbox_public_send_name_stays_blocked():
     class Outbox(Inbox):
-        @function(name="send")
+        @extension_tool(name="send")
         async def deliver(self) -> None:
             pytest.fail("Sending must not reach the service")
 
     outbox = Outbox()
 
     class Relay(Bench):
-        @function
+        @extension_tool
         async def forward(self) -> None:
             await outbox.deliver()
 
@@ -592,13 +592,13 @@ async def test_bad_args_never_write_a_row_and_nested_dispatch_is_guarded(tmp_pat
     seen = []
 
     class Parent(Bench):
-        @function
+        @extension_tool
         async def nested(self) -> bool:
             """Call another declared tool once."""
             await self.ping("ready")
             return False
 
-        @function
+        @extension_tool
         async def broken(self) -> None:
             """Fail inside the call."""
             raise RuntimeError("fixture failure")
@@ -626,17 +626,17 @@ async def test_bad_args_never_write_a_row_and_nested_dispatch_is_guarded(tmp_pat
 @pytest.mark.parametrize("send_name", ["send", "deliver", "messages"])
 async def test_mailbox_reads_are_available_but_send_stays_blocked(send_name):
     class Recovery(Inbox):
-        @function(name="fetch_pin")
+        @extension_tool(name="fetch_pin")
         async def wait_for_code(self) -> str:
             """Simulate a verification read."""
             return "482913"
 
-        @function
+        @extension_tool
         async def status(self) -> str:
             """Report availability."""
             return "ready"
 
-        @function(name=send_name)
+        @extension_tool(name=send_name)
         async def send(self) -> None:
             """Simulate an outbound dispatch."""
             pytest.fail("Sending must not reach the service")
@@ -644,12 +644,12 @@ async def test_mailbox_reads_are_available_but_send_stays_blocked(send_name):
     recovery = Recovery(name="recovery")
 
     class Relay(Bench):
-        @function
+        @extension_tool
         async def attempt(self) -> str:
             """Read a code through another tool."""
             return await recovery.wait_for_code()
 
-        @function
+        @extension_tool
         async def outbound(self) -> None:
             """Attempt a forbidden nested send."""
             await recovery.send()
@@ -670,16 +670,16 @@ async def test_nested_send_cannot_call_an_overridden_base_alias():
     sent = []
 
     class BaseInbox(Inbox):
-        @function(name="base_delivery")
+        @extension_tool(name="base_delivery")
         async def send(self) -> None:
             sent.append(True)
 
     class CustomInbox(BaseInbox):
-        @function(name="delivery")
+        @extension_tool(name="delivery")
         async def send(self) -> None:
             await super().send()
 
-        @function
+        @extension_tool
         async def forward(self) -> None:
             await super().send()
 
@@ -694,7 +694,7 @@ async def test_local_extension_send_is_model_callable():
     class LocalOutbox(Extension):
         default_name = "email"
 
-        @function
+        @extension_tool
         async def send(self, text: str) -> str:
             """Send a label to an in-memory display."""
             return f"Displayed {text}"

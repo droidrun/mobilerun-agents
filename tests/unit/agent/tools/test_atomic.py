@@ -3,7 +3,7 @@ from typing import Annotated, Literal
 
 import pytest
 from llama_index.core.tools import ToolSelection
-from mobilerun.core.extensions import Extension, function
+from mobilerun.core.extensions import Extension
 from mobilerun.core.extensions import tool as extension_tool
 from mobilerun.core.operator import Operator
 from mobilerun.core.operator.bindings import NATIVE_NAMES
@@ -313,12 +313,12 @@ async def test_compiled_alias_projects_once_and_resolves_to_its_canonical_parent
         return (quiet,)
 
     class Settings(Extension):
-        @function(to_atomic=choices)
+        @extension_tool(to_atomic=choices)
         async def set_mode(self, mode: str) -> None:
             """Set the mode."""
             called.append(mode)
 
-        @function
+        @extension_tool
         async def set_flag(self, enabled: bool) -> None:
             """Set the flag without declaring atomic options."""
 
@@ -430,7 +430,7 @@ async def test_llm_keeps_extension_alias_and_does_not_remap_extension_coordinate
     from mobilerun_agents.agent.action_selector.llm.base import LLMSelector
 
     class Settings(Extension):
-        @function
+        @extension_tool
         async def point(self, x: int, y: int) -> int:
             """Set an abstract point, unrelated to phone coordinates."""
             return x + y

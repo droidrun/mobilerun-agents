@@ -2,7 +2,8 @@
 
 import asyncio
 
-from mobilerun.core.extensions import Extension, function
+from mobilerun.core.extensions import Extension
+from mobilerun.core.extensions import tool as extension_tool
 from mobilerun.models.results import ExecutionResult
 from mobilerun_core import LocalDevices
 from pydantic import BaseModel
@@ -18,7 +19,7 @@ GOAL = "Read the inventory label with the bench tool and report it."
 class Bench(Extension):
     default_name = "bench"
 
-    @function
+    @extension_tool
     async def inventory_label(self) -> str:
         """Read the inventory label for this bench."""
         return LABEL

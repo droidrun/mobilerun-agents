@@ -1,6 +1,5 @@
 from copy import copy
 from importlib.metadata import EntryPoint
-from pathlib import Path
 
 import pytest
 from mobilerun.core.extensions import Extension
@@ -22,8 +21,8 @@ class Count(BaseModel):
 
 
 class InventoryOperator(Operator):
-    def __init__(self, *, extensions=()):
-        super().__init__(tools=extensions)
+    def __init__(self, *, tools=()):
+        super().__init__(tools=tools)
         self.checks = []
         self.calls = []
         self.result = ExecutionResult[Count](success=True, output=Count(items=3), device="demo")
@@ -71,9 +70,9 @@ async def test_external_operator_passes_extensions_and_checks_once_per_invocatio
     supplied = []
 
     class Plugin(InventoryOperator):
-        def __init__(self, *, extensions=()):
-            supplied.append(extensions)
-            super().__init__(extensions=extensions)
+        def __init__(self, *, tools=()):
+            supplied.append(tools)
+            super().__init__(tools=tools)
             instances.append(self)
 
     install_plugin(Plugin)
@@ -99,11 +98,10 @@ async def test_external_operator_passes_extensions_and_checks_once_per_invocatio
         assert plugin.calls[2][2:] == (ExpectationVerdict, None, 1.5)
 
 
-@pytest.mark.filterwarnings("error:extensions= is deprecated:DeprecationWarning")
 def test_external_agent_subclass_receives_extensions(install_plugin):
     class Plugin(MobilerunAgent):
-        def __init__(self, *, extensions):
-            super().__init__(tools=extensions)
+        def __init__(self, *, tools):
+            super().__init__(tools=tools)
 
     install_plugin(Plugin)
     mailbox = FakeMailbox()
@@ -115,7 +113,6 @@ def test_external_agent_subclass_receives_extensions(install_plugin):
     }
 
 
-@pytest.mark.filterwarnings("error:extensions= is deprecated:DeprecationWarning")
 def test_external_plugin_with_inherited_agent_constructor_does_not_warn(install_plugin):
     class Plugin(MobilerunAgent):
         pass
@@ -129,17 +126,9 @@ def test_external_plugin_with_inherited_agent_constructor_does_not_warn(install_
     }
 
 
-def test_external_legacy_extensions_warn_and_preserve_mailbox_tools(install_plugin):
-    install_plugin(InventoryOperator)
-    mailbox = FakeMailbox()
-
-    with pytest.warns(DeprecationWarning, match="pass the same items in tools=") as caught:
-        legacy = ExternalOperator("inventory", extensions=[mailbox])
-
-    (warning,) = caught
-    assert Path(warning.filename).resolve() == Path(__file__).resolve()
-    current = ExternalOperator("inventory", tools=[mailbox])
-    assert legacy._operator.selection == current._operator.selection == (mailbox,)
+def test_external_rejects_extensions():
+    with pytest.raises(TypeError, match="extensions"):
+        ExternalOperator("inventory", extensions=[])
 
 
 @pytest.mark.anyio
@@ -164,7 +153,7 @@ async def test_external_operator_rejects_bad_pairing_before_dispatch(install_plu
 @pytest.mark.anyio
 @pytest.mark.parametrize(
     "plugin, match",
-    [(Operator, "concrete Operator subclass"), (InvalidConstructor, "tools= or extensions=")],
+    [(Operator, "concrete Operator subclass"), (InvalidConstructor, "tools=")],
 )
 async def test_external_operator_uses_framework_entry_validation(install_plugin, plugin, match):
     install_plugin(plugin)
@@ -178,9 +167,9 @@ async def test_external_operator_forwards_original_selection(install_plugin):
     supplied = []
 
     class Plugin(InventoryOperator):
-        def __init__(self, *, extensions):
-            supplied.append(extensions)
-            super().__init__(extensions=extensions)
+        def __init__(self, *, tools):
+            supplied.append(tools)
+            super().__init__(tools=tools)
 
     install_plugin(Plugin)
     async with fake_device() as device:
@@ -203,8 +192,8 @@ async def test_external_cloud_plugin_distinguishes_omitted_and_empty_selection(i
     supplied = []
 
     class Plugin(CloudAgentOperator):
-        def __init__(self, *, extensions):
-            supplied.append(extensions)
+        def __init__(self, *, tools):
+            supplied.append(tools)
 
         async def do(self, device, instruction, **kwargs):
             return ExecutionResult(success=True, device="demo")
@@ -257,8 +246,8 @@ async def test_external_operator_snapshots_mixed_grants_before_dispatch(install_
     instances = []
 
     class Plugin(InventoryOperator):
-        def __init__(self, *, extensions):
-            super().__init__(extensions=extensions)
+        def __init__(self, *, tools):
+            super().__init__(tools=tools)
             instances.append(self)
 
     install_plugin(Plugin)

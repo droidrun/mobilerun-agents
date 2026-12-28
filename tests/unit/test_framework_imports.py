@@ -15,7 +15,6 @@ PUBLIC = {
     "mobilerun.cli.base.run": {"coro"},
     "mobilerun.cli.devices.base.device": {"device_command"},
     "mobilerun.config.settings": {"get_settings"},
-    "mobilerun.core.credentials": {"CredentialProvider"},
     "mobilerun.core.operator.bindings": {
         "RunFacts",
         "Device",
@@ -27,7 +26,6 @@ PUBLIC = {
         "InvalidOperation",
     },
     "mobilerun.core.operator.recording": {"check_recorder", "recording_session"},
-    "mobilerun.core.operator.helpers.selection": {"select_tools"},
     "mobilerun.core.extensions": {
         "Extension",
         "Tool",
@@ -38,7 +36,6 @@ PUBLIC = {
         "run_tool",
         "tool_dispatch_guard",
     },
-    "mobilerun.core.mailbox": {"CloudMailbox", "Mailbox"},
     "mobilerun.core.operator": {
         "CloudAgentOperator",
         "Operator",

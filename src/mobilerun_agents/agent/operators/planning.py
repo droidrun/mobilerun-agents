@@ -30,7 +30,6 @@ class PlanningOperator(RecordingOperator):
         memory_blocks: Mapping[str, BlockFactory] = NO_MEMORY_BLOCKS,
         record: bool | None = None,
         *,
-        extensions: Sequence[object] | None = None,
         native_names: Collection[str] | None = None,
         recorder: ActionRecording | None = None,
         full_evidence: bool = False,
@@ -41,9 +40,8 @@ class PlanningOperator(RecordingOperator):
 
         Name single phone actions, such as `phone.tap`, to limit the phone to these.
         Use `native_names=()` for an agent without phone actions.
-        The `extensions=` parameter is deprecated. Pass the same items in `tools=`.
         """
-        super().__init__(extensions=extensions, tools=tools, native_names=native_names)
+        super().__init__(tools=tools, native_names=native_names)
         self._planner = planner
         self._executor = executor
         self._memory_blocks = dict(memory_blocks)
