@@ -14,7 +14,6 @@ from typing import TypeVar, Unpack, cast
 from mobilerun.core.extensions import ToolCallInfo, tool_dispatch_guard
 from mobilerun.core.operator import Operator
 from mobilerun.core.operator.bindings import Device, DeviceDisconnectedError
-from mobilerun.core.operator.helpers.selection import select_tools
 from mobilerun.core.operator.recording import check_recorder
 from mobilerun.core.runs import (
     ActionRecording,
@@ -130,16 +129,17 @@ class MacroAgentOperator(MacroOperator):
         record: bool | None = None,
         *,
         tools: Sequence[object] | None = None,
-        extensions: Sequence[object] | None = None,
         recorder: ActionRecording | None = None,
         mask_screens: bool = False,
         mask_recordings: bool = False,
         **player_options: Unpack[PlayerOptions],
     ) -> None:
+        if "extensions" in player_options:
+            raise TypeError("MacroAgentOperator got an unexpected keyword argument 'extensions'")
         super().__init__(
             macro_file,
             start_from_step=start_from_step,
-            tools=select_tools(tools, extensions, stacklevel=3),
+            tools=tools,
             **player_options,
         )
         self._agent = agent
@@ -178,7 +178,11 @@ class MacroAgentOperator(MacroOperator):
         agent = self._agent
         effective_config = self._config or ConfigLoader.load()
         mask_screens = self._mask_screens or effective_config.agent.mask_screens
-        mask_recordings = self._mask_recordings or effective_config.recording.mask_recordings
+        mask_recordings = (
+            self._mask_recordings
+            or effective_config.recording.mask_recordings
+            or (isinstance(recorder, ScreenRecording) and recorder.mask)
+        )
         config = self._config if agent is None else None
         if agent is not None and agent.extensions:
             excluded = {name for tool in agent.tools() for name in (tool.name, tool.canonical_name)}
@@ -197,7 +201,7 @@ class MacroAgentOperator(MacroOperator):
             if agent is None:
                 # The replay catalog is not the handoff catalog; do not pass extensions.
                 agent = AgentOperator(record=recorder is not None)
-            if credentials or mask_screens or mask_recordings:
+            if credentials or agent.resources or mask_screens or mask_recordings:
                 if type(agent) not in (AgentOperator, PlanningOperator):
                     return ExecutionResult(
                         success=False,
@@ -205,7 +209,7 @@ class MacroAgentOperator(MacroOperator):
                         device=type(device).__name__,
                     )
                 agent = cast(AgentOperator | PlanningOperator, agent).with_masking(
-                    screen_extensions=credentials,
+                    screen_resources=credentials,
                     mask_screens=mask_screens,
                     mask_recordings=mask_recordings,
                 )
