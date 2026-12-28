@@ -6,6 +6,7 @@ import logging
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from contextlib import AsyncExitStack, asynccontextmanager, nullcontext
 from datetime import datetime, timezone
+from inspect import ismethod
 from itertools import pairwise
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -37,6 +38,7 @@ from mobilerun.macro.utils import compare_states
 from mobilerun.models.recording import RECORDING_SCHEMA_VERSION, RunStatus, RunStep
 from mobilerun.models.results import ExecutionResult
 from mobilerun.utils.prompts import PromptLoader
+from mobilerun_core.domains import Credential, interface_of, masking_secrets
 from pydantic import BaseModel, ValidationError
 
 from mobilerun_agents.agent.operators.recording import RecordingOperator
@@ -49,7 +51,19 @@ from .paths import macro_identity
 _PROMPTS = Path(__file__).resolve().parents[1] / "assets/prompts/agent_macro"
 _LOG = logging.getLogger("mobilerun-macro")
 _HANDOFF_REFUSED = "Device screen could not be verified safe for handoff"
+_BUILTIN_REQUIRED = "Masked or credential-aware handoff requires a built-in agent"
 T = TypeVar("T", bound=BaseModel)
+
+
+def _is_credential(resource: object) -> bool:
+    item = resource.__self__ if ismethod(resource) else resource
+    if masking_secrets(item):
+        return True
+    try:
+        return interface_of(item).cls is Credential
+    except TypeError:
+        # A proxy application grant has no domain interface of its own.
+        return False
 
 
 def _deny_handoff_commerce(_call: ToolCallInfo) -> None:
@@ -134,8 +148,6 @@ class MacroAgentOperator(MacroOperator):
         mask_recordings: bool = False,
         **player_options: Unpack[PlayerOptions],
     ) -> None:
-        if "extensions" in player_options:
-            raise TypeError("MacroAgentOperator got an unexpected keyword argument 'extensions'")
         super().__init__(
             macro_file,
             start_from_step=start_from_step,
@@ -157,12 +169,33 @@ class MacroAgentOperator(MacroOperator):
         remaining: int | None,
         recorder: ActionRecording | None,
         output: type[T] | None = None,
-    ) -> ExecutionResult[T]:
+    ) -> ExecutionResult[T] | None:
+        from mobilerun_agents.agent.operators import AgentOperator, PlanningOperator
+
         # A missing fingerprint can also indicate secure UI, so do not send
         # an unverified screen (or its screenshot) to a model.
         credentials = (
             recorder.resources if isinstance(recorder, ScreenRecording) else self.resources
         )
+        agent = self._agent
+        effective_config = self._config or ConfigLoader.load()
+        mask_screens = self._mask_screens or effective_config.agent.mask_screens
+        mask_recordings = (
+            self._mask_recordings
+            or effective_config.recording.mask_recordings
+            or (isinstance(recorder, ScreenRecording) and recorder.mask)
+        )
+        if isinstance(agent, RecordingOperator):
+            mask_screens = mask_screens or agent._mask_screens
+            mask_recordings = mask_recordings or agent._mask_recordings
+        if agent is not None and type(agent) not in (AgentOperator, PlanningOperator):
+            resources = (*self.resources, *agent.resources)
+            if isinstance(agent, RecordingOperator):
+                resources += agent._screen_resources
+            if isinstance(recorder, ScreenRecording):
+                resources += recorder.resources
+            if mask_screens or mask_recordings or any(map(_is_credential, resources)):
+                return None
         try:
             screen = await ScreenProvider(device, resources=credentials, mask=True).observe(
                 screenshot=False
@@ -175,14 +208,6 @@ class MacroAgentOperator(MacroOperator):
                 answer=_HANDOFF_REFUSED,
                 device=type(device).__name__,
             )
-        agent = self._agent
-        effective_config = self._config or ConfigLoader.load()
-        mask_screens = self._mask_screens or effective_config.agent.mask_screens
-        mask_recordings = (
-            self._mask_recordings
-            or effective_config.recording.mask_recordings
-            or (isinstance(recorder, ScreenRecording) and recorder.mask)
-        )
         config = self._config if agent is None else None
         if agent is not None and agent.extensions:
             excluded = {name for tool in agent.tools() for name in (tool.name, tool.canonical_name)}
@@ -196,18 +221,12 @@ class MacroAgentOperator(MacroOperator):
             recording_scope(by="agent"),
             tool_dispatch_guard(_deny_handoff_commerce),
         ):
-            from mobilerun_agents.agent.operators import AgentOperator, PlanningOperator
-
             if agent is None:
                 # The replay catalog is not the handoff catalog; do not pass extensions.
                 agent = AgentOperator(record=recorder is not None)
-            if credentials or agent.resources or mask_screens or mask_recordings:
-                if type(agent) not in (AgentOperator, PlanningOperator):
-                    return ExecutionResult(
-                        success=False,
-                        answer="Masked or credential-aware handoff requires a built-in agent",
-                        device=type(device).__name__,
-                    )
+            if type(agent) in (AgentOperator, PlanningOperator) and (
+                credentials or mask_screens or mask_recordings
+            ):
                 agent = cast(AgentOperator | PlanningOperator, agent).with_masking(
                     screen_resources=credentials,
                     mask_screens=mask_screens,
@@ -253,6 +272,9 @@ class MacroAgentOperator(MacroOperator):
             enabled = config.recording.enabled
         recording = enabled and recording_policy()[0]
         resources = (*self.resources, *(self._agent.resources if self._agent is not None else ()))
+        if isinstance(self._agent, RecordingOperator):
+            resources += self._agent._screen_resources
+            mask_recordings = mask_recordings or self._agent._mask_recordings
         check_recorder(device, self._recorder, resources)
         credential_dispatched = False
         recorder = self._recorder if recording else None
@@ -366,13 +388,16 @@ class MacroAgentOperator(MacroOperator):
                         {"step": step.i, "target": step.after.model_dump_json()},
                     )
                     with recorder.collect_steps() as repair_ids:
-                        repair: ExecutionResult[BaseModel] = await self._handoff(
+                        repair: ExecutionResult[BaseModel] | None = await self._handoff(
                             device,
                             prompt,
                             deadline,
                             None if max_steps is None else max_steps - used,
                             recorder,
                         )
+                    if repair is None:
+                        failure = _BUILTIN_REQUIRED
+                        return False
                     repair_rows = _handoff_rows(run_dir, repair_ids)
                     used += max(repair.steps or 0, len(repair_rows))
                     if not repair.success or (max_steps is not None and used > max_steps):
@@ -463,6 +488,8 @@ class MacroAgentOperator(MacroOperator):
                     extraction = await self._handoff(
                         device, prompt, deadline, remaining, recorder, output
                     )
+                if extraction is None:
+                    return result(False, _BUILTIN_REQUIRED)
                 extraction_rows: list[RunStep] = []
                 if extraction_ids and recorder is not None:
                     extraction_rows = _handoff_rows(recorder.run_dir, extraction_ids)

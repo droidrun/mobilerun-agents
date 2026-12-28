@@ -21,6 +21,7 @@ from mobilerun.macro.player import MacroPlayer
 from mobilerun.models.results import ExecutionResult
 from mobilerun_core.domains import DictCredentials
 from mobilerun_core.models.elements import PhoneState
+from mobilerun_core.testing import FakeMailbox
 from PIL import Image
 from pydantic import BaseModel
 
@@ -473,6 +474,35 @@ async def test_handoff_credential_visibility(write_macro, step, credential_tools
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("mask, visible", [(True, False), (False, True)])
+@pytest.mark.parametrize("screen_only", [True, False], ids=["screen-only", "agent-tools"])
+async def test_agent_masking_covers_macro_screens(write_macro, mask, visible, screen_only):
+    source = write_macro([tap(1, 50, _EXPECTED, _EXPECTED)])
+    login = await DictCredentials({"login": "handoff-secret"}).get("/login")
+    probe = ScreenProbe()
+    agent = MobilerunAgent(probe, tools=[] if screen_only else [login]).with_masking(
+        screen_resources=[login] if screen_only else [], mask_screens=mask, mask_recordings=mask
+    )
+    async with fake_device(driver=credential_driver()) as phone:
+        result = await operator(source, agent).do(phone, "read", output=Output)
+    assert result.success, result.answer
+    assert probe.views == [visible]
+    assert bool(leaked_files(result)) is visible
+
+
+@pytest.mark.anyio
+async def test_screen_only_credential_checked_before_replay(write_macro):
+    source = write_macro([tap(1, 50, _EXPECTED, _EXPECTED)])
+    login = await DictCredentials({"login": "handoff-secret"}).get("/login")
+    agent = MobilerunAgent().with_masking(screen_resources=[login])
+    driver = credential_driver()
+    async with fake_device(driver=driver) as phone, ScreenRecording(phone, mask=True) as recorder:
+        with pytest.raises(ValueError, match="credential"):
+            await operator(source, agent, recorder=recorder).do(phone, "read")
+    assert not taps(driver)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("mask, visible", [(True, False), (False, True)])
 async def test_repair_credential_visibility(write_macro, credential_tools, mask, visible):
     source = write_macro([tap(1, 50, fp("other.app"), _EXPECTED)])
     macro_tools, agent_tools = credential_tools
@@ -546,6 +576,7 @@ async def test_borrowed_masked_recorder_refuses_custom_handoff(write_macro):
     async with phone, ScreenRecording(phone, mask=True) as recorder:
         result = await operator(source, custom, recorder=recorder).do(phone, "read", output=Output)
     assert not result.success and not custom.calls
+    assert "requires a built-in agent" in result.answer
 
 
 @pytest.mark.anyio
@@ -558,6 +589,7 @@ async def test_recording_mask_alone_refuses_custom_handoff(write_macro):
             phone, "read", output=Output
         )
     assert not result.success and not custom.calls
+    assert "requires a built-in agent" in result.answer
 
 
 @pytest.mark.anyio
@@ -574,6 +606,7 @@ async def test_macro_python_config_refuses_custom_handoff(write_macro, setting):
     with ConfigLoader.override(config):
         result = await operator(source, custom).do(phone, "read", output=Output)
     assert not result.success and not custom.calls
+    assert "requires a built-in agent" in result.answer
 
 
 @pytest.mark.anyio
@@ -849,6 +882,22 @@ async def test_custom_handoff_refused_with_credential(write_macro, credential_to
     async with fake_device(driver=credential_driver()) as phone:
         result = await operator(source, repair, tools=macro_tools).do(phone, "read", output=Output)
     assert not result.success and not repair.calls
+    assert "requires a built-in agent" in result.answer
+
+
+@pytest.mark.anyio
+async def test_custom_handoff_accepts_noncredential_resources(write_macro):
+    class Extract(Operator):
+        async def _execute(self, device, instruction, **options):
+            return ExecutionResult(success=True, device="fake", output=Output(title="Inbox"))
+
+    source = write_macro([tap(1, 50)])
+    async with fake_device() as phone:
+        agent = Extract(tools=[phone.tap])
+        result = await operator(source, agent, tools=[FakeMailbox()]).do(
+            phone, "read", output=Output
+        )
+    assert result.success and result.output == Output(title="Inbox")
 
 
 @pytest.mark.anyio
