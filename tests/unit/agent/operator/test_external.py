@@ -65,7 +65,7 @@ def install_plugin(monkeypatch):
 
 
 @pytest.mark.anyio
-async def test_external_operator_passes_extensions_and_checks_once_per_invocation(install_plugin):
+async def test_external_operator_passes_tools_and_checks_once_per_invocation(install_plugin):
     instances = []
     supplied = []
 
@@ -98,7 +98,7 @@ async def test_external_operator_passes_extensions_and_checks_once_per_invocatio
         assert plugin.calls[2][2:] == (ExpectationVerdict, None, 1.5)
 
 
-def test_external_agent_subclass_receives_extensions(install_plugin):
+def test_external_agent_subclass_receives_tools(install_plugin):
     class Plugin(MobilerunAgent):
         def __init__(self, *, tools):
             super().__init__(tools=tools)
@@ -113,7 +113,7 @@ def test_external_agent_subclass_receives_extensions(install_plugin):
     }
 
 
-def test_external_plugin_with_inherited_agent_constructor_does_not_warn(install_plugin):
+def test_external_plugin_with_inherited_agent_constructor_keeps_tools(install_plugin):
     class Plugin(MobilerunAgent):
         pass
 
