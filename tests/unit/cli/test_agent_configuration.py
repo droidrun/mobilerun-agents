@@ -147,6 +147,83 @@ def test_unknown_yaml_provider_fails_during_config_load():
     assert "private" in result.output and "agent profiles add --help" in result.output
 
 
+def test_configure_unknown_profile_points_to_profile_list():
+    result = invoke("configure", "a", "--selector", "none")
+
+    assert result.exit_code == 2
+    assert result.output == (
+        "Error: Unknown profile 'none' for selector in setup 'a'; "
+        "see `mobilerun agent profiles list`.\n"
+    )
+
+
+def test_configure_conflicting_roles_explains_valid_combinations():
+    result = invoke("configure", "a", "--selector", "local", "--planner", "local")
+
+    assert result.exit_code == 2
+    assert result.output == "Error: Choose either a selector or both a planner and an executor.\n"
+
+
+def test_profile_add_invalid_base_url_names_option():
+    result = invoke(
+        "profiles",
+        "add",
+        "local",
+        "--provider",
+        "openai_like",
+        "--model",
+        "custom",
+        "--base-url",
+        "invalid-endpoint",
+    )
+
+    assert result.exit_code == 2
+    assert result.output == "Error: Set --base-url to a valid HTTP(S) endpoint.\n"
+
+
+def test_configure_invalid_yaml_names_field_without_value():
+    path = ConfigLoader.get_user_config_path()
+    path.parent.mkdir(parents=True)
+    path.write_text("agent: {max_steps: fixture-secret}\n", encoding="utf-8")
+
+    result = invoke("configure", "show")
+
+    assert result.exit_code == 1
+    assert result.output == "Error: Invalid value for agent.max_steps in agents.yaml.\n"
+
+
+def test_configure_invalid_yaml_profile_names_field_without_model_type():
+    path = ConfigLoader.get_user_config_path()
+    path.parent.mkdir(parents=True)
+    path.write_text(
+        "profiles: {local: {provider: ollama, model: local, vision: fixture-secret}}\n",
+        encoding="utf-8",
+    )
+
+    result = invoke("configure", "show")
+
+    assert result.exit_code == 1
+    assert result.output == "Error: Invalid value for profiles.*.vision in agents.yaml.\n"
+
+
+def test_profile_remove_invalid_yaml_reference_hides_value():
+    path = ConfigLoader.get_user_config_path()
+    path.parent.mkdir(parents=True)
+    path.write_text("setups: {a: {selector: fixture-secret}}\n", encoding="utf-8")
+
+    result = invoke("profiles", "remove", "fixture")
+
+    assert result.exit_code == 2
+    assert result.output == (
+        "Error: Set setups.*.selector in agents.yaml to a saved profile; "
+        "see `mobilerun agent profiles list`.\n"
+    )
+
+
+def test_empty_profile_list_points_to_add():
+    assert ok("profiles", "list") == "No profiles yet. Run `mobilerun agent profiles add --help`.\n"
+
+
 def test_removed_planner_turn_limit_has_one_actionable_error():
     path = ConfigLoader.get_user_config_path()
     path.parent.mkdir(parents=True)

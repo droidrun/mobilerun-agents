@@ -25,10 +25,16 @@ from mobilerun_agents.config.user_config import (
     Reasoning,
     Vision,
 )
-from mobilerun_agents.config.utils.validation.profile import profile_validation_message
 from mobilerun_agents.errors import UnknownModel
 
-from .configuration import PROVIDERS, VISION_MODES, load_config, pick, update_config
+from .configuration import (
+    PROVIDERS,
+    VISION_MODES,
+    load_config,
+    pick,
+    update_config,
+    validation_error,
+)
 
 REASONING_LEVELS = ["low", "medium", "high"]
 
@@ -148,10 +154,7 @@ def add(
             "Use --provider openai_like --base-url URL --model ID for a custom endpoint."
         ) from None
     except ValidationError as exc:
-        if message := profile_validation_message(exc):
-            raise click.ClickException(message) from None
-        field = "HTTP(S) base URL" if base_url is not None else "profile settings"
-        raise click.UsageError(f"Invalid {field}.") from None
+        raise validation_error(exc) from None
 
     def edit(config: MobileConfig) -> None:
         config.profiles[profile_name] = profile
@@ -163,7 +166,10 @@ def add(
 @profiles.command("list")
 def list_profiles() -> None:
     """List saved profiles."""
-    for name, profile in load_config().profiles.items():
+    saved = load_config().profiles
+    if not saved:
+        click.echo("No profiles yet. Run `mobilerun agent profiles add --help`.")
+    for name, profile in saved.items():
         match profile:
             case LLMProfile(provider=provider, model=model):
                 click.echo(f"{name}\t{provider}/{model}")

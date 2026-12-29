@@ -16,7 +16,7 @@ from mobilerun_agents.config.user_config import (
     SetupConfig,
 )
 
-from .configuration import load_config, pick, pick_choice, update_config
+from .configuration import load_config, pick, pick_choice, update_config, validation_error
 
 
 class _SetupGroup(menu.MenuGroup):
@@ -80,7 +80,7 @@ def _edit_setup(
             selector=selector, planner=planner, executor=executor, delegate=delegate
         )
     except ValidationError as exc:
-        raise click.UsageError(str(exc)) from None
+        raise validation_error(exc) from None
     _save_setup(name, setup)
 
 
