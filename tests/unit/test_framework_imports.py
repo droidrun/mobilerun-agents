@@ -96,6 +96,7 @@ PUBLIC = {
         "image_dimensions",
     },
     "mobilerun.utils.prompts": {"PromptLoader"},
+    "mobilerun.utils.screen.masking": {"masking_resources"},
 }
 
 TEMPORARY = {

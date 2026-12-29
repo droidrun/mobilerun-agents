@@ -2,6 +2,7 @@ import asyncio
 import json
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from mobilerun.core.extensions import (
@@ -19,9 +20,10 @@ from mobilerun.macro import MacroError, MacroOperator, build_macro, load_macro
 from mobilerun.macro.errors import MacroSecretError
 from mobilerun.macro.player import MacroPlayer
 from mobilerun.models.results import ExecutionResult
-from mobilerun_core.domains import DictCredentials
+from mobilerun_core.domains import DictCredentials, FileCredential
 from mobilerun_core.models.elements import PhoneState
 from mobilerun_core.testing import FakeMailbox
+from mobilerun_sdk.sdk import AsyncCredential
 from PIL import Image
 from pydantic import BaseModel
 
@@ -440,6 +442,61 @@ class ScreenProbe(ActionSelector):
         ui = (await ctx.store.get_state()).current.ui
         self.views.append("handoff-secret" in ui.model_dump_json())
         return Selection(thought="handoff-secret", calls=[next(self.calls)])
+
+
+@pytest.fixture(params=["cloud", "file"])
+def unheld_credential(request, tmp_path):
+    if request.param == "cloud":
+        return AsyncCredential(
+            None,
+            "app",
+            "login",
+            info=SimpleNamespace(
+                id="owner", credential_name="login", fields=[SimpleNamespace(field_type="password")]
+            ),
+        )
+    return FileCredential(tmp_path / "private.yaml", "app", "login", ["password"])
+
+
+@pytest.mark.anyio
+async def test_unheld_credential_allows_unmasked_handoff(write_macro, unheld_credential):
+    source = write_macro([tap(1, 50)])
+    probe = ScreenProbe()
+    replay = operator(source, MobilerunAgent(probe), tools=[unheld_credential])
+    async with fake_device(driver=credential_driver()) as phone:
+        result = await replay.do(phone, "read", output=Output)
+    assert result.success, result.answer
+    assert probe.views == [True]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("record", [False, True])
+@pytest.mark.parametrize(
+    "location, macro_options, agent_options",
+    [
+        ("macro", {"mask_screens": True}, {}),
+        ("agent", {"mask_recordings": True}, {}),
+        ("screen", {}, {"mask_screens": True}),
+        ("macro", {}, {"mask_recordings": True}),
+        ("agent", {"config": MobileConfig(agent={"mask_screens": True})}, {}),
+        ("screen", {"config": MobileConfig(recording={"mask_recordings": True})}, {}),
+    ],
+)
+async def test_masking_rejects_unheld_credential_before_replay(
+    write_macro, unheld_credential, record, location, macro_options, agent_options
+):
+    source = write_macro([tap(1, 50)])
+    resources = {"macro": [], "agent": [], "screen": []}
+    resources[location].append(unheld_credential)
+    agent = MobilerunAgent(tools=resources["agent"], **agent_options).with_masking(
+        screen_resources=resources["screen"]
+    )
+    replay = operator(source, agent, tools=resources["macro"], record=record, **macro_options)
+    driver = credential_driver()
+    async with fake_device(driver=driver) as phone:
+        with pytest.raises(ValueError, match="credential values held in memory"):
+            await replay.do(phone, "replay")
+    assert driver.calls == []
 
 
 @pytest.fixture(params=["macro", "agent"])

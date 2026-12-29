@@ -37,6 +37,7 @@ from mobilerun.macro.utils import compare_states
 from mobilerun.models.recording import RECORDING_SCHEMA_VERSION, RunStatus, RunStep
 from mobilerun.models.results import ExecutionResult
 from mobilerun.utils.prompts import PromptLoader
+from mobilerun.utils.screen.masking import masking_resources
 from pydantic import BaseModel, ValidationError
 
 from mobilerun_agents.agent.operators.recording import RecordingOperator
@@ -184,9 +185,7 @@ class MacroAgentOperator(MacroOperator):
             if mask_screens or mask_recordings or any(map(is_credential, resources)):
                 return None
         try:
-            screen = await ScreenProvider(device, resources=credentials, mask=True).observe(
-                screenshot=False
-            )
+            screen = await ScreenProvider(device, mask=True).observe(screenshot=False)
         except (DeviceDisconnectedError, OSError, NotImplementedError):
             screen = None
         if screen is None or screen.fingerprint is None or screen.has_password_fields:
@@ -252,6 +251,7 @@ class MacroAgentOperator(MacroOperator):
         device_name = type(device).__name__
         enabled = self._record
         config = self._config or ConfigLoader.load()
+        mask_screens = self._mask_screens or config.agent.mask_screens
         mask_recordings = self._mask_recordings or config.recording.mask_recordings
         if enabled is None:
             enabled = get_agent_settings().MOBILERUN_AGENT_RECORDING_ENABLED
@@ -261,7 +261,9 @@ class MacroAgentOperator(MacroOperator):
         resources = (*self.resources, *(self._agent.resources if self._agent is not None else ()))
         if isinstance(self._agent, RecordingOperator):
             resources += self._agent._screen_resources
+            mask_screens = mask_screens or self._agent._mask_screens
             mask_recordings = mask_recordings or self._agent._mask_recordings
+        masking_resources(resources, mask=mask_screens or mask_recordings)
         check_recorder(device, self._recorder, resources)
         credential_dispatched = False
         recorder = self._recorder if recording else None
@@ -322,7 +324,7 @@ class MacroAgentOperator(MacroOperator):
                             _owned_recording(recorder, deadline, lambda: (status, active_step))
                         )
                     run_dir = recorder.start_run()
-                is_credential = step.action.scope == "extension" and str(
+                credential_step = step.action.scope == "extension" and str(
                     step.action.arguments.get("name", "")
                 ).endswith((".type_secret", ".credential_type_field"))
                 remaining = None if max_steps is None else max_steps - used
@@ -342,7 +344,7 @@ class MacroAgentOperator(MacroOperator):
                 except MacroMismatch as mismatch:
                     dispatched = mismatch.phase != "before"
                     if dispatched:
-                        credential_dispatched |= is_credential
+                        credential_dispatched |= credential_step
                         used += 1
                         extension_dispatched |= step.action.scope == "extension"
                     reason = None
@@ -439,7 +441,7 @@ class MacroAgentOperator(MacroOperator):
                         rows[-1] = rows[-1].model_copy(update={"after": step.after})
                         splice.extend(MacroStep.from_run_step(row) for row in rows)
                 else:
-                    credential_dispatched |= is_credential
+                    credential_dispatched |= credential_step
                     used += 1
                     extension_dispatched |= step.action.scope == "extension"
                     splice.append(step)
