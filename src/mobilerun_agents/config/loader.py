@@ -15,7 +15,7 @@ from mobilerun.config.settings import get_settings
 
 from .migration import convert_legacy_config
 from .settings import get_agent_settings
-from .user_config import MobileConfig, RecordingConfig
+from .user_config import MobileConfig
 
 _log = logging.getLogger(__name__)
 _LEGACY_IMPORTED = "_legacy_imported"
@@ -70,7 +70,8 @@ class ConfigLoader:
                 config = MobileConfig()
         enabled = get_agent_settings().MOBILERUN_AGENT_RECORDING_ENABLED
         if enabled is not None and enabled != config.recording.enabled:
-            effective = config.model_copy(update={"recording": RecordingConfig(enabled=enabled)})
+            recording = config.recording.model_copy(update={"enabled": enabled})
+            effective = config.model_copy(update={"recording": recording})
             effective._recording_override = (config.recording.enabled, enabled)
             return effective
         return config
@@ -180,9 +181,10 @@ class ConfigLoader:
             config._recording_override is not None
             and config.recording.enabled == config._recording_override[1]
         ):
-            config = config.model_copy(
-                update={"recording": RecordingConfig(enabled=config._recording_override[0])}
+            recording = config.recording.model_copy(
+                update={"enabled": config._recording_override[0]}
             )
+            config = config.model_copy(update={"recording": recording})
         data = config.model_dump(mode="json", exclude_defaults=True)
         MobileConfig.model_validate(data)
         return data

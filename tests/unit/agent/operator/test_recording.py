@@ -139,6 +139,60 @@ async def test_full_evidence_has_independent_masking(
             assert pixels.getpixel((15, 25)) == pixels.getpixel((45, 25)) == expected
 
 
+@pytest.mark.anyio
+async def test_environment_enables_recording_with_configured_masking(monkeypatch, tmp_path):
+    from io import BytesIO
+
+    from PIL import Image
+
+    from mobilerun_agents import MobilerunAgent, Selection
+    from mobilerun_agents.agent.action_selector import ActionSelector
+    from mobilerun_agents.agent.models.selection import SelectedCall
+
+    path = ConfigLoader.get_user_config_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("recording: {enabled: false, mask_recordings: true}\n")
+    runs = tmp_path / "runs"
+    monkeypatch.setenv("MOBILERUN_RUNS_DIR", str(runs))
+    monkeypatch.setenv("MOBILERUN_AGENT_RECORDING_ENABLED", "true")
+    monkeypatch.setenv("MOBILERUN_RUN_SETTLE_SECONDS", "0")
+
+    image = BytesIO()
+    Image.new("RGB", (100, 200), "white").save(image, format="PNG")
+    driver = FakeDriver(screenshot_bytes=image.getvalue())
+    driver.ui_tree["a11y_tree"][0]["text"] = "fixture-secret"
+    credential = await DictCredentials({"login": "fixture-secret"}).get("/login")
+    calls = iter(
+        [
+            SelectedCall(tool_id="tap", tool_name="tap", tool_kwargs={"x": 50, "y": 50}),
+            SelectedCall(
+                tool_id="done",
+                tool_name="complete",
+                tool_kwargs={"success": True, "message": "done"},
+            ),
+        ]
+    )
+
+    class Selector(ActionSelector):
+        async def select(self, ctx, device, memory, registry):
+            return Selection(calls=[next(calls)])
+
+    agent = MobilerunAgent(Selector(), tools=[credential], full_evidence=True)
+    result = await agent.do(fake_device(driver=driver), "Record a tap")
+
+    assert result.success
+    screens = list(runs.glob("*/screens/1.*.json"))
+    assert len(screens) == 2
+    assert all(
+        b"fixture-secret" not in artifact.read_bytes()
+        for artifact in runs.rglob("*")
+        if artifact.is_file()
+    )
+    for screen in screens:
+        with Image.open(screen.with_suffix(".png")) as pixels:
+            assert pixels.convert("RGB").getpixel((15, 25)) == (0, 0, 0)
+
+
 @pytest.fixture
 def anyio_backend():
     return "asyncio"
@@ -274,7 +328,7 @@ async def test_recording_precedence(monkeypatch, tmp_path, explicit, env, yaml, 
 @pytest.mark.parametrize("stored", [True, False])
 def test_saving_or_updating_config_does_not_persist_env_override(monkeypatch, tmp_path, stored):
     path = tmp_path / "agents.yaml"
-    path.write_text(f"recording:\n  enabled: {str(stored).lower()}\n")
+    path.write_text(f"recording:\n  enabled: {str(stored).lower()}\n  mask_recordings: true\n")
     monkeypatch.setattr(ConfigLoader, "get_user_config_path", lambda: path)
     monkeypatch.setenv("MOBILERUN_AGENT_RECORDING_ENABLED", str(not stored).lower())
     config = ConfigLoader.load()
@@ -284,6 +338,7 @@ def test_saving_or_updating_config_does_not_persist_env_override(monkeypatch, tm
     monkeypatch.delenv("MOBILERUN_AGENT_RECORDING_ENABLED")
     reloaded = ConfigLoader.load()
     assert reloaded.recording.enabled is stored and reloaded.agent.max_steps == 9
+    assert reloaded.recording.mask_recordings is True
 
 
 @pytest.mark.anyio
