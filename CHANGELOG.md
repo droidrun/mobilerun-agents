@@ -1,8 +1,9 @@
 # Changelog
 
-## 0.3.0
+## 0.2.2
 
 - Stream live run events to a host callback with `on_event=` on `MobilerunAgent` and `PlanningOperator`.
+- Replaces 0.3.0, which has the same code and was withdrawn.
 
 ## 0.2.1
 
