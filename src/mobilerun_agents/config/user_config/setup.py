@@ -1,7 +1,6 @@
 from typing import Self
 
 from pydantic import model_validator
-from pydantic_core import PydanticCustomError
 
 from .section import Section
 
@@ -18,9 +17,7 @@ class SetupConfig(Section):
             return self
         if self.selector is None and self.planner and self.executor:
             return self
-        raise PydanticCustomError(
-            "setup_roles", "Choose either a selector or both a planner and an executor"
-        )
+        raise ValueError("Choose either a selector or both a planner and an executor")
 
     @property
     def action_profile(self) -> str:

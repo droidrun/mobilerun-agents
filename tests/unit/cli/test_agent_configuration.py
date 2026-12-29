@@ -164,7 +164,7 @@ def test_configure_conflicting_roles_explains_valid_combinations():
     assert result.output == "Error: Choose either a selector or both a planner and an executor.\n"
 
 
-def test_profile_add_invalid_base_url_names_option():
+def test_profile_add_invalid_base_url_names_field():
     result = invoke(
         "profiles",
         "add",
@@ -178,7 +178,10 @@ def test_profile_add_invalid_base_url_names_option():
     )
 
     assert result.exit_code == 2
-    assert result.output == "Error: Set --base-url to a valid HTTP(S) endpoint.\n"
+    assert (
+        result.output
+        == "Error: base_url: Input should be a valid URL, relative URL without a base.\n"
+    )
 
 
 def test_configure_invalid_yaml_names_field_without_value():
@@ -189,10 +192,12 @@ def test_configure_invalid_yaml_names_field_without_value():
     result = invoke("configure", "show")
 
     assert result.exit_code == 1
-    assert result.output == "Error: Invalid value for agent.max_steps in agents.yaml.\n"
+    assert result.output == (
+        "Error: agent.max_steps: Input should be a valid integer, unable to parse string as an integer.\n"
+    )
 
 
-def test_configure_invalid_yaml_profile_names_field_without_model_type():
+def test_configure_invalid_yaml_profile_reports_first_error():
     path = ConfigLoader.get_user_config_path()
     path.parent.mkdir(parents=True)
     path.write_text(
@@ -203,7 +208,9 @@ def test_configure_invalid_yaml_profile_names_field_without_model_type():
     result = invoke("configure", "show")
 
     assert result.exit_code == 1
-    assert result.output == "Error: Invalid value for profiles.*.vision in agents.yaml.\n"
+    assert result.output == (
+        "Error: profiles.local.provider: Provider does not support decision profile settings.\n"
+    )
 
 
 def test_profile_remove_invalid_yaml_reference_hides_value():
@@ -215,8 +222,7 @@ def test_profile_remove_invalid_yaml_reference_hides_value():
 
     assert result.exit_code == 2
     assert result.output == (
-        "Error: Set setups.*.selector in agents.yaml to a saved profile; "
-        "see `mobilerun agent profiles list`.\n"
+        "Error: Unknown profile in agents.yaml; see `mobilerun agent profiles list`.\n"
     )
 
 

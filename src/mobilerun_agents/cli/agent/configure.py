@@ -80,7 +80,7 @@ def _edit_setup(
             selector=selector, planner=planner, executor=executor, delegate=delegate
         )
     except ValidationError as exc:
-        raise validation_error(exc) from None
+        validation_error(exc)
     _save_setup(name, setup)
 
 
@@ -111,7 +111,7 @@ def _save_setup(
         elif clear_default:
             config.default_setup = None
 
-    update_config(edit)
+    update_config(edit, setup=True)
     click.echo(f"Setup saved: {name}")
     if make_default:
         click.echo(f"Default setup: {name}")

@@ -44,9 +44,7 @@ class BaseProfile(Section):
                 "profile_provider", "Unknown provider; see `mobilerun agent profiles add --help`."
             )
         if kind != cls._expected_kind:
-            raise PydanticCustomError(
-                "profile_kind", f"Provider does not support {cls._expected_kind} profile settings"
-            )
+            raise ValueError(f"Provider does not support {cls._expected_kind} profile settings")
         return provider
 
     @model_validator(mode="before")

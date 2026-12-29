@@ -27,14 +27,8 @@ from mobilerun_agents.config.user_config import (
 )
 from mobilerun_agents.errors import UnknownModel
 
-from .configuration import (
-    PROVIDERS,
-    VISION_MODES,
-    load_config,
-    pick,
-    update_config,
-    validation_error,
-)
+from . import configuration
+from .configuration import PROVIDERS, VISION_MODES, load_config, pick, update_config
 
 REASONING_LEVELS = ["low", "medium", "high"]
 
@@ -154,7 +148,7 @@ def add(
             "Use --provider openai_like --base-url URL --model ID for a custom endpoint."
         ) from None
     except ValidationError as exc:
-        raise validation_error(exc) from None
+        configuration.validation_error(exc)
 
     def edit(config: MobileConfig) -> None:
         config.profiles[profile_name] = profile
@@ -166,8 +160,7 @@ def add(
 @profiles.command("list")
 def list_profiles() -> None:
     """List saved profiles."""
-    saved = load_config().profiles
-    if not saved:
+    if not (saved := load_config().profiles):
         click.echo("No profiles yet. Run `mobilerun agent profiles add --help`.")
     for name, profile in saved.items():
         match profile:

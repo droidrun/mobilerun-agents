@@ -1,7 +1,6 @@
 from typing import Self
 
 from pydantic import Field, PrivateAttr, ValidationError, model_validator
-from pydantic_core import PydanticCustomError
 
 from ..utils.validation.errors import OldConfigKeys
 from ..utils.validation.profile import profile_validation_message
@@ -31,34 +30,18 @@ class MobileConfig(Section):
     @model_validator(mode="after")
     def _references(self) -> Self:
         if self.default_setup is not None and self.default_setup not in self.setups:
-            raise PydanticCustomError(
-                "default_setup_reference",
-                "Unknown setup {setup} for default_setup",
-                {"setup": repr(self.default_setup)},
-            )
+            raise ValueError(f"Unknown setup {self.default_setup!r} for default_setup")
         for name, setup in self.setups.items():
             for role in ("selector", "executor", "planner", "delegate"):
                 reference = getattr(setup, role)
                 if reference is None:
                     continue
                 if reference not in self.profiles:
-                    raise PydanticCustomError(
-                        "setup_profile_reference",
-                        "Unknown profile {profile} for {role} in setup {setup}",
-                        {"profile": repr(reference), "role": role, "setup": repr(name)},
-                    )
+                    raise ValueError(f"Unknown profile {reference!r} for {role} in setup {name!r}")
                 if role in {"planner", "delegate"} and self.profiles[reference].kind != "llm":
-                    raise PydanticCustomError(
-                        "setup_profile_kind",
-                        "Setup {setup}: {role} must be an LLM profile",
-                        {"role": role, "setup": repr(name)},
-                    )
+                    raise ValueError(f"Setup {name!r}: {role} must be an LLM profile")
             if setup.delegate and self.profiles[setup.action_profile].kind != "decision":
-                raise PydanticCustomError(
-                    "setup_delegate_kind",
-                    "Setup {setup}: a delegate requires a decision model profile",
-                    {"setup": repr(name)},
-                )
+                raise ValueError(f"Setup {name!r}: a delegate requires a decision model profile")
         return self
 
     @classmethod

@@ -4,7 +4,7 @@
 
 **What belongs here / what doesn't:** Click commands and terminal prompts belong here. Credential storage, model construction and workflow execution do not.
 
-**Contents:** `__init__.py` exports the command group. `group.py` registers commands. `providers.py`, `profiles.py` and `configure.py` manage configuration. `configuration.py` shares prompts, persistence and validation messages. `setup_usage_error.py` reports validation failures with exit code 2. `adapter.py` supplies the default operator and its options to the Framework’s `mobilerun agent run`.
+**Contents:** `__init__.py` exports the command group. `group.py` registers commands; `providers.py`, `profiles.py` and `configure.py` manage configuration; `configuration.py` provides shared prompt and persistence helpers; `adapter.py` supplies the default operator and its options to the Framework’s `mobilerun agent run`.
 
 **Examples:**
 
