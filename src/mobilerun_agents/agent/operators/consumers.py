@@ -371,6 +371,7 @@ async def _consume(
             answer = display_message(status)
             public_output = None
             success = status.success
+            reason = status.reason
             if output is not None and success:
                 try:
                     public_output = output.model_validate_json(
@@ -378,6 +379,7 @@ async def _consume(
                     )
                 except ValidationError:
                     success = False
+                    reason = "output_validation"
                     answer = "Requested output did not match the schema"
                     _log.warning(answer)
             result: ExecutionResult[T] = ExecutionResult(
@@ -390,7 +392,7 @@ async def _consume(
             )
             console.finish("completed" if success else "failed", finished, folder)
             trace.finish(success, steps)
-            await analytics.finish(success, steps)
+            await analytics.finish(success, steps, reason)
             return result
         except BaseException as error:
             if not handler.is_done():
@@ -420,7 +422,7 @@ async def _consume(
                 aborted=True,
             )
             if not cancelled:
-                await analytics.finish(False, steps)
+                await analytics.finish(False, steps, "error", type(error).__name__)
             if type(error) is WorkflowTimeoutError:
                 raise TimeoutError("Workflow timed out") from error
             raise

@@ -11,8 +11,8 @@
 - `tracing.py` — scopes OpenInference tracing to one run.
 - [`traces/`](traces/README.md) — pipeline construction, sampling and span privacy.
 
-**Examples:** `analytics = RunAnalytics(run_id, goal=goal, planner_llm=planner_llm, selector_llm=selector_llm, tools=tools, max_steps=max_steps, timeout=timeout, planner_vision=planner_vision, selector_vision=selector_vision, planning=planning, config=config)`; `analytics.on_observe(package, activity, step)` tracks package and activity changes when enabled. End the run with `await analytics.finish(success, steps)`.
+**Examples:** `analytics = RunAnalytics(run_id, goal=goal, planner_llm=planner_llm, selector_llm=selector_llm, tools=tools, max_steps=max_steps, timeout=timeout, planner_vision=planner_vision, selector_vision=selector_vision, planning=planning, config=config)`; `analytics.on_observe(package, activity, step)` tracks package and activity changes when enabled. End the run with `await analytics.finish(success, steps, reason)`.
 
-**Events:** `run_started` sends the raw goal text, model and vision roles, offered tool names, step limit, timeout, planning mode, tracing state and custom-prompt indicators. `app_visited` sends package, activity and step; `run_finished` sends success, step and unique-visit counts, but not the completion reason. Each includes the run ID.
+**Events:** `run_started` sends the raw goal text, model and vision roles, offered tool names, step limit, timeout, planning mode, tracing state and custom-prompt indicators. `app_visited` sends package, activity and step; `run_finished` sends success, step and unique-visit counts, the terminal reason and an exception class name or null. Unrecognized reasons become `unknown` to avoid sending arbitrary text. The reason `output_validation` means a successful terminal outcome failed public output schema validation; `error` means an exception ended the run. Exception messages are never sent. Each event includes the run ID.
 
 **Depends on / used by:** Delegates to `mobilerun.telemetry`. Set `DO_NOT_TRACK=1` to opt out, including sending the goal text.
