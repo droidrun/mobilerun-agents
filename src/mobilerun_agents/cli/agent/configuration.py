@@ -11,6 +11,8 @@ from mobilerun_agents.config.loader import ConfigLoader
 from mobilerun_agents.config.user_config import PROVIDER_KINDS, MobileConfig
 from mobilerun_agents.config.utils.validation.profile import profile_validation_message
 
+from .setup_usage_error import SetupUsageError
+
 PROVIDERS = sorted(PROVIDER_KINDS)
 VISION_MODES = ["off", "on", "only"]
 
@@ -76,10 +78,7 @@ def validation_error(
         else:
             field = f" for {field_path}" if field_path else ""
             message = f"Invalid value{field}{filename}."
-    result = click.ClickException(message)
-    if usage:
-        result.exit_code = 2
-    return result
+    return SetupUsageError(message) if usage else click.ClickException(message)
 
 
 def pick(title: str, labels: list[str], details: dict[str, str] | None = None) -> str:
