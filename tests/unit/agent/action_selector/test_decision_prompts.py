@@ -5,7 +5,6 @@ from pathlib import Path
 import pytest
 from jinja2 import StrictUndefined, UndefinedError
 from jinja2.sandbox import ImmutableSandboxedEnvironment
-from mobilerun_core import Action
 
 from mobilerun_agents.agent.action_selector import DecisionSelector
 from mobilerun_agents.agent.action_selector.decision_model.base import (
@@ -15,6 +14,7 @@ from mobilerun_agents.agent.action_selector.decision_model.base import (
 from mobilerun_agents.agent.action_selector.decision_model.typesafe import TypeSafeDecisionModel
 from mobilerun_agents.agent.memory.blocks.last_subgoal import LastSubgoalBlock
 from mobilerun_agents.agent.workflows.core.state import (
+    Action,
     JevAbstention,
     PlanningState,
     SubgoalResult,

@@ -1,26 +1,26 @@
-import asyncio
 from contextlib import asynccontextmanager
 from importlib import import_module
-from types import SimpleNamespace
+from io import BytesIO
 from unittest.mock import AsyncMock, Mock
 
 import pytest
 from click.testing import CliRunner
+from llama_index.core.base.llms.types import ChatMessage, ChatResponse, ToolCallBlock
 from llama_index.core.llms import MockLLM
-from mobilerun.core.extensions import Extension, function
+from mobilerun.cli.app import cli
+from mobilerun.cli.base import menu
+from mobilerun.core.extensions import Extension, tool
+from mobilerun.core.operator.bindings import NATIVE_NAMES
 from mobilerun.core.runs import observation_fingerprint
-from mobilerun.models.results import ExecutionResult
-from mobilerun_core import AsyncAdbAndroidDevice, HitlDenied
+from PIL import Image
 
-from mobilerun_agents import AgentOperator
-from mobilerun_agents.agent.action_selector import ActionSelector, loader
+from mobilerun_agents.agent.action_selector import loader
 from mobilerun_agents.agent.action_selector.llm.llama_index import LlamaIndexLLMSelector
-from mobilerun_agents.cli.macro_agent.group import macro_agent
-from mobilerun_agents.cli.macro_agent.replay import replay_handoff
 from mobilerun_agents.config.loader import ConfigLoader
 from mobilerun_agents.config.user_config import MobileConfig as AgentConfig
 from mobilerun_agents.config.user_config import ToolsConfig
 from mobilerun_agents.macro_agent import MacroAgentOperator
+from mobilerun_agents.macro_agent.handoff import replay_handoff
 from tests.unit.device_fixtures import FakeDriver, fake_device
 
 base_replay_module = import_module("mobilerun.macro.cli.replay")
@@ -43,22 +43,47 @@ def wait(seconds, *, schema_version=3):
     }
 
 
+def test_replay_prompts_for_missing_macro(monkeypatch):
+    prompt = Mock(return_value="")
+    monkeypatch.setattr(menu, "is_interactive", lambda: True)
+    monkeypatch.setattr(menu, "text_prompt", prompt)
+    result = CliRunner().invoke(cli, ["macro", "replay", "--on-mismatch", "agent"])
+    assert result.exit_code == 0, result.output
+    prompt.assert_called_once_with("Path")
+    assert "Cancelled." in result.output
+
+
 @pytest.mark.parametrize("folder", [True, False])
-def test_replay_dispatches_path_target_and_model(write_macro, monkeypatch, folder):
-    module = import_module("mobilerun_agents.cli.macro_agent.replay")
+def test_replay_dispatches_path_target_and_model_and_masks(write_macro, monkeypatch, folder):
+    module = import_module("mobilerun_agents.macro_agent.handoff")
     run = Mock()
     monkeypatch.setattr(module, "run_replay", run)
     pinned = write_macro([wait(0)])
     path = pinned.parent if folder else pinned
     result = CliRunner().invoke(
-        macro_agent,
-        ["replay", str(path), "emulator-5554", "--provider", "openai", "--model", "mock"],
+        cli,
+        [
+            "macro",
+            "replay",
+            "--on-mismatch",
+            "agent",
+            str(path),
+            "emulator-5554",
+            "--provider",
+            "openai",
+            "--model",
+            "mock",
+            "--mask",
+            "--mask-recording",
+        ],
     )
     assert result.exit_code == 0, result.exception
     assert run.call_args.args == (MacroAgentOperator,)
     options = run.call_args.kwargs
     assert options["path"] == str(pinned)
     assert options["target"] == "emulator-5554"
+    assert options["mask_screens"] is True
+    assert options["mask_recordings"] is True
     config = options["config"]
     profile = config.profiles["recovery"]
     assert (profile.provider, profile.model) == ("openai", "mock")
@@ -67,139 +92,126 @@ def test_replay_dispatches_path_target_and_model(write_macro, monkeypatch, folde
 def test_missing_model_rejected_before_replay(write_macro):
     path = write_macro([wait(0)])
     result = CliRunner().invoke(
-        macro_agent, ["replay", str(path), "--dry-run", "--provider", "openai"]
+        cli,
+        [
+            "macro",
+            "replay",
+            "--on-mismatch",
+            "agent",
+            str(path),
+            "--dry-run",
+            "--provider",
+            "openai",
+        ],
     )
     assert result.exit_code == 2 and "both --provider and --model" in result.output
 
 
-def test_dry_run_does_not_pass_a_gate(write_macro, monkeypatch):
-    module = import_module("mobilerun_agents.cli.macro_agent.replay")
-    run = Mock(wraps=module.run_replay)
-    monkeypatch.setattr(module, "run_replay", run)
-    result = CliRunner().invoke(macro_agent, ["replay", str(write_macro([wait(0)])), "--dry-run"])
-    assert result.exit_code == 0, result.exception
-    run.assert_called_once()
-    assert "hitl_gate" not in run.call_args.kwargs
-    assert "indexed_tap_approval" not in run.call_args.kwargs
-
-
-@pytest.mark.parametrize("yes", [False, True])
-@pytest.mark.parametrize(
-    ("vision", "exclude", "allowed"),
-    [("on", [], True), ("on", ["tap_element"], False), ("only", [], False), (None, [], False)],
-)
-def test_mismatch_repair_only_approves_offered_indexed_taps_during_handoff(
-    write_macro, monkeypatch, yes, vision, exclude, allowed
-):
-    repair_selector = (
-        Mock(spec=ActionSelector)
-        if vision is None
-        else LlamaIndexLLMSelector(MockLLM(), vision=vision)
-    )
-    monkeypatch.setattr(
-        loader, "build_setup", AsyncMock(return_value=loader.SetupSpec(selector=repair_selector))
-    )
-    module = import_module("mobilerun_agents.cli.macro_agent.replay")
-    monkeypatch.setattr(
-        module, "load_config", lambda: AgentConfig(tools=ToolsConfig(exclude=exclude))
-    )
+@pytest.fixture
+def repair_macro(write_macro, monkeypatch):
+    class ReplayExtension(Extension):
+        @tool
+        async def change(self) -> None:
+            """Change the fake device."""
+            pytest.fail("The repair called a replay extension")
 
     class TreeDriver(FakeDriver):
-        # Model an already connected ADB driver; no connection is opened.
-        _connected = True
-
         async def tap(self, x, y):
             await super().tap(x, y)
             self.ui_tree["phone_state"]["packageName"] = "example.ready"
 
-        async def pull_file(self, path):
-            pytest.fail("The repair must not access files on the fake device")
+    async def repair(*calls, vision="on", exclude=()):
+        offered = []
 
-    driver = TreeDriver(device_id="replay")
-    driver.supported.add("pull_file")
-    other_driver = TreeDriver(device_id="other")
-    events = []
-
-    async def indexed_tap(device):
-        target = (await device.observe()).elements[0]
-        return await device.tap_element(target)
-
-    @asynccontextmanager
-    async def open_fake(*, base_url, hitl_gate):
-        async with AsyncAdbAndroidDevice.from_driver(
-            driver, platform_hint="android", hitl_gate=hitl_gate
-        ) as selected:
-            async with fake_device(driver=other_driver, hitl_gate=hitl_gate) as other:
-                with pytest.raises(HitlDenied, match="tap_element"):
-                    await indexed_tap(selected)
-                events.append("before")
-
-                async def do(agent, device, prompt, **kwargs):
-                    assert device is selected
-                    with pytest.raises(HitlDenied, match="tap_element"):
-                        await indexed_tap(other)
-                    with pytest.raises(HitlDenied, match="uninstall_app"):
-                        await device.uninstall_app("example.app")
-                    with pytest.raises(HitlDenied, match="delete_file"):
-                        await device.delete_file("/sdcard/Download/example.txt")
-                    if allowed:
-                        assert await indexed_tap(device) == (20, 30)
-                    else:
-                        with pytest.raises(HitlDenied, match="tap_element"):
-                            await indexed_tap(device)
-                        await device.tap(5, 5)
-                    events.append("repair")
-                    return ExecutionResult(success=True, device="replay", steps=1)
-
-                monkeypatch.setattr(AgentOperator, "do", do)
-                yield SimpleNamespace(
-                    connect=AsyncMock(return_value=selected),
-                    local=SimpleNamespace(ensure_portal_ready=AsyncMock()),
+        async def respond(messages, *, tools, **kwargs):
+            offered.append({tool.metadata.get_name() for tool in tools})
+            name, arguments = next(script)
+            return ChatResponse(
+                message=ChatMessage(
+                    role="assistant",
+                    blocks=[ToolCallBlock(tool_name=name, tool_kwargs=arguments)],
                 )
-                with pytest.raises(HitlDenied, match="tap_element"):
-                    await indexed_tap(selected)
-                events.append("after")
+            )
 
-    monkeypatch.setattr(base_replay_module, "open_client", open_fake)
+        script = iter((*calls, ("complete", {"success": True, "message": "done"})))
+        selector = LlamaIndexLLMSelector(MockLLM(), vision=vision, supports_native=True)
+        monkeypatch.setattr(selector, "_achat", respond)
+        setup = AsyncMock(return_value=loader.SetupSpec(selector=selector))
+        monkeypatch.setattr(loader, "build_setup", setup)
 
-    async def ready_fingerprint():
         ready_driver = TreeDriver()
         ready_driver.ui_tree["phone_state"]["packageName"] = "example.ready"
         async with fake_device(driver=ready_driver) as ready:
-            return observation_fingerprint(await ready.observe()).model_dump(mode="json")
+            after = observation_fingerprint(await ready.observe()).model_dump(mode="json")
+        path = write_macro(
+            [
+                {
+                    "schema_version": 3,
+                    "i": 1,
+                    "action": "tap",
+                    "args": {"x": 5, "y": 5},
+                    "before": {"app": "example.mismatch", "activity": None, "elements": []},
+                    "after": after,
+                }
+            ]
+        )
+        screenshot = BytesIO()
+        Image.new("RGB", (100, 200)).save(screenshot, format="PNG")
+        driver = TreeDriver(screenshot_bytes=screenshot.getvalue())
+        async with fake_device(driver=driver) as device:
+            result = await MacroAgentOperator(
+                config=AgentConfig(tools=ToolsConfig(exclude=list(exclude))),
+                tools=[ReplayExtension(name="repair_fixture")],
+                record=True,
+                delay_between_actions=0,
+                state_timeout=0,
+            ).do(device, str(path))
 
-    after = asyncio.run(ready_fingerprint())
-    path = write_macro(
-        [
-            {
-                "schema_version": 3,
-                "i": 1,
-                "action": "tap",
-                "args": {"x": 5, "y": 5},
-                "before": {"app": "example.mismatch", "activity": None, "elements": []},
-                "after": after,
-            },
+        actions = [
+            (name, args, kwargs)
+            for name, args, kwargs in driver.calls
+            if name not in {"get_ui_tree", "screenshot"}
         ]
-    )
-    result = CliRunner().invoke(
-        macro_agent,
-        [
-            "replay",
-            str(path),
-            "replay",
-            "--delay",
-            "0",
-            "--state-timeout",
-            "0",
-            *(["--yes"] if yes else []),
-        ],
-    )
-    assert result.exit_code == 0, (result.output, result.exception)
-    assert events == ["before", "repair", "after"]
-    assert [call for call in driver.calls if call[0] == "tap"] == [
-        ("tap", (20, 30) if allowed else (5, 5), {})
-    ]
-    assert all(call[0] == "get_ui_tree" for call in other_driver.calls)
+        return result, offered, actions
+
+    return repair
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("name", "arguments"),
+    [
+        ("uninstall_app", {"app_id": "example.app"}),
+        ("delete_file", {"path": "/sdcard/Download/fixture.txt"}),
+        ("repair_fixture__change", {}),
+    ],
+)
+async def test_mismatch_repair_refuses_tools_outside_native_catalog(repair_macro, name, arguments):
+    result, offered, actions = await repair_macro((name, arguments))
+
+    assert len(offered) == 2  # Rejected model call, then completion.
+    for catalog in offered:
+        assert {"tap", "complete"} <= catalog <= {*NATIVE_NAMES, "complete"}
+        assert name not in catalog
+    assert actions == []
+    assert not result.success and "repair was not recorded" in result.answer
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("vision", "exclude", "indexed"),
+    [("on", (), True), ("on", ("tap_element",), False), ("only", (), False)],
+    ids=["indexed", "excluded", "vision-only"],
+)
+async def test_mismatch_repair_dispatches_taps_from_its_catalog(
+    repair_macro, vision, exclude, indexed
+):
+    tap = ("tap_element", {"index": 1}) if indexed else ("tap", {"x": 5, "y": 5})
+    result, offered, actions = await repair_macro(tap, vision=vision, exclude=exclude)
+
+    assert all(("tap_element" in catalog) is indexed for catalog in offered)
+    assert result.success, result.answer
+    assert actions == [("tap", (20, 30) if indexed else (5, 5), {})]
 
 
 @pytest.mark.parametrize("target", ["name", "folder", "file"])
@@ -208,7 +220,9 @@ def test_dry_run_resolves_latest_numeric_or_pinned_version(write_macro, target):
     for version in (9, 10):
         write_macro([wait(version)], version)
     value = {"name": "inbox", "folder": str(pinned.parent), "file": str(pinned)}[target]
-    result = CliRunner().invoke(macro_agent, ["replay", value, "--dry-run"])
+    result = CliRunner().invoke(
+        cli, ["macro", "replay", "--on-mismatch", "agent", value, "--dry-run"]
+    )
     assert result.exit_code == 0, result.exception
     assert result.output == f"1: wait seconds={0 if target == 'file' else 10}\n"
 
@@ -221,7 +235,7 @@ def test_invalid_agent_config_only_blocks_live_replay(write_macro, no_replay_cli
     macro = write_macro([wait(0)])
 
     args = [str(macro), "--dry-run"] if dry_run else [str(macro), "emulator-5554"]
-    result = CliRunner().invoke(macro_agent, ["replay", *args])
+    result = CliRunner().invoke(cli, ["macro", "replay", "--on-mismatch", "agent", *args])
 
     if dry_run:
         assert result.exit_code == 0, result.exception
@@ -252,7 +266,12 @@ def test_direct_agent_replay_preflights_commerce_before_opening(
         raise RuntimeError("not authorized")
 
     monkeypatch.setattr(module, "confirm_paid_action", reject)
-    result = CliRunner().invoke(macro_agent, ["replay", str(path), "emulator-5554"])
+    result = CliRunner().invoke(
+        cli,
+        ["macro", "replay", "--on-mismatch", "agent", str(path), "emulator-5554"],
+        standalone_mode=False,
+    )
+    assert isinstance(result.exception, RuntimeError)
     assert str(result.exception) == "not authorized"
     assert confirmations == [("Send 1 SMS", False, module.SMS_BILLING)]
 
@@ -262,25 +281,21 @@ def sms_replay(write_macro, monkeypatch):
     messages, opened = [], []
 
     class Outbox(Extension):
-        @function
+        @tool
         async def send(self, to: str, text: str) -> None:
             """Record an offline message."""
             messages.append((to, text))
 
     @asynccontextmanager
-    async def open_fake(*, base_url, hitl_gate):
-        async with fake_device(hitl_gate=hitl_gate) as device:
+    async def open_fake(*, base_url):
+        yield None
 
-            async def connect(identifier, **options):
-                opened.append(identifier)
-                assert not await hitl_gate("device.delete_file", {"device_id": identifier})
-                return device
+    async def connect_device(run, identifier, kind, settings, backend):
+        opened.append(identifier)
+        return fake_device()
 
-            yield SimpleNamespace(
-                connect=connect,
-                local=SimpleNamespace(ensure_portal_ready=AsyncMock()),
-            )
-
+    monkeypatch.setattr(base_replay_module.LocalSetup, "ensure_portal_ready", AsyncMock())
+    monkeypatch.setattr(base_replay_module, "connect_device", connect_device)
     monkeypatch.setattr(base_replay_module, "open_client", open_fake)
     path = write_macro(
         [
@@ -300,7 +315,7 @@ def sms_replay(write_macro, monkeypatch):
 
 def test_agent_cli_yes_allows_replaying_sms(sms_replay, monkeypatch):
     path, messages, opened, service = sms_replay
-    module = import_module("mobilerun_agents.cli.macro_agent.replay")
+    module = import_module("mobilerun_agents.macro_agent.handoff")
     base_replay = module.run_replay
 
     def with_sms(operator_type, **options):
@@ -308,7 +323,9 @@ def test_agent_cli_yes_allows_replaying_sms(sms_replay, monkeypatch):
         base_replay(operator_type, **options)
 
     monkeypatch.setattr(module, "run_replay", with_sms)
-    result = CliRunner().invoke(macro_agent, ["replay", str(path), "emulator-5554", "--yes"])
+    result = CliRunner().invoke(
+        cli, ["macro", "replay", "--on-mismatch", "agent", str(path), "emulator-5554", "--yes"]
+    )
 
     assert result.exit_code == 0, result.output
     assert opened == ["emulator-5554"]
@@ -344,6 +361,8 @@ def test_python_handoff_forwards_explicit_sms_consent(sms_replay, monkeypatch):
 
 def test_schema_one_requires_rerecording_before_open(write_macro, no_replay_client):
     path = write_macro([wait(0, schema_version=1)])
-    result = CliRunner().invoke(macro_agent, ["replay", str(path), "--dry-run"])
+    result = CliRunner().invoke(
+        cli, ["macro", "replay", "--on-mismatch", "agent", str(path), "--dry-run"]
+    )
     assert result.exit_code != 0
     assert "record it again with this version" in f"{result.output}{result.exception}"

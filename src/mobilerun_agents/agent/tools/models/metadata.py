@@ -18,6 +18,12 @@ class ActionMetadata(IndexedToolMetadata):
     canonical_name: str = ""
     input_schema: dict[str, Any] = field(default_factory=dict, repr=False)
 
+    @property
+    def is_classic_extension(self) -> bool:
+        return (
+            isinstance(self.source, str) and self.canonical_name != f"extensions.{self.get_name()}"
+        )
+
     def get_parameters_dict(self) -> dict[str, Any]:
         return deepcopy(self.input_schema)
 

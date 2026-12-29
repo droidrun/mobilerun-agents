@@ -16,10 +16,13 @@ from mobilerun_agents.config.user_config import (
     SetupConfig,
 )
 
-from .configuration import load_config, pick, pick_choice, update_config
+from .configuration import load_config, pick, pick_choice, update_config, validation_error
 
 
-class _SetupGroup(click.Group):
+class _SetupGroup(menu.MenuGroup):
+    # Bare configure opens its own setup wizard instead of a subcommand picker.
+    parse_args = click.Group.parse_args
+
     def get_command(self, ctx: click.Context, cmd_name: str) -> click.Command | None:
         return super().get_command(ctx, cmd_name) or (
             None if cmd_name.startswith("-") else _edit_setup
@@ -77,7 +80,7 @@ def _edit_setup(
             selector=selector, planner=planner, executor=executor, delegate=delegate
         )
     except ValidationError as exc:
-        raise click.UsageError(str(exc)) from None
+        validation_error(exc)
     _save_setup(name, setup)
 
 
@@ -108,7 +111,7 @@ def _save_setup(
         elif clear_default:
             config.default_setup = None
 
-    update_config(edit)
+    update_config(edit, setup=True)
     click.echo(f"Setup saved: {name}")
     if make_default:
         click.echo(f"Default setup: {name}")

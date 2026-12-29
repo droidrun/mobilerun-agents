@@ -1,4 +1,5 @@
 import asyncio
+import json
 import logging
 from contextlib import AsyncExitStack
 from dataclasses import asdict
@@ -8,10 +9,12 @@ from pathlib import Path
 import pytest
 from llama_index.core.base.llms.types import ChatMessage, ChatResponse, ImageBlock
 from llama_index.core.memory import Memory
-from mobilerun.core.extensions import Extension, function
+from mobilerun.core.extensions import Extension
+from mobilerun.core.extensions import tool as extension_tool
+from mobilerun.core.operator.bindings import NATIVE_NAMES
 from mobilerun.core.runs import ActionRecording, recording_scope
 from mobilerun.core.screen import ScreenProvider
-from mobilerun_core import AsyncDevice, NoFocusedInput
+from mobilerun_core import Device, NoFocusedInput
 from PIL import Image
 from pydantic import BaseModel, field_validator
 
@@ -27,7 +30,7 @@ class Output(BaseModel):
 class Bench(Extension):
     default_name = "bench"
 
-    @function
+    @extension_tool
     async def ping(self, text: str) -> str:
         """Report the bench status."""
         return text
@@ -98,8 +101,8 @@ async def run(
     **settings,
 ):
     from mobilerun_agents.agent.memory.memory import RunMemory
+    from mobilerun_agents.agent.operators.consumers import prepare_tools
     from mobilerun_agents.agent.tools.declarations.decorator import tool
-    from mobilerun_agents.agent.tools.registry import ToolRegistry
     from mobilerun_agents.agent.workflows.agent import AgentWorkflow
     from mobilerun_agents.agent.workflows.core.snapshot import StepScreen
     from mobilerun_agents.agent.workflows.resources import RunSession, run_resources
@@ -120,13 +123,13 @@ async def run(
         return text
 
     @tool
-    async def write_sensitive(text: str, phone: AsyncDevice) -> str:
+    async def write_sensitive(text: str, phone: Device) -> str:
         """Write a sensitive value."""
         await phone.type(text)
         return text
 
     @tool
-    async def tap_twice(phone: AsyncDevice) -> None:
+    async def tap_twice(phone: Device) -> None:
         """Tap two different points."""
         await phone.tap(3, 4)
         await asyncio.create_task(phone.tap(5, 6))
@@ -142,16 +145,19 @@ async def run(
                 )
             stack.enter_context(recording_scope(enabled=not veto))
 
-            screen = StepScreen(ScreenProvider(device))
-            registry = ToolRegistry.from_tools(
+            screen = StepScreen(ScreenProvider(device).observe)
+            registry = prepare_tools(
                 device,
                 [write, write_sensitive, tap_twice],
                 ToolsConfig(),
                 settings.get("output"),
                 extensions=extensions,
                 screen=screen,
+                native_names=NATIVE_NAMES,
             )
-            session = RunSession(device, screen, registry, rec)
+            session = RunSession(
+                registry.facts, screen, registry, rec.collect_steps if rec else None
+            )
             workflow = AgentWorkflow(
                 selector, resource_manager=await run_resources(session, memory), **settings
             )
@@ -176,11 +182,11 @@ def test_observe_settles_after_action_without_charging_a_step(tmp_path, monkeypa
         self.ui_tree["phone_state"]["packageName"] = next(packages)
         return await FakeDriver.get_ui_tree(self, **options)
 
-    async def wait(self, seconds):
+    async def wait(seconds):
         calls.append(("wait", seconds))
 
     monkeypatch.setattr(Phone, "get_ui_tree", refresh)
-    monkeypatch.setattr(AsyncDevice, "wait", wait)
+    monkeypatch.setattr("mobilerun_agents.agent.workflows.agent.sleep", wait)
     config = AgentConfig() if delay is None else AgentConfig(settle_delay=delay)
     result, state, events, phone, _ = asyncio.run(
         run(
@@ -474,8 +480,84 @@ def test_acted_links_each_tool_to_its_committed_primitives(tmp_path, monkeypatch
     )
     assert result.status.success
     assert [event.step_ids for event in events if isinstance(event, Acted)] == (
-        [[1], [2, 3], []] if record else [[], [], []]
+        [[1], [2, 3, 4], []] if record else [[], [], []]
     )
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("internal", ["complete", "explicit_complete", "note"])
+async def test_recorded_operator_keeps_internal_tool_arguments_out_of_hooks(
+    tmp_path, monkeypatch, internal
+):
+    from mobilerun.core.extensions import tool_hooks
+
+    from mobilerun_agents import MobilerunAgent, tool
+    from mobilerun_agents.agent.tools import complete as builtin_complete
+    from mobilerun_agents.config.loader import ConfigLoader
+    from mobilerun_agents.config.user_config import MobileConfig
+
+    monkeypatch.setenv("MOBILERUN_RUNS_DIR", str(tmp_path / "runs"))
+
+    @tool
+    async def lookup() -> str:
+        """Look up a fixture value."""
+        return "found"
+
+    marker = f"private {internal} fixture"
+    calls = []
+
+    async def before(call):
+        calls.append(call.name)
+
+    choices = [call("lookup")]
+    finish = complete()
+    if internal == "note":
+        choices.append(call("note", text=marker))
+    else:
+        finish = call("complete", success=True, message=marker)
+    choices.append(finish)
+    config = MobileConfig(tracing={"enabled": False})
+    config.memory.executor.blocks.append("notes")
+    tools = [lookup, builtin_complete] if internal == "explicit_complete" else [lookup]
+    agent = MobilerunAgent(Selector(choices, lambda state: None), tools=tools, record=True)
+    with ConfigLoader.override(config):
+        async with tool_hooks(before=before):
+            result = await agent.do(fake_device(), "fixture goal")
+
+    assert result.success
+    assert calls == ["lookup"]
+    steps = (Path(result.trajectory_path) / "steps.jsonl").read_text()
+    assert marker not in steps
+
+
+@pytest.mark.anyio
+async def test_tool_only_run_links_row_without_publishing_a_macro(tmp_path, monkeypatch):
+    from mobilerun_agents import MobilerunAgent, tool
+    from mobilerun_agents.config.loader import ConfigLoader
+    from mobilerun_agents.config.user_config import MobileConfig
+
+    monkeypatch.setenv("MOBILERUN_RUNS_DIR", str(tmp_path / "runs"))
+    macros = tmp_path / "macros"
+    monkeypatch.setenv("MOBILERUN_MACRO_DIRECTORY", str(macros))
+
+    @tool
+    async def lookup(ref: str) -> str:
+        """Look up a fixture reference."""
+        return ref
+
+    choices = [call("lookup", ref="fixture-ref"), complete()]
+    agent = MobilerunAgent(Selector(choices, lambda state: None), tools=[lookup], record=True)
+    with ConfigLoader.override(MobileConfig(tracing={"enabled": False})):
+        result = await agent.do(fake_device(), "fixture goal")
+
+    assert result.success
+    folder = Path(result.trajectory_path)
+    row = json.loads((folder / "steps.jsonl").read_text())
+    assert row["action"] == "tool_call"
+    assert row["args"] == {"name": "lookup", "arguments": {"ref": "fixture-ref"}}
+    entries = json.loads((folder / "agent.json").read_text())
+    assert [entry["step_ids"] for entry in entries if entry["kind"] == "tool"] == [[row["i"]], []]
+    assert not list(macros.rglob("*.jsonl"))
 
 
 @pytest.mark.parametrize("record", [False, True])
@@ -489,7 +571,7 @@ def test_sensitive_action_keeps_selection_payload(tmp_path, monkeypatch, record)
     )
     assert result.status.success and [name for name, *_ in phone.calls].count("input_text") == 1
     event = next(event for event in events if isinstance(event, Acted))
-    assert event.step_ids == ([1] if record else [])
+    assert event.step_ids == ([1, 2] if record else [])
     assert event.action.action.arguments == {"text": value}
     assert any(value in event.model_dump_json() for event in events if isinstance(event, Selected))
     assert value in state.model_dump_json()
@@ -512,7 +594,7 @@ def test_mailbox_output_is_ordinary_action_feedback(tmp_path, monkeypatch):
         default_name = "email"
         address = None
 
-        @function
+        @extension_tool
         async def wait_for_code(self) -> str:
             """Read the test code."""
             return code
@@ -843,7 +925,7 @@ def test_run_tool_feedback_only_exposes_value_safe_messages(tmp_path, monkeypatc
 
 
 def test_untracked_tool_exception_text_is_not_in_public_artifacts(tmp_path, monkeypatch, caplog):
-    from mobilerun_agents import AgentOperator, tool
+    from mobilerun_agents import MobilerunAgent, tool
     from mobilerun_agents.config.loader import ConfigLoader
     from mobilerun_agents.config.user_config import MobileConfig
 
@@ -862,7 +944,7 @@ def test_untracked_tool_exception_text_is_not_in_public_artifacts(tmp_path, monk
     caplog.set_level(logging.DEBUG, logger="mobilerun_agents.agent.logs.console")
     selector = Selector([call("lookup"), complete()], lambda state: None)
     with ConfigLoader.override(cfg):
-        result = asyncio.run(AgentOperator(selector, [lookup]).do(fake_device(), "fake"))
+        result = asyncio.run(MobilerunAgent(selector, [lookup]).do(fake_device(), "fake"))
 
     assert result.success
     [evidence] = (tmp_path / "runs").glob("*/agent.json")
@@ -871,7 +953,7 @@ def test_untracked_tool_exception_text_is_not_in_public_artifacts(tmp_path, monk
 
 
 def test_rejected_output_is_not_echoed_in_public_answer(tmp_path, monkeypatch):
-    from mobilerun_agents import AgentOperator
+    from mobilerun_agents import MobilerunAgent
     from mobilerun_agents.config.loader import ConfigLoader
     from mobilerun_agents.config.user_config import MobileConfig
 
@@ -883,14 +965,14 @@ def test_rejected_output_is_not_echoed_in_public_answer(tmp_path, monkeypatch):
     )
     with ConfigLoader.override(cfg):
         result = asyncio.run(
-            AgentOperator(selector, record=False).do(fake_device(), "fake", output=Output)
+            MobilerunAgent(selector, record=False).do(fake_device(), "fake", output=Output)
         )
 
     assert not result.success and result.answer == "count: Input should be a valid integer"
 
 
 def test_rejected_output_mapping_key_is_kept_in_live_memory_but_not_feedback():
-    from mobilerun_agents import AgentOperator
+    from mobilerun_agents import MobilerunAgent
     from mobilerun_agents.config.loader import ConfigLoader
     from mobilerun_agents.config.user_config import MobileConfig
 
@@ -908,7 +990,7 @@ def test_rejected_output_mapping_key_is_kept_in_live_memory_but_not_feedback():
     selector = Selector([rejected, rejected], lambda _: None)
     with ConfigLoader.override(cfg):
         result = asyncio.run(
-            AgentOperator(selector, record=False).do(fake_device(), "fake", output=TypedOutput)
+            MobilerunAgent(selector, record=False).do(fake_device(), "fake", output=TypedOutput)
         )
 
     assert not result.success
@@ -974,8 +1056,8 @@ def test_decision_selector_captures_tree_and_reports_change_as_live_context(tmp_
 @pytest.mark.anyio
 async def test_reused_workflow_passes_the_current_registry():
     from mobilerun_agents.agent.action_selector.base import ActionSelector
+    from mobilerun_agents.agent.operators.consumers import prepare_tools
     from mobilerun_agents.agent.tools.declarations.decorator import tool
-    from mobilerun_agents.agent.tools.registry import ToolRegistry
     from mobilerun_agents.agent.workflows.agent import AgentWorkflow
     from mobilerun_agents.agent.workflows.core.snapshot import StepScreen
     from mobilerun_agents.agent.workflows.resources import RunSession, run_resources
@@ -1000,10 +1082,12 @@ async def test_reused_workflow_passes_the_current_registry():
 
     async def resources(member):
 
-        screen = StepScreen(ScreenProvider(phone))
-        registry = ToolRegistry.from_tools(phone, [member], ToolsConfig(), screen=screen)
+        screen = StepScreen(ScreenProvider(phone).observe)
+        registry = prepare_tools(
+            phone, [member], ToolsConfig(), screen=screen, native_names=NATIVE_NAMES
+        )
         return await run_resources(
-            RunSession(phone, screen, registry, None), Memory.from_defaults()
+            RunSession(registry.facts, screen, registry, None), Memory.from_defaults()
         )
 
     manager = await resources(first)

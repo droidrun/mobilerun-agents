@@ -3,11 +3,10 @@ import logging
 
 from llama_index.core.tools import ToolSelection
 from mobilerun.models.screen import ScreenView
-from mobilerun_core import Action
 
 from mobilerun_agents.agent.memory.memory import RunMemory
 from mobilerun_agents.agent.workflows.core.snapshot import StepSnapshot
-from mobilerun_agents.agent.workflows.core.state import ActionRecord, AgentState
+from mobilerun_agents.agent.workflows.core.state import Action, ActionRecord, AgentState
 from mobilerun_agents.config.user_config import MobileConfig
 
 

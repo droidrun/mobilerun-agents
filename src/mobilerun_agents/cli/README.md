@@ -7,18 +7,20 @@
 **Contents:**
 
 - `__init__.py` — Package marker.
-- [`agent/`](agent/README.md) — Provider credentials, named model profiles and setups, runs and cloud tasks.
-- [`macro_agent/`](macro_agent/README.md) — Macro replay with agent handoff.
+- [`agent/`](agent/README.md) — Provider credentials, model profiles, named setups, and the adapter for the Framework run command.
 
 **Examples:**
 
+With Ollama serving `llama3.2:3b`, a local Android emulator at `emulator-5554`, and a recorded macro named `my-macro`:
+
 ```sh
 mobilerun agent profiles add local --provider ollama --model llama3.2:3b
-mobilerun agent run "Open Settings" emulator-5554 --steps 10
+mobilerun agent configure local --selector local
+mobilerun agent run "Open Settings" emulator-5554 --setup local --steps 10
 mobilerun macro list
-mobilerun macro-agent replay my-macro emulator-5554
+mobilerun macro replay --on-mismatch agent my-macro emulator-5554
 ```
 
 Agent runs may incur LLM charges. Cloud tasks and devices cost money.
 
-**Depends on / used by:** Uses agent workflows through the runner and base CLI primitives. The shared CLI registers these commands.
+**Depends on / used by:** The Framework provides run and replay. The add-on registers setup commands, agent run options, and a [macro handoff](../macro_agent/README.md).

@@ -4,26 +4,78 @@ Run model-guided tasks and guarded macro replay on Mobilerun devices.
 
 ## Quick start
 
+Use a default agent setup, an open emulator, and an existing mailbox. Install this add-on with Framework 2.0 and Core 3.
+
+```sh
+pip install "mobilerun-agents>=0.2.0,<0.3"
+```
+
+```python
+from mobilerun_agents import MobilerunAgent
+from mobilerun_core import LocalDevices, Mailboxes
+
+
+async def lookup_order(email: str) -> str:
+    """Find the newest order for an email address."""
+    return "A-17"
+
+
+async with Mailboxes() as mailboxes, await LocalDevices().get("emulator-5554") as phone:
+    mailbox = await mailboxes.get("MAILBOX_ID")
+    agent = MobilerunAgent(tools=[lookup_order, phone.tap, phone.type, mailbox.wait_for_otp])
+
+    task = await agent.run(device=phone, task="Sign in and open the newest order")
+    result = await task.wait()
+    print(result.message)
+```
+
+Use `agent.run()` to start a task directly. To keep a collection for listing and looking up runs, use `Tasks` inside the same `async with` block.
+
+```python
+from mobilerun import Tasks
+
+tasks = Tasks(device=phone, agent=agent)
+task = await tasks.run(task="Sign in and open the newest order")
+result = await task.wait()
+```
+
+For typed output, pass a Pydantic model class as `output_schema=` to `run()` and read the validated data from `result.output`. The caller owns the device and all selected resources.
+
+### CLI setup
+
+The Mobilerun Framework provides `mobilerun agent run`. The add-on supplies the default `agent` operator, its options, and the setup commands below. With a local Android emulator running as `emulator-5554`:
+
 ```sh
 mobilerun agent providers add openai
 mobilerun agent profiles add luna --provider openai --model gpt-6-luna
 mobilerun agent configure fast --selector luna
-mobilerun agent run "Open Settings and read the Android version" DEVICE --setup fast
+mobilerun agent run "Open Settings and read the Android version" emulator-5554 --setup fast
 ```
 
-Set the provider API key in the environment or save it with `agent providers add`. Profiles name reusable models, including Jev (TypeSafe). Setups choose a selector or a planner and executor, with optional LLM delegation for Jev. See the [agent CLI guide](src/mobilerun_agents/cli/agent/README.md). Agent runs may send screen contents to a model and incur provider charges. Attaching to an existing cloud phone requires a cloud login, but does not prompt for approval by itself. If an operation requires approval (for example, resuming a cloud phone), the CLI prompts in a terminal and otherwise requires `--yes`. Use `--agent-config` for agent settings and `--config` for device settings.
+Set the provider API key in the environment or save it with `agent providers add`. Profiles name reusable models, including Jev (TypeSafe). Setups choose a selector or a planner and executor, with optional LLM delegation for Jev. See the [agent CLI guide](src/mobilerun_agents/cli/agent/README.md). Agent runs may send screen contents to a model and incur provider charges. `agent run` executes without per-action approval, within its configured tools and extensions and, for a cloud phone, the permissions of its scoped API key. Commands such as `device cloud resume` handle their own confirmation. Use `--agent-config` for agent settings and `--config` for device settings.
+
+### Replay with agent recovery
+
+With a recorded macro called `inbox` and the same emulator running:
+
+```sh
+mobilerun macro replay --on-mismatch agent inbox emulator-5554
+```
+
+See the [macro recovery guide](src/mobilerun_agents/macro_agent/README.md) for recording and repair requirements.
 
 ## Operators
 
-This version pairs with `mobilerun==1.0.0`, `mobilerun-core==2.0.0`, and `mobilerun-sdk==6.4.0`. Pass a core `AsyncDevice` to each operator call. The caller owns the device and any supplied extensions.
+To choose an installed operator by name, import `load_operator` from `mobilerun.core.operator` and construct it with `load_operator("agent")(tools=[phone.tap])`. Use `"planning"` for the planning operator. See [External operators](#external-operators) for third-party registrations.
+
+### Direct operator calls
 
 ```python
-from mobilerun_agents import AgentOperator, MacroAgentOperator, PlanningOperator
-from mobilerun_core import AsyncMobilerun
+from mobilerun_agents import MacroAgentOperator, MobilerunAgent, PlanningOperator
+from mobilerun_core import LocalDevices
 
-async with AsyncMobilerun() as run:
-    device = await run.connect("emulator-5554", backend="local-android-adb")
-    result = await AgentOperator().do(device, "Read the battery level")
+async with await LocalDevices().get("emulator-5554") as device:
+    result = await MobilerunAgent().do(device, "Read the battery level")
 
     # Requires a default planning setup.
     result = await PlanningOperator().do(device, "Find and report the app version")
@@ -32,18 +84,36 @@ async with AsyncMobilerun() as run:
     result = await MacroAgentOperator("macros/my-task/v1.jsonl").do(device, "Finish the task")
 ```
 
-Pass standalone framework extensions with `AgentOperator(extensions=[service])`; expose their tools with `@function`. Supply the handle explicitly to extensions that need it, for example `DictCredentials(values, device=device)`. Model-assisted macro repair does not run extension tools. Re-record macros made with the old schema.
+Everything you pass adds to the phone's standard actions. Name single phone actions, such as `phone.tap`, to limit the phone to these. Use `native_names=()` for an agent without phone actions. Completion and configured memory tools remain available. Framework extensions use `@tool` from `mobilerun.core.extensions`. The `AgentOperator` name still works. Pass extensions and Core resources in `tools=`. See the [tool selection guide](src/mobilerun_agents/agent/operators/README.md#tool-selection-and-compatibility).
+
+For a login screen already open in the target app, supply one credential and allow taps to focus the password field. Here `values` is a caller-provided mapping of package names to credential names and fields.
+
+```python
+from mobilerun_agents import MobilerunAgent
+from mobilerun_core.domains import DictCredentials
+
+credentials = DictCredentials(values)
+login = await credentials.get("com.example.app/login")
+agent = MobilerunAgent(tools=[login], native_names={"tap_element"}, mask_screens=True)
+result = await agent.do(device, "Tap the password field and enter the saved login password.")
+```
+
+The credential tool types a field by reference. The model does not need the password or a general text-entry action. Macro repair keeps the supplied agent's native selection and blocks extension and resource calls. Schema-3 macros can still use `vault.type_secret` with selected Core credentials. Set `mask_screens=True` and `mask_recordings=True` on the macro or its built-in agent to mask the agent’s view and macro-owned evidence. A borrowed screen recorder keeps its own mask setting, so pass `resources=[login]` and `mask=True` when creating it.
 
 ### External operators
 
-To plug in your own operator, register it in your package's `pyproject.toml`:
+See the [model-free operator](tests/demo/foreground_operator.py) and its
+[offline Tasks tests](tests/unit/test_public_operator_example.py). The operator takes an app ID,
+checks foreground focus before each launch and verifies the result. Passing `tools=[phone.tap]` to the example plugin leaves the launch action unavailable.
+
+Declare `PLUGIN_API_VERSION = 1` in the entry module and register the class in `pyproject.toml`.
 
 ```toml
 [project.entry-points."mobilerun.operators"]
 inventory = "my_package.plugin:InventoryOperator"
 ```
 
-Export a concrete `mobilerun.core.operator.Operator` subclass constructible with `extensions=` alone. After installing the package, call `await ExternalOperator("inventory", extensions=[service]).do(device, "Count items")` (import `ExternalOperator` from `mobilerun_agents`). It loads and constructs the plug-in once per wrapper and forwards the device, output type, step budget, and timeout. This package registers `agent` and `planning` in this group; `agent_macro` belongs only to `mobilerun.macro_handoff`.
+Export a concrete `mobilerun.core.operator.Operator` subclass constructible with `tools=` alone. After installing the package, call `await ExternalOperator("inventory", tools=[service]).do(device, "Count items")` (import `ExternalOperator` from `mobilerun_agents`). It loads and constructs the plug-in once per wrapper and forwards the device, output type, step budget, and timeout. This package registers `agent` and `planning` in this group; `agent_macro` belongs only to `mobilerun.macro_handoff`.
 
 To add context without replacing the operator, [write a memory block](src/mobilerun_agents/agent/memory/README.md#write-your-own-block). Register its factory in `mobilerun.memory_blocks`, or pass it to an operator's `memory_blocks` mapping, then enable it by name in `agents.yaml`.
 
@@ -77,7 +147,12 @@ By default the agent uses framework action hooks without wrapping the core devic
 
 The framework writes `run.json`, `steps.jsonl`, and, for full recording, `screens/` under `<MOBILERUN_RUNS_DIR>/<run_id>/`. The agent adds `agent.json` with reasoning linked to step IDs; when recording masking is enabled, it omits free-form reasoning, plans and memory that could repeat raw screens. Published macros use `<MOBILERUN_MACRO_DIRECTORY>/<name>/vN.jsonl`. Actions-only macros replay without screen guards; repair needs a recorded after fingerprint. Treat run records, screenshots and macros as private device data.
 
-Use `mobilerun --debug agent run …` for selector choices, model-call diagnostics, run details and tracebacks. Treat run data, screenshots and macros as private device data.
+Tools supplied through `tools=` appear with their arguments in `tool_call` recording rows, which macros omit.
+Pass credential references as arguments. The built-in `complete` and memory tools produce no recording rows.
+A caller's own `complete` records its message, `mask_recordings` leaves tool arguments visible, and
+`full_evidence=True` also captures the screen before and after each supplied tool call.
+
+Add the root `--debug` option, as in `mobilerun --debug agent run "Read the battery level" emulator-5554`, for selector choices, model-call diagnostics, run details and unexpected error tracebacks. Treat run data, screenshots and macros as private device data.
 
 ### Telemetry
 
@@ -85,7 +160,7 @@ Product telemetry sends `run_started` (including the raw task goal and settings)
 
 ### Secrets
 
-Both outputs are raw by default. Use `mask_screens=True` / `--mask` for model input and `mask_recordings=True` / `--mask-recording` for operator-owned full evidence (`--full-evidence` on `agent run`). Each replaces password and held vault values in its UI tree text, descriptions and hints with `***` and blacks out their screenshot areas. Borrowed recordings keep their own `ScreenRecording(mask=...)` setting. Pass credential providers as extensions. Matching is exact-string based: transformed or partial values may remain visible. A cloud vault supplies only values fetched in its session.
+Both outputs are raw by default. Use `mask_screens=True` / `--mask` for model input and `mask_recordings=True` / `--mask-recording` for operator-owned full evidence (`--full-evidence` on `agent run`). Each replaces password fields and values of the selected credentials in its UI tree text, descriptions and hints with `***` and blacks out their screenshot areas. Borrowed recordings keep their own `ScreenRecording(mask=...)` setting. Pass individual credentials through `tools=`. A borrowed screen recorder must cover the same objects that supply masking values. Mailboxes and their bound methods need no masking entry. Matching uses exact strings, so transformed or partial values may remain visible. Masking requires credential values in memory. For cloud or file credentials, use `DictCredentials` instead or turn off both masking options. Macros reject these credentials before replay if either option is enabled.
 
 When masking is enabled, screenshots are withheld if the tree is unavailable or a sensitive region has unusable bounds. The tree and screenshot are separate device reads, so other sensitive content can still appear. Raw tap targets (for example `snapshot.element(i).text`) are not masked. Treat screen data and recordings as sensitive.
 

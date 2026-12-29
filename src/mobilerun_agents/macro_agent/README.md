@@ -1,7 +1,7 @@
 # Agent-assisted macro replay
 
 **Purpose:** Replay a macro using the base `MacroPlayer`. On a mismatch, an agent takes
-over on the same caller-owned core `AsyncDevice` to reach only that step's recorded after
+over on the same caller-owned core `Device` to reach only that step's recorded after
 screen. Replay checks the screen independently, then resumes at the next
 original step. Replay and the repair agent share any supplied step limit and
 deadline; a failed action that may have dispatched also uses a step.
@@ -14,26 +14,30 @@ base owns deterministic playback, the run format, and version publication.
 | File | Purpose |
 | --- | --- |
 | `__init__.py` | Public `MacroAgentOperator` export |
+| `handoff.py` | Configure agent recovery for the Framework CLI |
 | `operator.py` | Replay, guarded repair, and publication |
 | `paths.py` | Extract the publication name and version from the selected file |
 
 **Examples:**
 
 ```python
-result = await MacroAgentOperator(extensions=()).do(device, "inbox", max_steps=30, timeout=90)
+result = await MacroAgentOperator(tools=()).do(device, "inbox", max_steps=30, timeout=90)
 ```
 
-`mobilerun macro-agent replay inbox DEVICE` selects the latest numeric version.
+With a local Android emulator running at `emulator-5554`, the Framework
+selects the latest numeric version of the recorded macro `inbox`:
+
+```sh
+mobilerun macro replay --on-mismatch agent inbox emulator-5554
+```
 Use a folder for its latest version or `./macros/inbox/v3.jsonl` to pin a file.
 Use `--dry-run` to inspect the selected actions without a device or model.
 Live repair can consume LLM tokens; known SMS actions require confirmation
-before dispatch in the CLI. `--yes` covers only SMS charges. The replay CLI
-allows indexed taps on the selected device only during agent handoff and only
-when the repair selector is configured to offer them. Ordinary replay does not
-get that grant. Agent repair and output extraction cannot dispatch
-decorated extension tools, including aliases and nested calls: tools do not yet
-declare whether they can charge. The default model is not offered these tools.
-Supply explicit extensions for authored replay, not for the default repair model.
+before dispatch in the CLI. Pass `--yes` to confirm non-interactively. The default repair
+agent uses only native actions, subject to the selector and `tools.exclude`.
+Agent repair and output extraction block decorated extension tools, including
+aliases and nested calls.
+Supply extensions in `tools=` for authored replay. A supplied repair agent keeps its native selection. For example, `agent=MobilerunAgent(tools=[login], native_names={"tap"})` allows taps during repair while credential calls remain blocked.
 Assisted replay checks the entire file for credential and argument safety before
 dispatching any action, even when a subset is requested. Macros recorded with an
 older Mobilerun must be re-recorded; there is no conversion. Handoff refuses after
@@ -61,16 +65,15 @@ run records native attempts and, on failure, the source and original failed step
 index. Each attempted extension invocation gets one audit row with its canonical
 tool name and replayable arguments instead of separate rows for its native actions.
 Credential rows record the vault reference, not the value typed.
-Both outputs are raw by default. Use `mask_screens=True` / `--mask` for model input and `mask_recordings=True` / `--mask-recording` for operator-owned full evidence. Each replaces password and held vault values in its UI tree text, descriptions and hints with `***` and blacks out their screenshot areas. Borrowed recordings keep their own `ScreenRecording(mask=...)` setting. With masking enabled, missing trees or unusable sensitive bounds cause screenshots to be withheld. See [masking limits](../../../README.md#secrets). A custom operator cannot take over a vault-aware handoff or a handoff with agent masking enabled.
+Both outputs are raw by default. Use `mask_screens=True` / `--mask` for model input and `mask_recordings=True` / `--mask-recording` for operator-owned full evidence. Each replaces password fields and values of the selected credentials in its UI tree text, descriptions and hints with `***` and blacks out their screenshot areas. Borrowed recordings keep their own `ScreenRecording(mask=...)` setting. With masking enabled, missing trees or unusable sensitive bounds cause screenshots to be withheld. See [masking limits](../../../README.md#secrets). A custom operator cannot take over a handoff with credentials or a handoff with agent masking enabled.
 Preflight and before-screen guard failures produce no attempt row; a denied
 invocation produces one failed row without running the extension. A mismatch
 after a credential dispatch refuses agent repair, and output extraction is also
 disabled. A dispatched attempt (`action` or `after`) counts toward the step limit;
 a before-guard refusal does not.
 Built-in direct and planning agents, including a caller-supplied `agent=`, borrow
-the active replay recorder only for the handoff. The replay grant
-does not arm for an injected operator, whose selector policy is not known. An
-injected agent is trusted host code, not sandboxed against direct services.
+the active replay recorder only for the handoff. An injected agent is trusted
+host code with direct access to services.
 
 Set `macro_file` at construction to pass a separate goal to `do` for
 optional structured output extraction after replay. That goal is not used for

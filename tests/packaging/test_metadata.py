@@ -10,19 +10,19 @@ def test_metadata():
     metadata = tomllib.loads((ROOT / "pyproject.toml").read_text())
     data = metadata["project"]
     assert data["name"] == "mobilerun-agents"
+    assert data["version"] == "0.2.0"
     assert data["requires-python"] == ">=3.11,<3.14"
     for raw in [*data["dependencies"], *sum(data["optional-dependencies"].values(), [])]:
         dependency = Requirement(raw)
+        assert dependency.name not in {"mobilerun-core", "mobilerun-sdk"}
         if dependency.name == "anthropic":
             assert {s.operator for s in dependency.specifier} == {">=", "<"}
             assert any(s.operator == "<" and s.version == "2" for s in dependency.specifier)
             continue
         specifiers = {(item.operator, item.version) for item in dependency.specifier}
-        if dependency.name in {"mobilerun", "mobilerun-core", "mobilerun-sdk"}:
-            floors = {"mobilerun": "1.0.0", "mobilerun-core": "2.0.0", "mobilerun-sdk": "6.4.0"}
-            ceilings = {"mobilerun": "2", "mobilerun-core": "3", "mobilerun-sdk": "7"}
-            assert (">=", floors[dependency.name]) in specifiers
-            assert ("<", ceilings[dependency.name]) in specifiers
+        if dependency.name == "mobilerun":
+            assert "1.0.1" not in dependency.specifier
+            assert specifiers == {(">=", "2.0.0"), ("<", "3")}
         else:
             assert len(specifiers) == 1
             assert next(iter(specifiers))[0] == ">="
@@ -31,10 +31,11 @@ def test_metadata():
     assert "mobilerun" not in sources
     groups = data["entry-points"]
     assert groups["mobilerun.operators"] == {
-        "agent": "mobilerun_agents:AgentOperator",
+        "agent": "mobilerun_agents:MobilerunAgent",
         "planning": "mobilerun_agents:PlanningOperator",
     }
     assert set(groups["mobilerun.macro_handoff"]) == {"agent_macro"}
-    assert set(groups["mobilerun.cli"]) == {"agent", "macro-agent"}
+    assert set(groups["mobilerun.cli"]) == {"agent"}
+    assert set(groups["mobilerun.operator_cli"]) == {"agent", "planning"}
     assert "mobilerun.agents" not in groups
     assert not (ROOT / "package.json").exists()

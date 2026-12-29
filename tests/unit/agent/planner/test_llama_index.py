@@ -7,6 +7,7 @@ from llama_index.core.base.llms.types import ImageBlock, ToolCallBlock
 from llama_index.core.llms import ChatMessage, ChatResponse, MockLLM
 from llama_index.core.memory import InsertMethod
 from llama_index.core.utils import get_tokenizer
+from mobilerun.core.operator.bindings import NATIVE_NAMES
 from mobilerun.core.screen import ScreenProvider
 from mobilerun.models.context import ContextItem
 from mobilerun.models.screen import ModelGeometry, ScreenView
@@ -22,8 +23,8 @@ from mobilerun_agents.agent.memory.blocks.last_subgoal import LastSubgoalBlock
 from mobilerun_agents.agent.memory.blocks.notes import NotesBlock
 from mobilerun_agents.agent.memory.blocks.subgoals import SubgoalHistoryBlock
 from mobilerun_agents.agent.memory.memory import RunMemory
+from mobilerun_agents.agent.operators.consumers import prepare_tools
 from mobilerun_agents.agent.planner import Finish, LlamaIndexPlanner, Plan
-from mobilerun_agents.agent.tools.registry import ToolRegistry
 from mobilerun_agents.agent.workflows.core.snapshot import StepScreen, StepSnapshot
 from mobilerun_agents.agent.workflows.core.state import PlanningState, SubgoalResult, TerminalStatus
 from mobilerun_agents.agent.workflows.planning import PlanningWorkflow
@@ -206,9 +207,11 @@ async def test_planning_turn_uses_live_images(monkeypatch, vision, memory):
     driver = FakeDriver()
 
     async with fake_device(driver=driver) as device:
-        screen = StepScreen(ScreenProvider(device))
-        registry = ToolRegistry.from_tools(device, [], ToolsConfig(), screen=screen)
-        session = RunSession(device, screen, registry, None)
+        screen = StepScreen(ScreenProvider(device).observe)
+        registry = prepare_tools(
+            device, [], ToolsConfig(), screen=screen, native_names=NATIVE_NAMES
+        )
+        session = RunSession(registry.facts, screen, registry, None)
         flow = PlanningWorkflow(
             planner, NoSubgoalSelector(), resource_manager=await run_resources(session, memory)
         )
@@ -248,7 +251,7 @@ async def test_planning_turn_uses_live_images(monkeypatch, vision, memory):
 async def test_text_planner_does_not_read_pixels_from_a_bound_screen(monkeypatch, memory):
     # The default mock model is text-only, but a caller can bind a shared screen with pixels.
     async with fake_device() as device:
-        screen = StepScreen(ScreenProvider(device))
+        screen = StepScreen(ScreenProvider(device).observe)
         snapshot = await screen.observe(screenshot=True)
     live = screen.current(snapshot)
     assert live is not None and live.screenshot is not None

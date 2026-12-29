@@ -142,7 +142,7 @@ def test_external_plugins_have_no_workflow_module():
         ("agent/workflows/core/fake.py", "import mobilerun_agents.agent.memory", "upward import"),
         ("agent/analytics/fake.py", "from ..workflows.agent import AgentWorkflow", "upward import"),
         ("agent/action_selector/fake.py", "from ..workflows import resources", "upward import"),
-        ("agent/workflows/fake.py", "from ..operators import AgentOperator", "upward import"),
+        ("agent/workflows/fake.py", "from ..operators import MobilerunAgent", "upward import"),
         ("agent/auth/fake.py", "from ..workflows.core import state", "upward import"),
         ("agent/workflows/core/fake.py", "from ...events import Detail", "upward import"),
         ("agent/events.py", "from .memory import Memory", "upward import"),

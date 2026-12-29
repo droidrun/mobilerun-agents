@@ -11,7 +11,7 @@ from PIL import Image
 from mobilerun_agents.agent.action_selector.llm.image import ModelImage
 from mobilerun_agents.agent.action_selector.llm.models import Capabilities
 from mobilerun_agents.agent.action_selector.llm.resize import ModelResizePolicy
-from mobilerun_agents.agent.tools.registry import ToolRegistry
+from mobilerun_agents.agent.operators.consumers import prepare_tools
 from mobilerun_agents.agent.workflows.core.snapshot import StepScreen
 from mobilerun_agents.config.user_config import ToolsConfig
 from tests.unit.device_fixtures import (
@@ -46,7 +46,7 @@ def test_ios_projects_pixels_but_dispatches_points():
         async with fake_device(driver=driver) as device:
             limits = Capabilities(max_image_side=1434)
             options = ScreenOptions(vision_resize_policy=ModelResizePolicy(limits))
-            screen = StepScreen(ScreenProvider(device, options=options))
+            screen = StepScreen(ScreenProvider(device, options=options).observe)
             snapshot = await screen.observe(screenshot=True)
             live = screen.current(snapshot)
             assert live is not None
@@ -55,9 +55,7 @@ def test_ios_projects_pixels_but_dispatches_points():
             image = ModelImage.from_screen(live, limits)
             assert live.ui.geometry.from_device(220, 478) == (330, 717)
             x, y = image.geometry.to_device(330, 717)
-            registry = ToolRegistry.from_tools(
-                device, (), ToolsConfig(), screen=screen, native_names={"tap"}
-            )
+            registry = prepare_tools(device, (), ToolsConfig(), screen=screen, native_names={"tap"})
             result = await execute_tool(device_turn(device, snapshot, registry), "tap", x=x, y=y)
             assert result.success
             assert [args for name, args, _ in driver.calls if name == "tap"] == [(220, 478)]
@@ -75,7 +73,7 @@ def test_failed_image_read_does_not_replace_previous_geometry():
                 replace(native, geometry=replace(native.geometry, input_size=None)),
             )
             device.state_provider = provider
-            screen = StepScreen(ScreenProvider(device))
+            screen = StepScreen(ScreenProvider(device).observe)
             before = await screen.observe(screenshot=True)
             live = screen.current(before)
             assert live is not None

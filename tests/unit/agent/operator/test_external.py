@@ -1,14 +1,16 @@
+from copy import copy
 from importlib.metadata import EntryPoint
 
 import pytest
 from mobilerun.core.extensions import Extension
-from mobilerun.core.operator import Operator
+from mobilerun.core.operator import CloudAgentOperator, Operator
 from mobilerun.core.operator.helpers import plugins
 from mobilerun.errors.operator_plugins import OperatorPluginError
 from mobilerun.models.results import ExecutionResult, ExpectationVerdict
+from mobilerun_core.testing import FakeMailbox
 from pydantic import BaseModel
 
-from mobilerun_agents import ExternalOperator
+from mobilerun_agents import ExternalOperator, MobilerunAgent
 from tests.unit.device_fixtures import fake_device
 
 PLUGIN_API_VERSION = 1
@@ -19,8 +21,8 @@ class Count(BaseModel):
 
 
 class InventoryOperator(Operator):
-    def __init__(self, *, extensions=()):
-        super().__init__(extensions=extensions)
+    def __init__(self, *, tools=()):
+        super().__init__(tools=tools)
         self.checks = []
         self.calls = []
         self.result = ExecutionResult[Count](success=True, output=Count(items=3), device="demo")
@@ -63,19 +65,20 @@ def install_plugin(monkeypatch):
 
 
 @pytest.mark.anyio
-async def test_external_operator_passes_extensions_and_checks_once_per_invocation(install_plugin):
+async def test_external_operator_passes_tools_and_checks_once_per_invocation(install_plugin):
     instances = []
     supplied = []
 
     class Plugin(InventoryOperator):
-        def __init__(self, *, extensions=()):
-            supplied.append(extensions)
-            super().__init__(extensions=extensions)
+        def __init__(self, *, tools=()):
+            supplied.append(tools)
+            super().__init__(tools=tools)
             instances.append(self)
 
     install_plugin(Plugin)
     extension = Extension()
-    operator = ExternalOperator("inventory", extensions=[extension])
+    operator = ExternalOperator("inventory", tools=[extension])
+    copy(operator)
     assert not instances
     async with fake_device() as device:
         first = await operator.do(device, "Count items", output=Count, max_steps=4, timeout=2.5)
@@ -84,7 +87,7 @@ async def test_external_operator_passes_extensions_and_checks_once_per_invocatio
         [plugin] = instances
         assert first is second is plugin.result
         assert expectation.passed and expectation.reason == "found"
-        assert supplied[0] is operator.extensions is plugin.extensions
+        assert supplied[0] == operator.extensions == plugin.extensions
         assert plugin.extensions == (extension,)
         assert len(plugin.checks) == 3 and all(checked is device for checked in plugin.checks)
         assert all(call[0] is device for call in plugin.calls)
@@ -93,6 +96,39 @@ async def test_external_operator_passes_extensions_and_checks_once_per_invocatio
             ("Count again", None, None, None),
         ]
         assert plugin.calls[2][2:] == (ExpectationVerdict, None, 1.5)
+
+
+def test_external_agent_subclass_receives_tools(install_plugin):
+    class Plugin(MobilerunAgent):
+        def __init__(self, *, tools):
+            super().__init__(tools=tools)
+
+    install_plugin(Plugin)
+    mailbox = FakeMailbox()
+    wrapper = ExternalOperator("inventory", tools=[mailbox])
+
+    assert {tool.name for tool in wrapper._operator.tools()} == {
+        "mailbox_messages",
+        "mailbox_wait_for_otp",
+    }
+
+
+def test_external_plugin_with_inherited_agent_constructor_keeps_tools(install_plugin):
+    class Plugin(MobilerunAgent):
+        pass
+
+    install_plugin(Plugin)
+    wrapper = ExternalOperator("inventory", tools=[FakeMailbox()])
+
+    assert {tool.name for tool in wrapper._operator.tools()} == {
+        "mailbox_messages",
+        "mailbox_wait_for_otp",
+    }
+
+
+def test_external_rejects_extensions():
+    with pytest.raises(TypeError, match="extensions"):
+        ExternalOperator("inventory", extensions=[])
 
 
 @pytest.mark.anyio
@@ -116,10 +152,118 @@ async def test_external_operator_rejects_bad_pairing_before_dispatch(install_plu
 
 @pytest.mark.anyio
 @pytest.mark.parametrize(
-    "plugin, match", [(Operator, "concrete Operator subclass"), (InvalidConstructor, "extensions=")]
+    "plugin, match",
+    [(Operator, "concrete Operator subclass"), (InvalidConstructor, "tools=")],
 )
 async def test_external_operator_uses_framework_entry_validation(install_plugin, plugin, match):
     install_plugin(plugin)
     async with fake_device() as device:
         with pytest.raises(OperatorPluginError, match=match):
             await ExternalOperator("inventory").do(device, "Count items")
+
+
+@pytest.mark.anyio
+async def test_external_operator_forwards_original_selection(install_plugin):
+    supplied = []
+
+    class Plugin(InventoryOperator):
+        def __init__(self, *, tools):
+            supplied.append(tools)
+            super().__init__(tools=tools)
+
+    install_plugin(Plugin)
+    async with fake_device() as device:
+        for selection in (None, [], ()):
+            await ExternalOperator("inventory", tools=selection).do(device, "Count items")
+        assert supplied == [(), (), ()]
+
+        tap = device.tap
+        grants = [tap]
+        selected = ExternalOperator("inventory", tools=grants)
+        grants.clear()
+        await copy(selected).do(device, "Tap")
+        assert supplied[-1] is selected.selection
+        [action] = supplied[-1]
+        assert action is tap
+
+
+@pytest.mark.anyio
+async def test_external_cloud_plugin_distinguishes_omitted_and_empty_selection(install_plugin):
+    supplied = []
+
+    class Plugin(CloudAgentOperator):
+        def __init__(self, *, tools):
+            supplied.append(tools)
+
+        async def do(self, device, instruction, **kwargs):
+            return ExecutionResult(success=True, device="demo")
+
+    install_plugin(Plugin)
+    async with fake_device() as device:
+        for selection in (None, ()):
+            assert (
+                await ExternalOperator("inventory", tools=selection).do(device, "Finish")
+            ).success
+    assert supplied == [None, ()]
+
+
+@pytest.mark.anyio
+async def test_external_copy_binds_plugin_to_its_own_device(install_plugin):
+    from mobilerun_core.testing import FakeTasks
+
+    from tests.unit.device_fixtures import FakeDriver
+
+    class Plugin(InventoryOperator):
+        async def _execute(self, device, instruction, **kwargs):
+            [run] = self.tools()
+            await run.invoke({"task": instruction})
+            return self.result
+
+    install_plugin(Plugin)
+    tasks = FakeTasks()
+    original = ExternalOperator("inventory", tools=[tasks.run])
+    async with (
+        fake_device(driver=FakeDriver(device_id="first")) as first,
+        fake_device(driver=FakeDriver(device_id="second")) as second,
+    ):
+        first.cloud_resolvable = second.cloud_resolvable = True
+        await original.do(first, "one")
+        await copy(original).do(second, "two")
+        await original.do(first, "three")
+    assert tasks.calls == [
+        {"device_id": "first", "task": "one"},
+        {"device_id": "second", "task": "two"},
+        {"device_id": "first", "task": "three"},
+    ]
+
+
+@pytest.mark.anyio
+async def test_external_operator_snapshots_mixed_grants_before_dispatch(install_plugin):
+    import httpx
+    from mobilerun_sdk import AsyncMobilerun
+    from mobilerun_sdk.sdk import AsyncPhoneNumberManager
+
+    instances = []
+
+    class Plugin(InventoryOperator):
+        def __init__(self, *, tools):
+            super().__init__(tools=tools)
+            instances.append(self)
+
+    install_plugin(Plugin)
+    async with (
+        AsyncMobilerun(
+            api_key="offline",
+            http_client=httpx.AsyncClient(transport=httpx.MockTransport(lambda _: pytest.fail())),
+        ) as client,
+        fake_device() as device,
+    ):
+        number = AsyncPhoneNumberManager(client).from_id("selected")
+        operator = ExternalOperator("inventory", tools=[Extension(name="bench"), number])
+        number.id = "unselected"
+        await copy(operator).do(device, "Count copy")
+        await operator.do(device, "Count items")
+        [plugin] = instances
+        assert [extension.name for extension in plugin.extensions] == ["bench", "extensions"]
+        messages = next(tool for tool in plugin.tools() if tool.name == "phone_number_messages")
+        assert messages.input_schema["properties"]["id"]["const"] == "selected"

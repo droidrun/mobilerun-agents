@@ -8,7 +8,7 @@ from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 from unittest.mock import AsyncMock
 
-from mobilerun_core import AsyncDevice
+from mobilerun_core import Device
 
 from mobilerun_agents.agent.action_selector.llm.memory import LlamaIndexPromptMemory
 
@@ -34,7 +34,7 @@ class Turn:
         self,
         goal: str = "Test",
         *,
-        device: AsyncDevice,
+        device: Device,
         registry: ToolRegistry,
         snapshot: StepSnapshot | None = None,
     ) -> None:
@@ -62,4 +62,4 @@ class Turn:
 
     async def select(self, selector: ActionSelector) -> Selection:
         prompt = LlamaIndexPromptMemory(self.memory)
-        return await selector.select(self.ctx, self.device, prompt, self.registry)
+        return await selector.select(self.ctx, self.registry.facts, prompt, self.registry)

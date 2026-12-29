@@ -2,8 +2,8 @@
 
 from abc import ABC, abstractmethod
 
+from mobilerun.core.operator.bindings import RunFacts
 from mobilerun.core.screen import ScreenSnapshot
-from mobilerun_core import AsyncDevice
 
 from mobilerun_agents.agent.models.selection import Selection
 from mobilerun_agents.agent.models.turn import PromptMemory, TurnContext
@@ -19,7 +19,7 @@ class ActionSelector(ABC):
     async def select(
         self,
         ctx: TurnContext[AgentState],
-        device: AsyncDevice,
+        facts: RunFacts,
         memory: PromptMemory[AgentState],
         registry: ToolRegistry,
     ) -> Selection: ...

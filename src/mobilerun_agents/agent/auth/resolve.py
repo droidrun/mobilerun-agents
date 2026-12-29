@@ -1,14 +1,16 @@
 import os
 from dataclasses import dataclass, field
 
-from mobilerun.errors import CredentialNotFoundError
+from mobilerun.errors import CredentialError
 from pydantic import SecretStr
 
 from . import store
 
 
-class CredentialMissing(CredentialNotFoundError):
+class CredentialMissing(CredentialError, KeyError):
     """No usable agent credential was supplied or saved."""
+
+    __str__ = Exception.__str__
 
 
 @dataclass(frozen=True)

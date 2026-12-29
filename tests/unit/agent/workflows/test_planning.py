@@ -4,10 +4,12 @@ from datetime import UTC, datetime
 import pytest
 from llama_index.core.base.llms.types import ImageBlock
 from llama_index.core.memory import Memory
+from mobilerun.core.operator.bindings import NATIVE_NAMES
 from mobilerun.core.runs import ActionRecording
 from mobilerun.core.screen import ScreenProvider
 from mobilerun.models.context import ContextItem
-from mobilerun_core import Element, FocusEvidence, Observation, PhoneState, ScreenGeometry
+from mobilerun_core import Element, FocusEvidence, Observation, ScreenGeometry
+from mobilerun_core.models.elements import PhoneState
 from pydantic import BaseModel
 from workflows import Context
 from workflows.context.serializers import JsonSerializer
@@ -20,9 +22,9 @@ from mobilerun_agents.agent.logs.memory import MemoryDetail
 from mobilerun_agents.agent.memory.blocks.last_subgoal import LastSubgoalBlock
 from mobilerun_agents.agent.memory.memory import RunMemory
 from mobilerun_agents.agent.models.selection import SelectedCall
+from mobilerun_agents.agent.operators.consumers import prepare_tools
 from mobilerun_agents.agent.planner import Finish, Plan, Planner
 from mobilerun_agents.agent.tools.declarations.decorator import tool
-from mobilerun_agents.agent.tools.registry import ToolRegistry
 from mobilerun_agents.agent.workflows.core.snapshot import StepScreen
 from mobilerun_agents.agent.workflows.core.state import PlanningState
 from mobilerun_agents.agent.workflows.planning import PlanningWorkflow, executor_kind
@@ -131,9 +133,17 @@ async def make_workflow(phone):
     ):
         device = device or phone
 
-        screen = StepScreen(ScreenProvider(device))
-        registry = ToolRegistry.from_tools(device, [tick], ToolsConfig(), screen=screen)
-        session = RunSession(device, screen, registry, recorder, context_supplier)
+        screen = StepScreen(ScreenProvider(device).observe)
+        registry = prepare_tools(
+            device, [tick], ToolsConfig(), screen=screen, native_names=NATIVE_NAMES
+        )
+        session = RunSession(
+            registry.facts,
+            screen,
+            registry,
+            recorder.collect_steps if recorder else None,
+            context_supplier,
+        )
         memory = RunMemory.for_planner(
             MobileConfig(memory=options.get("memory_config") or MemoryConfig()),
             PlanningState(executor=executor_kind(executor)),
@@ -648,7 +658,7 @@ async def test_planning_console_reports_subgoal_turn_and_final_budgets(phone, ca
     from mobilerun_agents.config.loader import ConfigLoader
     from mobilerun_agents.config.user_config import MobileConfig
 
-    caplog.set_level("INFO", logger="mobilerun_agents.agent.logs.console")
+    caplog.set_level("DEBUG", logger="mobilerun_agents.agent.logs.console")
     config = MobileConfig()
     config.tracing.enabled = False
     operator = PlanningOperator(
@@ -662,7 +672,7 @@ async def test_planning_console_reports_subgoal_turn_and_final_budgets(phone, ca
     assert not result.success and result.answer == "Price hidden" and result.steps == 5
     assert "→ subgoal (step 1/60): Search eBay" in caplog.messages
     assert "→ subgoal (step 3/60): Try again" in caplog.messages
-    assert "✗ Price hidden (5/60 steps · 3 planner, 2 actions)" in caplog.messages
+    assert "  failed (5/60 steps · 3 planner, 2 actions)" in caplog.messages
 
 
 @pytest.mark.anyio

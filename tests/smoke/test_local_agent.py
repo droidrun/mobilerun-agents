@@ -20,10 +20,10 @@ def test_installed_agent_operates_local_device(real_env, android_sdk_for_smoke, 
     import sysconfig
     from pathlib import Path
 
-    from mobilerun_core import AsyncMobilerun
+    from mobilerun_core import LocalDevices
 
     import mobilerun_agents
-    from mobilerun_agents import AgentOperator, MobileConfig
+    from mobilerun_agents import MobileConfig, MobilerunAgent
     from mobilerun_agents.config.user_config import LLMProfile
 
     assert (
@@ -36,10 +36,9 @@ def test_installed_agent_operates_local_device(real_env, android_sdk_for_smoke, 
         config = MobileConfig()
         config.profiles["default"] = LLMProfile(provider=provider, model=model)
         monkeypatch.setattr("mobilerun_agents.config.loader.ConfigLoader.load", lambda: config)
-        async with AsyncMobilerun() as owner:
-            device = await owner.connect(serial, backend="local-android-adb")
+        async with await LocalDevices().get(serial, backend="local-android-adb") as device:
             try:
-                result = await AgentOperator().do(
+                result = await MobilerunAgent().do(
                     device, "Open the Settings app", max_steps=3, timeout=120
                 )
                 assert result.success, result

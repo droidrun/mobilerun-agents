@@ -6,6 +6,7 @@ import httpx
 import pytest
 from llama_index.core.base.llms.types import ToolCallBlock
 from llama_index.core.llms import ChatMessage, ChatResponse, MockLLM
+from mobilerun.core.operator.bindings import NATIVE_NAMES
 from mobilerun.models.screen import ScreenView
 
 from mobilerun_agents.agent.action_selector import LlamaIndexLLMSelector
@@ -13,7 +14,7 @@ from mobilerun_agents.agent.action_selector.llm.calls import InvalidResponse
 from mobilerun_agents.agent.action_selector.llm.factory import build_llm
 from mobilerun_agents.agent.action_selector.loader import default_setup
 from mobilerun_agents.agent.auth import key_variables
-from mobilerun_agents.agent.tools.registry import ToolRegistry
+from mobilerun_agents.agent.operators.consumers import prepare_tools
 from mobilerun_agents.agent.workflows.core.snapshot import StepSnapshot
 from mobilerun_agents.config.loader import ConfigLoader
 from mobilerun_agents.config.user_config import AgentConfig, LLMProfile, MobileConfig, ToolsConfig
@@ -23,7 +24,7 @@ from tests.unit.device_fixtures import fake_device
 
 def _turn(goal="Test"):
     device = fake_device()
-    registry = ToolRegistry.from_tools(device, (), ToolsConfig(), native_names={"wait"})
+    registry = prepare_tools(device, (), ToolsConfig(), native_names={"wait"})
     return Turn(goal, device=device, registry=registry, snapshot=StepSnapshot(ui=ScreenView()))
 
 
@@ -221,7 +222,7 @@ def test_native_adapters_preserve_decoded_arguments_and_reject_invalid_calls(
         return index
 
     turn = _turn(goal="Choose")
-    turn.registry = ToolRegistry.from_tools(turn.device, [choose], ToolsConfig())
+    turn.registry = prepare_tools(turn.device, [choose], ToolsConfig(), native_names=NATIVE_NAMES)
     llm = configured_selector(monkeypatch, provider, model).llm
     selector = LlamaIndexLLMSelector(llm, native_tool_api=api, config=AgentConfig(streaming=False))
     message = ChatMessage(

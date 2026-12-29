@@ -4,8 +4,9 @@ import pytest
 import yaml
 from click.testing import CliRunner
 from filelock import FileLock
+from mobilerun.cli.app import cli
 from mobilerun.cli.base import menu, prompts
-from mobilerun_core import AsyncMobilerun
+from mobilerun_core import LocalDevices
 from pydantic import ValidationError
 
 from mobilerun_agents.agent.auth import store
@@ -144,6 +145,89 @@ def test_unknown_yaml_provider_fails_during_config_load():
     result = invoke("configure", "show")
     assert result.exit_code == 1 and "Unknown provider" in result.output
     assert "private" in result.output and "agent profiles add --help" in result.output
+
+
+def test_configure_unknown_profile_points_to_profile_list():
+    result = invoke("configure", "a", "--selector", "none")
+
+    assert result.exit_code == 2
+    assert result.output == (
+        "Error: Unknown profile 'none' for selector in setup 'a'; "
+        "see `mobilerun agent profiles list`.\n"
+    )
+
+
+def test_configure_conflicting_roles_explains_valid_combinations():
+    result = invoke("configure", "a", "--selector", "local", "--planner", "local")
+
+    assert result.exit_code == 2
+    assert result.output == "Error: Choose either a selector or both a planner and an executor.\n"
+
+
+def test_profile_add_invalid_base_url_names_field():
+    result = invoke(
+        "profiles",
+        "add",
+        "local",
+        "--provider",
+        "openai_like",
+        "--model",
+        "custom",
+        "--base-url",
+        "invalid-endpoint",
+    )
+
+    assert result.exit_code == 2
+    assert (
+        result.output
+        == "Error: base_url: Input should be a valid URL, relative URL without a base.\n"
+    )
+
+
+def test_configure_invalid_yaml_names_field_without_value():
+    path = ConfigLoader.get_user_config_path()
+    path.parent.mkdir(parents=True)
+    path.write_text("agent: {max_steps: fixture-secret}\n", encoding="utf-8")
+
+    result = invoke("configure", "show")
+
+    assert result.exit_code == 1
+    assert result.output == (
+        "Error: agent.max_steps: Input should be a valid integer, unable to parse string as an integer.\n"
+    )
+
+
+def test_configure_invalid_yaml_profile_reports_first_error():
+    path = ConfigLoader.get_user_config_path()
+    path.parent.mkdir(parents=True)
+    path.write_text(
+        "profiles: {local: {provider: ollama, model: local, vision: fixture-secret}}\n",
+        encoding="utf-8",
+    )
+
+    result = invoke("configure", "show")
+
+    assert result.exit_code == 1
+    assert result.output == (
+        "Error: profiles.local.provider: Provider does not support decision profile settings.\n"
+    )
+
+
+def test_profile_remove_invalid_yaml_reference_hides_value():
+    path = ConfigLoader.get_user_config_path()
+    path.parent.mkdir(parents=True)
+    path.write_text("setups: {a: {selector: fixture-secret}}\n", encoding="utf-8")
+
+    result = invoke("profiles", "remove", "fixture")
+
+    assert result.exit_code == 2
+    assert result.output == (
+        "Error: Unknown profile in agents.yaml; see `mobilerun agent profiles list`.\n"
+    )
+
+
+def test_empty_profile_list_points_to_add():
+    assert ok("profiles", "list") == "No profiles yet. Run `mobilerun agent profiles add --help`.\n"
 
 
 def test_removed_planner_turn_limit_has_one_actionable_error():
@@ -403,6 +487,14 @@ def test_configure_default_picker_can_clear_default(monkeypatch):
     assert "default_setup" not in yaml.safe_load(ConfigLoader.get_user_config_path().read_text())
 
 
+def test_configure_remove_prompts_for_missing_name(monkeypatch):
+    add_llm("luna")
+    ok("configure", "fast", "--selector", "luna")
+    monkeypatch.setattr(menu, "is_interactive", lambda: True)
+    monkeypatch.setattr(menu, "text_prompt", lambda label: "fast")
+    assert "Setup removed: fast" in ok("configure", "remove")
+
+
 def test_configure_remove_current_default_reports_clearing():
     add_llm("luna")
     ok("configure", "fast", "--selector", "luna")
@@ -508,11 +600,11 @@ def test_run_on_old_config_has_one_actionable_error(monkeypatch):
     async def connect(*args, **kwargs):
         return fake_device()
 
-    monkeypatch.setattr(AsyncMobilerun, "connect", connect)
+    monkeypatch.setattr(LocalDevices, "get", connect)
     path = ConfigLoader.get_user_config_path()
     path.parent.mkdir(parents=True)
     path.write_text("agent: {selector: old-secret}\n")
-    result = invoke("run", "do something", "serial")
+    result = CliRunner().invoke(cli, ["agent", "run", "do something", "serial"])
     assert result.exit_code == 1
     assert result.output.strip() == (
         "Error: Config uses old keys; run: mobilerun agent profiles add … / agent configure …"

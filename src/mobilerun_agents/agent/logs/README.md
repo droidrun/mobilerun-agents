@@ -10,7 +10,7 @@
 - `memory.py` — debug-only memory details from selector inputs.
 - `setup.py` — CLI log routing and transport-level filtering.
 
-**Examples:** `configure_cli_logging(debug=True)` shows additional details on stderr; the final answer is on stdout. Set `MOBILERUN_LOG_LEVEL=debug` to include transport diagnostics.
+**Examples:** `configure_cli_logging(debug=True)` shows additional details on stderr. The Framework CLI prints the final answer. Set `MOBILERUN_LOG_LEVEL=debug` to include transport diagnostics.
 
 Debug shows a short memory summary per selection, even without recording. The console does not write memory files; recorded memory details live in `agent.json`.
 

@@ -1,11 +1,12 @@
 import asyncio
 
 import pytest
+import yaml
 from pydantic import ValidationError
 
 from mobilerun_agents.agent.action_selector.llm.models import MODELS
 from mobilerun_agents.config.loader import ConfigLoader
-from mobilerun_agents.config.user_config import PROVIDER_KINDS, MobileConfig
+from mobilerun_agents.config.user_config import PROVIDER_KINDS, MobileConfig, RecordingConfig
 from mobilerun_agents.config.utils.validation.errors import OldConfigKeys
 
 
@@ -141,6 +142,28 @@ def test_recording_environment_overrides_yaml(
     path.write_text(f"recording: {{enabled: {yaml_value}}}\n")
     monkeypatch.setenv("MOBILERUN_AGENT_RECORDING_ENABLED", env_value)
     assert ConfigLoader.load(str(path)).recording.enabled is expected
+
+
+@pytest.fixture
+def non_default_recording_settings():
+    defaults = RecordingConfig().model_dump(exclude={"enabled"})
+    settings = {name: not value for name, value in defaults.items()}
+    validated = RecordingConfig.model_validate(settings).model_dump(exclude={"enabled"})
+    assert all(validated[name] != default for name, default in defaults.items())
+    return settings
+
+
+@pytest.mark.parametrize(("file_enabled", "env_enabled"), [(False, "true"), (True, "false")])
+def test_recording_environment_preserves_other_settings(
+    monkeypatch, tmp_path, non_default_recording_settings, file_enabled, env_enabled
+):
+    path = tmp_path / "agents.yaml"
+    path.write_text(
+        yaml.safe_dump({"recording": {"enabled": file_enabled, **non_default_recording_settings}})
+    )
+    monkeypatch.setenv("MOBILERUN_AGENT_RECORDING_ENABLED", env_enabled)
+    recording = ConfigLoader.load(str(path)).recording
+    assert recording.model_dump(exclude={"enabled"}) == non_default_recording_settings
 
 
 def test_recording_environment_applies_without_yaml(monkeypatch):

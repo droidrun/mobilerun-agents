@@ -7,9 +7,8 @@ from copy import copy
 from dataclasses import dataclass
 from typing import Any
 
-from mobilerun.core.extensions import Extension
 from mobilerun.core.extensions import Tool as FrameworkTool
-from mobilerun_core import AsyncDevice
+from mobilerun.core.operator.bindings import BoundAction
 from pydantic import BaseModel
 
 from mobilerun_agents.agent.workflows.core.snapshot import StepScreen
@@ -22,19 +21,6 @@ from ..utils.schema.arguments import argument_model
 from .registry_tool import RegistryTool
 
 # The model sees a closed subset with stricter options than the Python facade.
-_NATIVE_NAMES = (
-    "tap",
-    "tap_element",
-    "swipe",
-    "drag",
-    "type",
-    "key",
-    "wait",
-    "start_app",
-    "stop_app",
-    "list_apps",
-    "open_deep_link",
-)
 _NATIVE_FIELDS = {
     "swipe": ("x1", "y1", "x2", "y2", "ms"),
     "type": ("text", "clear"),
@@ -57,6 +43,7 @@ class ToolEntry:
     arguments: type[BaseModel] | None = None
     local: Tool | None = None
     extension: FrameworkTool | None = None
+    action: BoundAction | None = None
 
     def validate(self, arguments: dict[str, Any]) -> BaseModel:
         if self.extension is not None:
@@ -74,6 +61,11 @@ class ToolEntry:
             {
                 metadata.get_name(),
                 canonical,
+                *(
+                    {"vault__type_secret", "vault.type_secret", "type_secret"}
+                    if canonical == "extensions.credential_type_field"
+                    else ()
+                ),
                 model_name(canonical),
                 self.extension.name if self.extension else canonical,
             }
@@ -81,15 +73,12 @@ class ToolEntry:
 
     @classmethod
     def native(
-        cls, device: AsyncDevice, screen: StepScreen | None, names: Collection[str] | None
+        cls, actions: Collection[BoundAction], screen: StepScreen | None
     ) -> Iterator[ToolEntry]:
-        specs = AsyncDevice.native_actions()
-        for name in _NATIVE_NAMES:
-            if (names is not None and name not in names) or not device.supports(name):
-                continue
+        for spec in actions:
+            name = spec.name
             if name == "tap_element" and screen is None:
                 continue
-            spec = specs[name]
             if name == "tap_element":
                 arguments = argument_model(name, {"index": (int, ...)})
             elif name == "wait":
@@ -121,10 +110,13 @@ class ToolEntry:
                     )
                 ),
                 arguments,
+                action=spec,
             )
 
     @classmethod
     def from_local(cls, member: Tool, output: type[BaseModel] | None = None) -> ToolEntry:
+        if "device" in member.injected.values():
+            raise ValueError("Tools must be bound before registration")
         name = member.function.__name__
         arguments = member.arguments
         description = inspect.getdoc(member.function) or name
@@ -157,7 +149,7 @@ class ToolEntry:
         )
 
     @classmethod
-    def from_extension(cls, member: FrameworkTool, owner: Extension) -> ToolEntry:
+    def from_extension(cls, member: FrameworkTool) -> ToolEntry:
         return cls(
             RegistryTool(
                 ActionMetadata(
@@ -166,7 +158,7 @@ class ToolEntry:
                     description=member.description,
                     fn_schema=None,
                     input_schema=member.input_schema,
-                    source=f"extension:{owner.name}",
+                    source=f"extension:{member.canonical_name.partition('.')[0]}",
                 )
             ),
             extension=member,

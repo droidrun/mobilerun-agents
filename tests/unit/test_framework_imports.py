@@ -15,19 +15,34 @@ PUBLIC = {
     "mobilerun.cli.base.run": {"coro"},
     "mobilerun.cli.devices.base.device": {"device_command"},
     "mobilerun.config.settings": {"get_settings"},
-    "mobilerun.core.credentials": {"CredentialProvider"},
+    "mobilerun.core.operator.bindings": {
+        "RunFacts",
+        "Device",
+        "ObservationUnavailable",
+        "observation_callback",
+        "requires_device",
+        "DeviceDisconnectedError",
+        "BoundAction",
+        "InvalidOperation",
+    },
+    "mobilerun.core.operator.recording": {"check_recorder", "recording_session"},
     "mobilerun.core.extensions": {
         "Extension",
         "Tool",
         "ToolArgumentsError",
+        "ToolCall",
         "ToolCallInfo",
-        "compile_tools",
-        "get_function_declaration",
+        "is_credential",
+        "is_resource",
+        "run_tool",
         "tool_dispatch_guard",
     },
-    "mobilerun.core.mailbox": {"CloudMailbox", "Mailbox"},
-    "mobilerun.core.operator": {"Operator", "load_operator"},
-    "mobilerun.core.phone_number": {"CloudPhoneNumber", "PhoneNumber"},
+    "mobilerun.core.operator": {
+        "CloudAgentOperator",
+        "Operator",
+        "create_operator",
+        "load_operator",
+    },
     "mobilerun.core.runs": {
         "ActionRecording",
         "ScreenRecording",
@@ -41,8 +56,8 @@ PUBLIC = {
         "CloudAPIError",
         "CloudAuthRequired",
         "CloudResourceNotFound",
+        "CredentialError",
         "CredentialFormatError",
-        "CredentialNotFoundError",
         "MobilerunError",
         "PluginAPIVersionError",
     },
@@ -65,7 +80,7 @@ PUBLIC = {
     "mobilerun.macro.operator": {"MacroOperator", "PlayerOptions"},
     "mobilerun.macro.player": {"MacroPlayer"},
     "mobilerun.macro.utils": {"compare_states"},
-    "mobilerun.models": {"Fingerprint"},
+    "mobilerun.models": {"ExecutionResult", "Fingerprint"},
     "mobilerun.models.context": {"ContextItem", "JSONValue"},
     "mobilerun.models.recording": {
         "Fingerprint",
@@ -81,6 +96,7 @@ PUBLIC = {
         "image_dimensions",
     },
     "mobilerun.utils.prompts": {"PromptLoader"},
+    "mobilerun.utils.screen.masking": {"masking_resources"},
 }
 
 TEMPORARY = {
@@ -91,8 +107,9 @@ TEMPORARY = {
 def test_addon_imports_only_allowed_framework_apis():
     allowed = {f"{module}.{name}" for module, names in PUBLIC.items() for name in names}
     violations = []
-    for path in sorted(ROOT.rglob("*.py")):
-        relative = path.relative_to(ROOT).as_posix()
+    demo = Path(__file__).resolve().parents[1] / "demo" / "foreground_operator.py"
+    for path in [*sorted(ROOT.rglob("*.py")), demo]:
+        relative = path.relative_to(ROOT.parents[1]).as_posix()
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"), filename=str(path))):
             targets = []
             if isinstance(node, ast.Import):
@@ -114,8 +131,47 @@ def test_addon_imports_only_allowed_framework_apis():
                 ):
                     targets = [arg.value]
             for target in targets:
+                assert target.partition(".")[0] not in {
+                    "mobilerun_core",
+                    "mobilerun_core_local",
+                    "mobilerun_sdk",
+                }, (relative, node.lineno, target)
                 if target != "mobilerun" and not target.startswith("mobilerun."):
                     continue
                 if target not in allowed and target not in TEMPORARY.get(relative, set()):
                     violations.append(f"{relative}:{node.lineno}: {target}")
     assert not violations, "Non-public framework imports:\n" + "\n".join(violations)
+
+
+def test_addon_uses_public_framework_state():
+    from mobilerun.core.operator import Operator
+
+    shared = {"_resources", "_selection"}
+    private = shared | {name for name in vars(Operator()) if name.startswith("_")}
+    violations = []
+    for path in sorted(ROOT.rglob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        operator_nodes = {
+            node
+            for cls in ast.walk(tree)
+            if isinstance(cls, ast.ClassDef)
+            if any(ast.unparse(base).endswith("Operator") for base in cls.bases)
+            for node in ast.walk(cls)
+        }
+        for node in ast.walk(tree):
+            forbidden = private if node in operator_nodes else shared
+            if isinstance(node, ast.Attribute):
+                name = node.attr
+            elif (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Name)
+                and node.func.id == "getattr"
+                and len(node.args) >= 2
+                and isinstance(node.args[1], ast.Constant)
+            ):
+                name = node.args[1].value
+            else:
+                continue
+            if name in forbidden:
+                violations.append(f"{path.relative_to(ROOT)}:{node.lineno}: {ast.unparse(node)}")
+    assert not violations, "Private framework operator state:\n" + "\n".join(violations)

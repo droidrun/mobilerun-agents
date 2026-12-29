@@ -1,12 +1,12 @@
 """Own the explicit handoff option and route retries for that step."""
 
-from mobilerun_core import Action, AsyncDevice
+from mobilerun.core.operator.bindings import RunFacts
 
 from mobilerun_agents.agent.models.selection import Selection
 from mobilerun_agents.agent.models.turn import PromptMemory, TurnContext
 from mobilerun_agents.agent.tools.atomic import AtomicTool
 from mobilerun_agents.agent.tools.registry import ToolRegistry
-from mobilerun_agents.agent.workflows.core.state import AgentState
+from mobilerun_agents.agent.workflows.core.state import Action, AgentState
 from mobilerun_agents.config.prompts import render_prompt
 
 from .base import ActionSelector
@@ -35,7 +35,7 @@ class DelegatingSelector(ActionSelector):
     async def select(
         self,
         ctx: TurnContext[AgentState],
-        device: AsyncDevice,
+        facts: RunFacts,
         memory: PromptMemory[AgentState],
         registry: ToolRegistry,
     ) -> Selection:
@@ -43,10 +43,10 @@ class DelegatingSelector(ActionSelector):
         if state.current is None:
             raise ValueError("Selection requires a current observation")
         if state.retry_with_delegate and state.repairs:
-            return await self._select_delegate(ctx, device, memory, registry)
+            return await self._select_delegate(ctx, facts, memory, registry)
 
         selection = await self.primary.select(
-            ctx, device, memory, registry, extra=self._extra, intent=state.delegate_intent
+            ctx, facts, memory, registry, extra=self._extra, intent=state.delegate_intent
         )
         if selection.abstained:
             return selection
@@ -65,16 +65,16 @@ class DelegatingSelector(ActionSelector):
             return selection
         async with ctx.store.edit_state() as state:
             state.retry_with_delegate = True
-        return await self._select_delegate(ctx, device, memory, registry)
+        return await self._select_delegate(ctx, facts, memory, registry)
 
     async def _select_delegate(
         self,
         ctx: TurnContext[AgentState],
-        device: AsyncDevice,
+        facts: RunFacts,
         memory: PromptMemory[AgentState],
         registry: ToolRegistry,
     ) -> Selection:
-        selection = await self.delegate.select(ctx, device, memory, registry)
+        selection = await self.delegate.select(ctx, facts, memory, registry)
         if any(call.tool_name == "delegate" for call in selection.calls):
             raise InvalidResponse(
                 render_prompt("assets/prompts/delegate/invalid.jinja2", kind="recursive")

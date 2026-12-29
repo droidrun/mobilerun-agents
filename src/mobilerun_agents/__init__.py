@@ -11,7 +11,7 @@ from .agent.action_selector import (
     Vision,
 )
 from .agent.memory import BlockContext, StateBlock
-from .agent.operators import AgentOperator, ExternalOperator, PlanningOperator
+from .agent.operators import AgentOperator, ExternalOperator, MobilerunAgent, PlanningOperator
 from .agent.planner import LlamaIndexPlanner, Planner
 from .agent.tools import Tool, ToolRegistry, tool
 from .agent.workflows.agent import AgentWorkflow
@@ -37,6 +37,7 @@ def __getattr__(name: str) -> object:
 __all__ = [
     "ActionSelector",
     "AgentOperator",
+    "MobilerunAgent",
     "ExternalOperator",
     "PlanningOperator",
     "Planner",

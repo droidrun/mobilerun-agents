@@ -10,20 +10,21 @@ inventory = "my_agent.operator:InventoryOperator"
 ```
 
 The entry module must declare `PLUGIN_API_VERSION = 1`. The class must accept
-`extensions=` without other required arguments and implement `_execute`;
-`do()` handles preflight. Then run:
+`tools=` without other required arguments. If you override public `do()`,
+call `self.preflight(device)` on every run before binding actions. See the
+[standalone example](../../../../tests/demo/foreground_operator.py).
+After installing the plugin, run
 
 ```bash
 mobilerun plugins list
-mobilerun agent run --operator inventory "Open inventory"
+mobilerun agent run --operator inventory "Open inventory" emulator-5554
 ```
 
-The CLI loads the selected class and constructs it with `extensions=()`.
-`--operator` cannot be combined with `--setup`, `--vision`, `--mask`,
-`--mask-recording`, or `--full-evidence`; the plugin owns those behaviors.
-Configured `agent.mask_screens` or `recording.mask_recordings` also conflicts
-with `--operator`, because plugin masking cannot be verified.
-Python callers can use `ExternalOperator("inventory", extensions=[extension])`
+The Framework passes an empty tool selection to plugins without a CLI adapter,
+or `None` to select the hosted defaults for `CloudAgentOperator`. The selected
+operator controls masking and can supply its own CLI options. Run
+`mobilerun agent run --operator inventory --help` to see the available options.
+Python callers can use `ExternalOperator("inventory", tools=[extension])`
 from `mobilerun_agents.agent.operators` and call `do(device, goal)`. It loads
 the plugin lazily and delegates to one instance. Plugin code can use models
 or incur costs; inspect and trust it before running.
@@ -34,19 +35,63 @@ or incur costs; inspect and trust it before running.
 
 The workflow streams live data; the operator writes only `agent.json` into the recorded run. It stores sanitized thoughts, plans, memory, and tool choices linked to committed action IDs in the core `steps.jsonl`. Workflow contexts and prompt screenshots are not saved by the agent. If a successful workflow's output does not match the requested schema, `ExecutionResult.output` is `None`.
 
-Direct and planning operators borrow the caller's `AsyncDevice` and explicit `extensions=`. Use `do()` for instructions and `expect()` for typed verification. Framework tools are compiled once per run; add-on `@tool` declarations still go in `tools=`. The caller keeps ownership of the device and extensions.
+### Tool selection and compatibility
 
-An extension instance cannot be recorded by two concurrent runs. Use a separate instance per concurrent run, or use `record=False`.
+Use the same `tools=` list for LLMs and decision models, with an LLM for tools that require free text such as `tasks_run`.
 
-`record=` overrides `MOBILERUN_AGENT_RECORDING_ENABLED`, then `agents.yaml` (`recording.enabled`, default `true`). An enclosing recording veto takes priority. The default `ActionRecording` installs device hooks without taking extra screenshots. `full_evidence=True` also saves before/after screen evidence. Both outputs are raw by default. Use `mask_screens=True` / `--mask` for model input and `mask_recordings=True` / `--mask-recording` for operator-owned full evidence (`--full-evidence` on `agent run`). Each replaces password and held vault values in its UI tree text, descriptions and hints with `***` and blacks out their screenshot areas. Borrowed recordings keep their own `ScreenRecording(mask=...)` setting. To reuse hooks, pass an already-entered recorder for the same device with `recorder=` at construction or on a single `do()` call. Construct it with the same extension instances as the operator so extension calls are recorded and held values can be masked when enabled. The caller owns a borrowed recorder; the operator does not finalize or detach it or export a macro from it. For a run it creates, the operator publishes a versioned macro only after successful completion with replayable actions.
+An `Extension` bundles your own tools. Add the instance to `tools=` alongside any other selections.
+
+Everything you pass adds to the phone's standard actions. Name single phone actions, such as `phone.tap`, to limit the phone to these. Use `native_names=()` for an agent without phone actions. For example, `tools=[service, box.wait_for_otp]` exposes the custom service and the selected mailbox method alongside the phone actions. Completion and configured memory tools remain available.
+
+Select a device method using the same handle you pass to `do()`. For example, `MobilerunAgent(tools=[phone.tap], native_names={"wait"})` offers `tap` and `wait` when supported. Selecting `tools=[phone]` requests the full supported native catalog. Overlapping grants appear once. Framework applies the same checks to both forms and rejects raw reads such as `phone.screenshot_bytes` and methods from another handle. Replace old `device_tap` calls with `tap`. There is no generic `device_*` catalog.
+
+On a cloud phone, `tools=[tasks.run]` or `tools=[tasks]` offers `tasks_run`. The model supplies only `task`. Framework injects the preflight device ID. Remove any `device_id` or `deviceId` from existing calls. Local devices cannot start cloud tasks.
+
+An operator with `tasks` or `tasks.run` stays bound to the first device handle it passes preflight with. Reusing it with another handle fails, even if the device IDs match. For another phone, create a new operator or use `from copy import copy` and call `await copy(op).do(other_phone, goal)`. A copy keeps explicit selections such as `phone.tap`, so create a new operator with `other_phone.tap` if you selected a method on the first phone.
+
+Pass phone number and proxy handles through `tools=`. A number from `await AsyncPhoneNumberManager(client).get(number_id)` offers `phone_number_messages` and `phone_number_wait_for_code` for inbound SMS. The agent cannot send SMS. Keep the SDK client open during the run.
+
+An account proxy from `await AsyncConnectProxyManager(client).get(proxy_id)` adds `proxy_status`, which reads cached account status. Import `apply_proxy` to grant permission to apply that proxy to the run device.
+
+```python
+from mobilerun.core.proxy import apply_proxy
+from mobilerun_agents import MobilerunAgent
+
+status_only = MobilerunAgent(tools=[proxy], native_names=())
+apply_only = MobilerunAgent(tools=[apply_proxy(proxy)], native_names=())
+both = MobilerunAgent(tools=[number, proxy, apply_proxy(proxy)])
+```
+
+The `proxy_apply` grant covers only the selected account ID on the device handle checked at preflight. With `tools=[first, apply_proxy(second)]`, the agent can read status for `first` and apply only `second`. To inspect the device's current routing, call `await device.proxy_status()` in the host. Phone number and proxy grants require a local operator and are unavailable in hosted runs.
+
+Pass an individual credential with `tools=[login]` to add its credential tools alongside the phone actions. A bound mailbox method such as `tools=[box.wait_for_otp]` adds only that mailbox operation. To borrow a screen recorder, enter it with the operator's extensions and the same resources that contribute masking values. Mailbox resources need no masking entry. Framework resolves schema-3 `vault.type_secret` rows against selected Core credentials.
+
+### Migrating from 0.1.0
+
+- Replace `mobilerun_core.AsyncMobilerun` with Core 3's `LocalDevices` for local devices or `Devices` for cloud devices. Get a device with `await LocalDevices().get(serial)` or `await Devices().get(device_id)`.
+- For custom registries, call `ToolRegistry.from_tools(tools, tool_config, facts=...)` and use `registry.facts` in place of `registry.device`. Supply the operator's bound native actions, compiled extension tools, and blocked sends through `actions=`, `compiled=`, and `blocked_sends=`. Include completion explicitly when constructing a registry yourself.
+- Remove `indexed_tap_approval=` and imports from `mobilerun_agents.agent.approval`. Supply a repair agent to `MacroAgentOperator(agent=...)` to use the current screen to repair an indexed tap. Supply the phone actions the repair agent may use through its tool selection.
+
+Existing selectors that read `device.info().platform` and `device.state_provider.tree_supported` work unchanged. The selector receives read-only `RunFacts`, also available as `registry.facts`. Keep device actions in tools.
+
+Use `agent.with_masking(screen_resources=[login], mask_screens=True)` to mask an additional Core credential without granting its tools. Include the same credential instance in a borrowed screen recorder’s `resources=`.
+
+Direct and planning operators borrow the caller's `Device` and selected resources. Use `do()` for instructions and `expect()` for typed verification. Framework tools are compiled once per run. Pass plain async functions with docstrings and typed parameters or add-on `@tool` declarations in `tools=`. The caller keeps ownership of the device and extensions.
+
+Tools supplied through `tools=` appear with their arguments in `tool_call` recording rows, which macros omit.
+Pass credential references as arguments. The built-in `complete` and memory tools produce no recording rows.
+A caller's own `complete` records its message, `mask_recordings` leaves tool arguments visible, and
+`full_evidence=True` also captures the screen before and after each supplied tool call.
+
+`record=` overrides `MOBILERUN_AGENT_RECORDING_ENABLED`, then `agents.yaml` (`recording.enabled`, default `true`). An enclosing recording veto takes priority. The default `ActionRecording` installs device hooks without taking extra screenshots. `full_evidence=True` also saves before/after screen evidence. Both outputs are raw by default. Use `mask_screens=True` / `--mask` for model input and `mask_recordings=True` / `--mask-recording` for operator-owned full evidence (`--full-evidence` on `agent run`). Each replaces password fields and values of the selected credentials in its UI tree text, descriptions and hints with `***` and blacks out their screenshot areas. Masking requires credential values in memory. For cloud or file credentials, use `DictCredentials` instead or turn off both masking options. Macros reject these credentials before replay if either option is enabled. Borrowed recordings keep their own `ScreenRecording(mask=...)` setting. To reuse hooks, pass an already-entered recorder for the same device with `recorder=` at construction or on a single `do()` call. Use `extensions=operator.extensions` to record calls and `resources=[login]` to supply the same Core credential instance for masking. The caller owns a borrowed recorder; the operator does not finalize or detach it or export a macro from it. For a run it creates, the operator publishes a versioned macro only after successful completion with replayable actions.
 
 When masking is enabled, screenshots are withheld if the tree is unavailable or a sensitive region has unusable bounds. The tree and screenshot are separate device reads, so other sensitive content can still appear. Raw tap targets (for example `snapshot.element(i).text`) are not masked. See [Secrets](../../../../README.md#secrets).
 
 **Contents:**
 - `__init__.py` — public operator exports.
-- `agent.py` — `AgentOperator` for direct action selection.
+- `agent.py` — `MobilerunAgent` for direct action selection.
 - `planning.py` — `PlanningOperator` starts `PlanningWorkflow` with a planner and executor, or uses the default planning setup when either is not supplied.
-- `external.py` — `ExternalOperator` lazily loads one named `mobilerun.operators` entry point exporting a concrete base `Operator` subclass constructible with `extensions=` alone. It forwards `do()` to the same plugin instance, which validates the device pairing and returns its result unchanged.
+- `external.py` — `ExternalOperator` loads one named `mobilerun.operators` entry point exporting a concrete base `Operator` subclass constructible with `tools=` alone. Domain handles and methods bind at construction so later changes cannot retarget the plug-in. Other selections load lazily. It forwards `do()` to the same plugin instance, which validates the device pairing and returns its result unchanged.
 - `consumers.py` — builds per-run resources, consumes one event stream, and maps the workflow result to `ExecutionResult`.
 - `recording.py` — resolves opt-in policy and recorder ownership.
 - `evidence.py` — writes sanitized entries to `agent.json` atomically.

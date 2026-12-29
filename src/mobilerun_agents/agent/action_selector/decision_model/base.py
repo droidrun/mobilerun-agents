@@ -8,8 +8,8 @@ from dataclasses import dataclass, field, replace
 from typing import Any, Protocol
 from uuid import uuid4
 
+from mobilerun.core.operator.bindings import RunFacts
 from mobilerun.models.screen import ScreenView
-from mobilerun_core import Action, AsyncDevice
 
 from mobilerun_agents.agent.action_selector.base import ActionSelector
 from mobilerun_agents.agent.action_selector.llm.calls import InvalidResponse
@@ -23,7 +23,7 @@ from mobilerun_agents.agent.tools.atomic import (
 )
 from mobilerun_agents.agent.tools.helpers import visual_tool_names
 from mobilerun_agents.agent.tools.registry import ToolRegistry
-from mobilerun_agents.agent.workflows.core.state import AgentState, JevAbstention
+from mobilerun_agents.agent.workflows.core.state import Action, AgentState, JevAbstention
 from mobilerun_agents.config.loader import ConfigLoader
 from mobilerun_agents.config.prompts import render_prompt
 from mobilerun_agents.config.user_config import DecisionConfig, Vision
@@ -131,7 +131,7 @@ class DecisionSelector(ActionSelector):
     async def select(
         self,
         ctx: TurnContext[AgentState],
-        device: AsyncDevice,
+        facts: RunFacts,
         memory: PromptMemory[AgentState],
         registry: ToolRegistry,
         extra: tuple[AtomicTool, ...] = (),
@@ -153,7 +153,7 @@ class DecisionSelector(ActionSelector):
             ctx, snapshot, registry, vision=self.vision != "off"
         )
         ui = snapshot.ui
-        only = self.vision == "only" or not device.state_provider.tree_supported
+        only = self.vision == "only" or not facts.tree_supported
         screenshot = (
             await asyncio.to_thread(live.render_screenshot)
             if live is not None and self.vision != "off"

@@ -11,7 +11,7 @@ from PIL import Image
 
 from mobilerun_agents.agent.action_selector.llm.image import ModelImage
 from mobilerun_agents.agent.action_selector.llm.models import Capabilities
-from mobilerun_agents.agent.tools.registry import ToolRegistry
+from mobilerun_agents.agent.operators.consumers import prepare_tools
 from mobilerun_agents.agent.workflows.core.snapshot import StepScreen
 from mobilerun_agents.config.user_config import ToolsConfig
 from tests.unit.device_fixtures import FakeDriver, device_turn, execute_tool, fake_device
@@ -28,7 +28,7 @@ def test_normalized_model_endpoints_and_native_recorded_pixels(tmp_path):
         driver = screenshot_driver()
         async with fake_device(driver=driver) as device:
             opts = ScreenOptions(normalized=True)
-            screen = StepScreen(ScreenProvider(device, options=opts))
+            screen = StepScreen(ScreenProvider(device, options=opts).observe)
             snapshot = await screen.observe()
             assert not snapshot.ui.elements
             image = ModelImage.from_screen(screen.current(snapshot), Capabilities())
@@ -41,7 +41,7 @@ def test_normalized_model_endpoints_and_native_recorded_pixels(tmp_path):
                 image.geometry.to_device(1001, 500)
 
             async with ActionRecording(device, runs_dir=tmp_path) as recorder:
-                registry = ToolRegistry.from_tools(
+                registry = prepare_tools(
                     device,
                     (),
                     ToolsConfig(),

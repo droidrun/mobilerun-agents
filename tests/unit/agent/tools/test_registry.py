@@ -7,19 +7,19 @@ from uuid import UUID
 
 import pytest
 from llama_index.core.tools import ToolSelection
-from mobilerun.core.credentials import DictCredentials
 from mobilerun.core.extensions import (
     Extension,
     bind_atomic,
-    compile_tools,
-    function,
     tool_dispatch_guard,
+    tool_hooks,
 )
-from mobilerun.core.mailbox import Mailbox
-from mobilerun.core.phone_number import PhoneNumber
+from mobilerun.core.extensions import tool as extension_tool
+from mobilerun.core.operator import Operator
+from mobilerun.core.operator.bindings import NATIVE_NAMES
 from mobilerun.core.runs import ActionRecording
 from mobilerun.core.screen import ScreenProvider
 from mobilerun.macro import MacroPlayer, build_macro, load_macro
+from mobilerun_core.domains import DictCredentials
 from pydantic import (
     AfterValidator,
     AliasChoices,
@@ -34,10 +34,10 @@ from pydantic import (
 )
 from pydantic_core import PydanticCustomError, SchemaValidator, core_schema
 
+from mobilerun_agents.agent.operators.consumers import prepare_tools
 from mobilerun_agents.agent.tools.declarations.decorator import tool
 from mobilerun_agents.agent.tools.helpers.errors import tool_error_summary
 from mobilerun_agents.agent.tools.models.results import ActionResult
-from mobilerun_agents.agent.tools.registry import ToolRegistry
 from mobilerun_agents.agent.workflows.core.snapshot import StepScreen
 from mobilerun_agents.config.user_config import ToolsConfig
 from tests.unit.agent.action_selector.fixtures import Turn
@@ -58,23 +58,105 @@ def call(name, **arguments):
     return ToolSelection(tool_id="x", tool_name=name, tool_kwargs=arguments)
 
 
+@pytest.mark.anyio
+async def test_exported_completion_in_registry_stays_out_of_hooks():
+    from mobilerun.core.operator.bindings import RunFacts
+
+    from mobilerun_agents.agent.tools import ToolRegistry, complete
+    from mobilerun_agents.agent.tools.models.results import Completion
+
+    phone = fake_device()
+    registry = ToolRegistry.from_tools([complete], ToolsConfig(), facts=RunFacts.from_device(phone))
+    turn = Turn(device=phone, registry=registry)
+    calls = []
+
+    async def before(call):
+        calls.append(call.name)
+
+    async with tool_hooks(before=before):
+        result = await execute_tool(turn, "complete", success=True, message="private answer")
+
+    assert result == Completion(True, "private answer", None)
+    assert calls == []
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("fails", [False, True])
+@pytest.mark.parametrize(
+    "canonical, name", [("fixture.finish", "fixture__finish"), ("complete", "complete")]
+)
+async def test_supplied_tool_dispatches_validated_arguments_through_hooks(fails, canonical, name):
+    from workflows import Context
+
+    from mobilerun_agents.agent.tools.models.results import Completion
+
+    result = Completion(True, "fixture", None)
+    failure = RuntimeError("fixture error")
+    events = []
+    calls = []
+
+    async def finish(
+        count: Annotated[int, AfterValidator(lambda value: value + 1)],
+        ctx: Context,
+        label: str = "default",
+    ):
+        """Return the fixture completion."""
+        assert ctx is turn.ctx
+        assert (count, label) == (7, "default")
+        if fails:
+            raise failure
+        return result
+
+    finish.__name__ = canonical
+    phone = fake_device()
+    registry = prepare_tools(phone, [tool(finish)], ToolsConfig(), native_names=None)
+    turn = Turn(device=phone, registry=registry)
+
+    async def before(call):
+        calls.append(call)
+
+    async def after(event):
+        events.append(event)
+
+    async with tool_hooks(before=before, after=after):
+        if fails:
+            with pytest.raises(RuntimeError) as caught:
+                await execute_tool(turn, name, count=6)
+            assert caught.value is failure
+        else:
+            assert await execute_tool(turn, name, count=6) is result
+
+    [invocation] = calls
+    [event] = events
+    assert (invocation.name, invocation.canonical_name, invocation.source) == (
+        name,
+        canonical,
+        "local",
+    )
+    assert invocation.arguments == {"count": 7, "label": "default"}
+    assert event.call is invocation
+    assert event.result is (None if fails else result)
+    assert event.exception is (failure if fails else None)
+
+
 class Bench(Extension):
     default_name = "bench"
 
-    @function
+    @extension_tool
     async def ping(self, text: str) -> str:
         """Return the supplied bench label."""
         return text
 
 
-class Inbox(Mailbox):
+class Inbox(Extension):
+    cloud_native = True
     default_name = "email"
 
     @property
     def address(self) -> str | None:
         raise AssertionError("Tool discovery must not resolve the mailbox address")
 
-    @function
+    @extension_tool
     async def wait_for_code(
         self, *, sender: str | None = None, timeout: float = 60, after: datetime | None = None
     ) -> str:
@@ -82,13 +164,16 @@ class Inbox(Mailbox):
         return "482913"
 
 
-def registry(phone, *extensions, native_names=(), **options):
-    return ToolRegistry.from_tools(
+def registry(phone, *extensions, native_names=(), operator=None, **options):
+    if operator is not None:
+        operator.preflight(phone)
+    return prepare_tools(
         phone,
         (),
         ToolsConfig(),
         native_names=native_names,
         extensions=extensions,
+        operator=operator,
         **options,
     )
 
@@ -106,7 +191,7 @@ def test_native_allowlist_is_gated_by_capabilities_and_never_widened():
     phone = fake_device(driver=FakeDriver(supported={"tap", "uninstall_app"}))
     tools = registry(phone, native_names={"tap", "uninstall_app", "type"})
     assert set(tools.by_name) == {"tap", "complete"}
-    assert tools.device is phone
+    assert tools.facts.platform == phone.info().platform
 
 
 @pytest.mark.anyio
@@ -151,12 +236,10 @@ async def test_native_uses_core_dispatch_once_and_safe_failure(tmp_path):
 @pytest.mark.anyio
 async def test_projected_index_must_still_match_native_observation():
     driver = FakeDriver()
-    async with fake_device(
-        driver=driver, hitl_gate=lambda action, _: action == "device.tap_element"
-    ) as phone:
+    async with fake_device(driver=driver) as phone:
         observed = await phone.observe()
         phone.state_provider = ScriptedStateProvider(observed, replace(observed, elements=()))
-        screen = StepScreen(ScreenProvider(phone))
+        screen = StepScreen(ScreenProvider(phone).observe)
         snapshot = await screen.observe()
         tools = registry(phone, native_names={"tap", "tap_element"}, screen=screen)
         turn = Turn(device=phone, registry=tools, snapshot=snapshot)
@@ -171,14 +254,11 @@ async def test_index_projection_cannot_dispatch_on_another_core_handle():
     left = FakeDriver(device_id="left")
     right = FakeDriver(device_id="right")
 
-    def approve(action, _):
-        return action == "device.tap_element"
-
     async with (
-        fake_device(driver=left, hitl_gate=approve) as phone,
-        fake_device(driver=right, hitl_gate=approve) as other,
+        fake_device(driver=left) as phone,
+        fake_device(driver=right) as other,
     ):
-        screen = StepScreen(ScreenProvider(other))
+        screen = StepScreen(ScreenProvider(other).observe)
         snapshot = await screen.observe()
         tools = registry(phone, native_names={"tap_element"}, screen=screen)
         turn = Turn(device=phone, registry=tools, snapshot=snapshot)
@@ -192,7 +272,7 @@ async def test_index_projection_cannot_dispatch_on_another_core_handle():
 async def test_coordinate_dispatch_uses_pinned_native_pixels():
     driver = FakeDriver()
     async with fake_device(driver=driver) as phone:
-        screen = StepScreen(ScreenProvider(phone))
+        screen = StepScreen(ScreenProvider(phone).observe)
         snapshot = await screen.observe()
         tools = registry(phone, native_names={"tap"}, screen=screen)
         turn = Turn(device=phone, registry=tools, snapshot=snapshot)
@@ -228,11 +308,12 @@ def test_excluded_alias_cannot_hide_a_collision():
 
     service = Bench()
     with pytest.raises(ValueError, match="Duplicate tool name"):
-        ToolRegistry.from_tools(
+        prepare_tools(
             fake_device(),
             (bench__ping,),
             ToolsConfig(exclude=["bench.ping"]),
             extensions=(service,),
+            native_names=NATIVE_NAMES,
         )
 
 
@@ -241,9 +322,14 @@ async def test_bound_vault_types_on_its_device_handle():
     driver = FakeDriver()
     data = {"work": "fixture-credential-value"}
     async with fake_device(driver=driver) as phone:
-        tools = registry(phone, DictCredentials(data, device=phone))
+        tools = registry(phone, operator=Operator(tools=[await DictCredentials(data).get("/work")]))
         assert (
-            await execute_tool(Turn(device=phone, registry=tools), "vault__type_secret_work")
+            await execute_tool(
+                Turn(device=phone, registry=tools),
+                "credential_type_field",
+                id="/work",
+                field="password",
+            )
         ).success
         assert [name for name, *_ in driver.calls].count("input_text") == 1
 
@@ -255,32 +341,27 @@ async def test_stale_vault_catalog_cannot_dispatch_on_either_device():
     data = {"work": "fixture-credential-value"}
     async with fake_device(driver=left) as phone, fake_device(driver=right) as other:
         assert phone is not other and phone.device_id == other.device_id
-        vault = DictCredentials(data, device=phone)
-        stale = compile_tools((DictCredentials(data, device=other),))
-        # Exercise the obsolete call shape: callers must not be able to inject a catalog.
-        try:
-            tools = ToolRegistry.from_tools(
-                phone, (), ToolsConfig(), extensions=(vault,), extension_tools=stale
-            )
-        except TypeError as error:
-            assert "extension_tools" in str(error)
-        else:
-            await execute_tool(Turn(device=phone, registry=tools), "vault__type_secret_work")
-            # Report verbs only so synthetic credential values never enter test output.
-            assert [name for name, *_ in left.calls + right.calls] == []
-            pytest.fail("Registry accepted a stale compiled vault catalog")
+        from mobilerun.errors.operators import ExtensionBindError
+
+        from mobilerun_agents import MobilerunAgent
+
+        owner = MobilerunAgent(tools=[await DictCredentials(data).get("/work")])
+        owner.preflight(other)
+        with pytest.raises(ExtensionBindError):
+            await owner.do(phone, "check")
         assert left.calls == right.calls == []
 
 
 @pytest.mark.anyio
 async def test_unbound_vault_still_offers_metadata_but_cannot_type():
     driver = FakeDriver()
-    async with fake_device(driver=driver) as phone:
-        tools = registry(phone, DictCredentials({"work": "fixture-credential-value"}))
-        turn = Turn(device=phone, registry=tools)
-        metadata = await execute_tool(turn, "vault__list")
-        assert metadata.success and "work" in metadata.summary
-        assert not (await execute_tool(turn, "vault__type_secret_work")).success
+    async with fake_device(driver=driver):
+        owner = Operator(tools=[await DictCredentials({"work": "fixture"}).get("/work")])
+        assert "work" in str(await owner.context())
+        from mobilerun.errors.tools import ToolInvocationError
+
+        with pytest.raises(ToolInvocationError):
+            await owner.tools()[0].invoke({"id": "/work", "field": "password"})
         assert driver.calls == []
 
 
@@ -289,11 +370,14 @@ async def test_credential_atomic_records_reference_not_value(tmp_path):
     marker = "fixture-credential-value"
     driver = FakeDriver()
     async with fake_device(driver=driver) as phone:
-        vault = DictCredentials({"work": marker}, device=phone)
-        async with ActionRecording(phone, runs_dir=tmp_path, extensions=[vault]) as rec:
-            tools = registry(phone, vault, native_names={"type"})
+        vault = await DictCredentials({"work": marker}).get("/work")
+        owner = Operator(tools=[vault])
+        async with ActionRecording(phone, runs_dir=tmp_path, extensions=owner.extensions) as rec:
+            tools = registry(phone, operator=owner, native_names={"type"})
             turn = Turn(device=phone, registry=tools)
-            assert (await execute_tool(turn, "vault__type_secret_work")).success
+            assert (
+                await execute_tool(turn, "credential_type_field", id="/work", field="password")
+            ).success
             assert (await execute_tool(turn, "type", text="ordinary")).success
     text = (rec.run_dir / "steps.jsonl").read_text()
     assert marker not in text
@@ -333,23 +417,27 @@ async def test_recorded_credential_alias_builds_and_replays_against_same_vault(
                 "example.app": {"work": {"password": marker if state == "packaged" else "unused"}},
             }
         )
-        names = {
-            "simple": "vault__type_secret_work",
-            "packaged": "vault__type_secret__encoded_p6578616d706c652e617070_n776f726b",
-            "unscoped": "vault__type_secret__encoded_u_n776f726b",
-        }
-        vault = DictCredentials(data, device=phone)
-        async with ActionRecording(phone, runs_dir=tmp_path, extensions=[vault]) as rec:
-            tools = registry(phone, vault)
+        identifier = f'{expected_args.get("package", "")}/{expected_args["name"]}'
+        credential = await DictCredentials(data).get(identifier)
+        owner = Operator(tools=[credential])
+        async with ActionRecording(phone, runs_dir=tmp_path, extensions=owner.extensions) as rec:
+            tools = registry(phone, operator=owner)
             turn = Turn(device=phone, registry=tools)
-            assert (await execute_tool(turn, names[state])).success
+            assert (
+                await execute_tool(turn, "credential_type_field", id=identifier, field="password")
+            ).success
         steps_path = rec.run_dir / "steps.jsonl"
         assert marker not in steps_path.read_text()
         macro_path = build_macro(steps_path, "vault-input")
         steps = load_macro(macro_path)
-        assert await MacroPlayer(phone, extensions=(vault,)).replay_macro(steps)
+        assert await MacroPlayer(
+            phone, extensions=owner.extensions, resources=[credential]
+        ).replay_macro(steps)
         assert [step.action.arguments for step in steps] == [
-            {"name": "vault.type_secret", "arguments": expected_args}
+            {
+                "name": "extensions.credential_type_field",
+                "arguments": {"id": identifier, "field": "password"},
+            }
         ]
         assert marker not in macro_path.read_text()
     assert typed == [True, True]
@@ -363,7 +451,7 @@ async def test_recorded_extension_input_alias_replays(tmp_path, monkeypatch):
     class Service(Extension):
         default_name = "bench"
 
-        @function
+        @extension_tool
         async def ping(
             self,
             text: Annotated[str, Field(alias="wireText", serialization_alias="outText")],
@@ -402,7 +490,7 @@ async def test_recorded_atomic_input_alias_builds_and_replays(tmp_path, monkeypa
     class Service(Extension):
         default_name = "bench"
 
-        @function(to_atomic=choices)
+        @extension_tool(to_atomic=choices)
         async def ping(
             self,
             text: Annotated[str, Field(validation_alias="wireText", serialization_alias="outText")],
@@ -435,7 +523,7 @@ async def test_opaque_atomic_records_underlying_extension_call(tmp_path, monkeyp
         return (fixed,)
 
     class Service(Bench):
-        @function(to_atomic=opaque)
+        @extension_tool(to_atomic=opaque)
         async def fixed(self) -> None:
             """Perform an opaque action with the same name as its alias."""
 
@@ -456,27 +544,22 @@ async def test_opaque_atomic_records_underlying_extension_call(tmp_path, monkeyp
     assert [step.action.arguments["name"] for step in steps] == ["bench.fixed", "bench.ping"]
 
 
-def test_instance_attribute_cannot_expose_phone_number_send(monkeypatch):
-    class Number(PhoneNumber):
-        phone_number = None
-        id = "fixture-number"
-        device_id = None
+@pytest.mark.parametrize("shadow", [False, True])
+def test_cloud_extension_send_alias_stays_blocked(monkeypatch, shadow):
+    class Number(Extension):
+        cloud_native = True
 
-        @function
-        async def messages(self, *, after: datetime | None = None) -> list[str]:
+        @extension_tool
+        async def messages(self) -> list[str]:
             return []
 
-        async def wait_for_code(
-            self, *, sender: str | None = None, timeout: float = 60, after: datetime | None = None
-        ) -> str:
-            return "482913"
-
-        @function(name="deliver")
+        @extension_tool(name="deliver")
         async def send(self, to: str, text: str) -> None:
             pytest.fail("Sending must not reach the service")
 
     number = Number(name="sms")
-    monkeypatch.setattr(number, "send", None)
+    if shadow:
+        monkeypatch.setattr(number, "send", None)
     tools = registry(fake_device(), number)
     assert "sms__deliver" not in tools.by_name
     assert "sms__messages" in tools.by_name
@@ -485,14 +568,14 @@ def test_instance_attribute_cannot_expose_phone_number_send(monkeypatch):
 @pytest.mark.anyio
 async def test_mailbox_public_send_name_stays_blocked():
     class Outbox(Inbox):
-        @function(name="send")
+        @extension_tool(name="send")
         async def deliver(self) -> None:
             pytest.fail("Sending must not reach the service")
 
     outbox = Outbox()
 
     class Relay(Bench):
-        @function
+        @extension_tool
         async def forward(self) -> None:
             await outbox.deliver()
 
@@ -509,13 +592,13 @@ async def test_bad_args_never_write_a_row_and_nested_dispatch_is_guarded(tmp_pat
     seen = []
 
     class Parent(Bench):
-        @function
+        @extension_tool
         async def nested(self) -> bool:
             """Call another declared tool once."""
             await self.ping("ready")
             return False
 
-        @function
+        @extension_tool
         async def broken(self) -> None:
             """Fail inside the call."""
             raise RuntimeError("fixture failure")
@@ -543,17 +626,17 @@ async def test_bad_args_never_write_a_row_and_nested_dispatch_is_guarded(tmp_pat
 @pytest.mark.parametrize("send_name", ["send", "deliver", "messages"])
 async def test_mailbox_reads_are_available_but_send_stays_blocked(send_name):
     class Recovery(Inbox):
-        @function(name="fetch_pin")
+        @extension_tool(name="fetch_pin")
         async def wait_for_code(self) -> str:
             """Simulate a verification read."""
             return "482913"
 
-        @function
+        @extension_tool
         async def status(self) -> str:
             """Report availability."""
             return "ready"
 
-        @function(name=send_name)
+        @extension_tool(name=send_name)
         async def send(self) -> None:
             """Simulate an outbound dispatch."""
             pytest.fail("Sending must not reach the service")
@@ -561,12 +644,12 @@ async def test_mailbox_reads_are_available_but_send_stays_blocked(send_name):
     recovery = Recovery(name="recovery")
 
     class Relay(Bench):
-        @function
+        @extension_tool
         async def attempt(self) -> str:
             """Read a code through another tool."""
             return await recovery.wait_for_code()
 
-        @function
+        @extension_tool
         async def outbound(self) -> None:
             """Attempt a forbidden nested send."""
             await recovery.send()
@@ -587,16 +670,16 @@ async def test_nested_send_cannot_call_an_overridden_base_alias():
     sent = []
 
     class BaseInbox(Inbox):
-        @function(name="base_delivery")
+        @extension_tool(name="base_delivery")
         async def send(self) -> None:
             sent.append(True)
 
     class CustomInbox(BaseInbox):
-        @function(name="delivery")
+        @extension_tool(name="delivery")
         async def send(self) -> None:
             await super().send()
 
-        @function
+        @extension_tool
         async def forward(self) -> None:
             await super().send()
 
@@ -611,7 +694,7 @@ async def test_local_extension_send_is_model_callable():
     class LocalOutbox(Extension):
         default_name = "email"
 
-        @function
+        @extension_tool
         async def send(self, text: str) -> str:
             """Send a label to an in-memory display."""
             return f"Displayed {text}"
@@ -621,22 +704,6 @@ async def test_local_extension_send_is_model_callable():
         assert "email__send" in tools.by_name
         result = await execute_tool(Turn(device=phone, registry=tools), "email__send", text="ready")
         assert result.success and "Displayed ready" in result.summary
-
-
-@pytest.mark.anyio
-async def test_native_deep_link_rejects_dangerous_or_credential_bearing_urls():
-    driver = FakeDriver()
-    async with fake_device(driver=driver) as phone:
-        tools = registry(phone, native_names={"open_deep_link"})
-        turn = Turn(device=phone, registry=tools)
-        for url in ("file:///outside", "javascript:invalid", "https://user:pass@example.invalid"):
-            result = await execute_tool(turn, "open_deep_link", deep_link=url)
-            assert not result.success and url not in result.summary
-        assert driver.calls == []
-        assert (
-            await execute_tool(turn, "open_deep_link", deep_link="https://example.invalid")
-        ).success
-        assert [entry[0] for entry in driver.calls] == ["open_deep_link"]
 
 
 def test_validation_summary_omits_input_controlled_keys_and_values():

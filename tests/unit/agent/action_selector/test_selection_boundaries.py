@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock
 import pytest
 from llama_index.core.base.llms.types import ChatMessage, ChatResponse, TextBlock, ToolCallBlock
 from llama_index.core.llms import MockLLM
+from mobilerun.core.operator.bindings import NATIVE_NAMES
 from mobilerun.models.screen import ScreenView
 from openinference.instrumentation import TracerProvider
 from pydantic import BaseModel
@@ -14,8 +15,8 @@ from mobilerun_agents.agent.action_selector import LlamaIndexLLMSelector
 from mobilerun_agents.agent.action_selector.llm import parsing
 from mobilerun_agents.agent.action_selector.llm.calls import InvalidResponse, achat
 from mobilerun_agents.agent.logs.memory import MemoryDetail
+from mobilerun_agents.agent.operators.consumers import prepare_tools
 from mobilerun_agents.agent.tools.declarations.decorator import tool
-from mobilerun_agents.agent.tools.registry import ToolRegistry
 from mobilerun_agents.agent.workflows.core.snapshot import StepSnapshot
 from mobilerun_agents.config.loader import ConfigLoader
 from mobilerun_agents.config.user_config import (
@@ -30,7 +31,7 @@ from tests.unit.device_fixtures import fake_device
 
 def _turn(goal="Test"):
     device = fake_device()
-    registry = ToolRegistry.from_tools(device, (), ToolsConfig(), native_names={"wait"})
+    registry = prepare_tools(device, (), ToolsConfig(), native_names={"wait"})
     return Turn(goal, device=device, registry=registry, snapshot=StepSnapshot(ui=ScreenView()))
 
 
@@ -48,7 +49,7 @@ async def nested(values: list[dict[str, Literal["a", "b"]]] | None) -> None:
 
 def _schema(fn):
     device = fake_device()
-    registry = ToolRegistry.from_tools(device, (tool(fn),), ToolsConfig(), native_names=())
+    registry = prepare_tools(device, (tool(fn),), ToolsConfig(), native_names=())
     return registry.by_name[fn.__name__].metadata.get_parameters_dict()
 
 
@@ -117,7 +118,7 @@ def test_reasoning_and_tool_arguments_stay_separate(protocol):
         """Type the requested text."""
 
     turn = _turn(goal="Type")
-    turn.registry = ToolRegistry.from_tools(turn.device, [type], ToolsConfig(), native_names=())
+    turn.registry = prepare_tools(turn.device, [type], ToolsConfig(), native_names=())
     result = asyncio.run(
         turn.select(
             LlamaIndexLLMSelector(
@@ -198,8 +199,8 @@ def _select(turn, selector):
 @pytest.mark.parametrize("output", [{"count": "not an integer"}, None])
 def test_typed_completion_defers_output_validation(native, output):
     turn = _turn()
-    turn.registry = ToolRegistry.from_tools(
-        turn.device, [], ToolsConfig(), output_model=RequiredOutput
+    turn.registry = prepare_tools(
+        turn.device, [], ToolsConfig(), output_model=RequiredOutput, native_names=NATIVE_NAMES
     )
     arguments = {"success": True, "message": "Found it", "output": output}
     llm = _llm(("complete", arguments), native=native)
@@ -232,8 +233,8 @@ def test_typed_completion_defers_output_validation(native, output):
 )
 def test_typed_completion_rejects_bad_dispatch_arguments(native, invalid):
     turn = _turn()
-    turn.registry = ToolRegistry.from_tools(
-        turn.device, [], ToolsConfig(), output_model=RequiredOutput
+    turn.registry = prepare_tools(
+        turn.device, [], ToolsConfig(), output_model=RequiredOutput, native_names=NATIVE_NAMES
     )
     arguments = {"success": True, "message": "Found it", "output": {"count": 1}, **invalid}
     selector = LlamaIndexLLMSelector(
