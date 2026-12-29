@@ -6,6 +6,10 @@ Run model-guided tasks and guarded macro replay on Mobilerun devices.
 
 Use a default agent setup, an open emulator, and an existing mailbox. Install this add-on with Framework 2.0 and Core 3.
 
+```sh
+pip install "mobilerun-agents>=0.2.0,<0.3"
+```
+
 ```python
 from mobilerun_agents import MobilerunAgent
 from mobilerun_core import LocalDevices, Mailboxes

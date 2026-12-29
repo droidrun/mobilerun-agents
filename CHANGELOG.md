@@ -1,10 +1,11 @@
 # Changelog
 
-## Unreleased
+## 0.2.0
 
 - Require Framework 2.0. Pass Core credential handles in `tools=[login]` on agents and macros. Existing schema-3 `vault.type_secret` rows replay with selected Core credentials.
 - Replace `extensions=` with `tools=` in operator calls and plugin constructors. Use `@tool` from `mobilerun.core.extensions` in place of `@function`.
 - Rename `with_masking(screen_extensions=...)` to `with_masking(screen_resources=...)`. A macro handoff with credentials requires a built-in agent even when replay records only actions.
+- Preserve all other recording settings, including `mask_recordings`, when `MOBILERUN_AGENT_RECORDING_ENABLED` overrides `recording.enabled`.
 
 - Give decision models choices for domain tools and for your own functions with only optional free-form parameters.
 
@@ -25,6 +26,8 @@
 - Persist the framework's `ScreenView` in each step. Keep the native observation and model screenshots outside workflow state; use the active observation for indexed taps and coordinate grounding.
 - Reuse core's `Action` for candidate and history data, `DeviceDescriptor` for device identity and backend metadata, and `InstalledApp` for app IDs and labels.
 - The Framework starts installed operators through `mobilerun agent run` and prints the answer, step count, and recording path when available. This add-on supplies the default `agent` operator and its options. `--config` selects device settings; `--agent-config` selects agent settings. `agent run` executes without per-action approval, within its configured tools and extensions and, for a cloud phone, the permissions of its scoped API key. Commands such as `device cloud resume` handle their own confirmation.
+- Report actionable setup and profile errors and keep raw configuration values out of validation messages.
+- Enforce framework device grants for explicitly selected actions, including proxy application, and block sends through selected domain handles.
 - Move `mobilerun agent task trajectory` to the framework's `mobilerun task trajectory` command.
 - Declare Mobilerun plugin API version 1 in add-on entry-point modules.
 - Give LLM executors text-only chat history for accepted selections. The default memory budget is now 50,000 tokens, with 70% for chat history and a lower effective budget for models with smaller context windows. Keep `last_step` for action feedback; the older `history` block is opt-in.
