@@ -2,16 +2,17 @@ import asyncio
 import json
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from mobilerun.core.extensions import (
     Extension,
     ToolCall,
     compile_tools,
-    function,
     run_tool,
     tool_dispatch_guard,
 )
+from mobilerun.core.extensions import tool as extension_tool
 from mobilerun.core.operator import Operator
 from mobilerun.core.runs import ActionRecording, ScreenRecording, recording_scope
 from mobilerun.errors.tools import ToolInvocationError
@@ -19,9 +20,11 @@ from mobilerun.macro import MacroError, MacroOperator, build_macro, load_macro
 from mobilerun.macro.errors import MacroSecretError
 from mobilerun.macro.player import MacroPlayer
 from mobilerun.models.results import ExecutionResult
-from mobilerun_core.domains import DictCredentials
+from mobilerun_core.domains import DictCredentials, FileCredential
 from mobilerun_core.models.elements import PhoneState
 from mobilerun_core.testing import FakeMailbox
+from mobilerun_sdk.sdk import AsyncCredential
+from PIL import Image
 from pydantic import BaseModel
 
 from mobilerun_agents import MobilerunAgent, Selection
@@ -70,16 +73,9 @@ class Repair(Operator):
         return ExecutionResult(success=self.success, device="fake", steps=len(self.taps))
 
 
-def test_macro_legacy_extensions_warn_and_preserve_mailbox_tools():
-    mailbox = FakeMailbox()
-
-    with pytest.warns(DeprecationWarning, match="pass the same items in tools=") as caught:
-        legacy = MacroAgentOperator(extensions=[mailbox])
-
-    (warning,) = caught
-    assert Path(warning.filename).resolve() == Path(__file__).resolve()
-    current = MacroAgentOperator(tools=[mailbox])
-    assert legacy.selection == current.selection == (mailbox,)
+def test_macro_rejects_extensions():
+    with pytest.raises(TypeError, match="extensions"):
+        MacroAgentOperator(extensions=[])
 
 
 class Output(BaseModel):
@@ -381,16 +377,15 @@ async def test_replay_owned_recording_receives_credentials_without_changing_borr
     assert result.success
 
 
-@pytest.mark.anyio
-async def test_replay_masks_password_and_handoff_vault_in_owned_evidence(write_macro):
-    from io import BytesIO
+_EXPECTED = dict(fp("example.app"), elements=["class:EditText", "class:TextView"])
 
-    from PIL import Image
+
+def credential_driver():
+    from io import BytesIO
 
     image = BytesIO()
     Image.new("RGB", (100, 200), "white").save(image, format="PNG")
     driver = FakeDriver(screenshot_bytes=image.getvalue())
-    driver.ui_tree["a11y_tree"][0].update(text="private-password", isPassword=True)
     driver.ui_tree["a11y_tree"].append(
         {
             "className": "TextView",
@@ -398,8 +393,22 @@ async def test_replay_masks_password_and_handoff_vault_in_owned_evidence(write_m
             "boundsInScreen": {"left": 40, "top": 20, "right": 70, "bottom": 40},
         }
     )
-    expected = dict(fp("example.app"), elements=["class:EditText", "class:TextView"])
-    source = write_macro([tap(1, 50, expected, expected)])
+    return driver
+
+
+def leaked_files(result):
+    return [
+        path.name
+        for path in Path(result.trajectory_path).rglob("*")
+        if path.is_file() and b"handoff-secret" in path.read_bytes()
+    ]
+
+
+@pytest.mark.anyio
+async def test_replay_masks_password_and_handoff_vault_in_owned_evidence(write_macro):
+    driver = credential_driver()
+    driver.ui_tree["a11y_tree"][0].update(text="private-password", isPassword=True)
+    source = write_macro([tap(1, 50, _EXPECTED, _EXPECTED)])
     async with fake_device(driver=driver) as phone:
         vault = await DictCredentials({"login": "handoff-secret"}).get("/login")
         result = await operator(source, MobilerunAgent(tools=[vault]), mask_recordings=True).do(
@@ -413,6 +422,175 @@ async def test_replay_masks_password_and_handoff_vault_in_owned_evidence(write_m
         assert "handoff-secret" not in screen.read_text()
         with Image.open(screen.with_suffix(".png")) as pixels:
             assert pixels.getpixel((15, 25)) == pixels.getpixel((45, 25)) == (0, 0, 0)
+
+
+class ScreenProbe(ActionSelector):
+    def __init__(self, *actions):
+        self.views = []
+        self.calls = iter(
+            (
+                *actions,
+                SelectedCall(
+                    tool_id="done",
+                    tool_name="complete",
+                    tool_kwargs={"success": True, "message": "done", "output": {"title": "ok"}},
+                ),
+            )
+        )
+
+    async def select(self, ctx, device, memory, registry):
+        ui = (await ctx.store.get_state()).current.ui
+        self.views.append("handoff-secret" in ui.model_dump_json())
+        return Selection(thought="handoff-secret", calls=[next(self.calls)])
+
+
+@pytest.fixture(params=["cloud", "file"])
+def unheld_credential(request, tmp_path):
+    if request.param == "cloud":
+        return AsyncCredential(
+            None,
+            "app",
+            "login",
+            info=SimpleNamespace(
+                id="owner", credential_name="login", fields=[SimpleNamespace(field_type="password")]
+            ),
+        )
+    return FileCredential(tmp_path / "private.yaml", "app", "login", ["password"])
+
+
+@pytest.mark.anyio
+async def test_unheld_credential_allows_unmasked_handoff(write_macro, unheld_credential):
+    source = write_macro([tap(1, 50)])
+    probe = ScreenProbe()
+    replay = operator(source, MobilerunAgent(probe), tools=[unheld_credential])
+    async with fake_device(driver=credential_driver()) as phone:
+        result = await replay.do(phone, "read", output=Output)
+    assert result.success, result.answer
+    assert probe.views == [True]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("record", [False, True])
+@pytest.mark.parametrize(
+    "location, macro_options, agent_options",
+    [
+        ("macro", {"mask_screens": True}, {}),
+        ("agent", {"mask_recordings": True}, {}),
+        ("screen", {}, {"mask_screens": True}),
+        ("macro", {}, {"mask_recordings": True}),
+        ("agent", {"config": MobileConfig(agent={"mask_screens": True})}, {}),
+        ("screen", {"config": MobileConfig(recording={"mask_recordings": True})}, {}),
+    ],
+)
+async def test_masking_rejects_unheld_credential_before_replay(
+    write_macro, unheld_credential, record, location, macro_options, agent_options
+):
+    source = write_macro([tap(1, 50)])
+    resources = {"macro": [], "agent": [], "screen": []}
+    resources[location].append(unheld_credential)
+    agent = MobilerunAgent(tools=resources["agent"], **agent_options).with_masking(
+        screen_resources=resources["screen"]
+    )
+    replay = operator(source, agent, tools=resources["macro"], record=record, **macro_options)
+    driver = credential_driver()
+    async with fake_device(driver=driver) as phone:
+        with pytest.raises(ValueError, match="credential values held in memory"):
+            await replay.do(phone, "replay")
+    assert driver.calls == []
+
+
+@pytest.fixture(params=["macro", "agent"])
+async def credential_tools(request):
+    login = await DictCredentials({"login": "handoff-secret"}).get("/login")
+    return ([login], []) if request.param == "macro" else ([], [login])
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "step", [tap(1, 50), tap(1, 50, _EXPECTED, _EXPECTED)], ids=["actions", "screens"]
+)
+@pytest.mark.parametrize("mask, visible", [(True, False), (False, True)])
+async def test_handoff_credential_visibility(write_macro, step, credential_tools, mask, visible):
+    source = write_macro([step])
+    macro_tools, agent_tools = credential_tools
+    probe = ScreenProbe()
+    agent = MobilerunAgent(probe, tools=agent_tools)
+    replay = operator(
+        source,
+        agent,
+        tools=macro_tools,
+        mask_screens=mask,
+        mask_recordings=mask,
+    )
+    async with fake_device(driver=credential_driver()) as phone:
+        result = await replay.do(phone, "read", output=Output)
+    assert result.success, result.answer
+    assert probe.views == [visible]
+    assert bool(leaked_files(result)) is visible
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("mask, visible", [(True, False), (False, True)])
+@pytest.mark.parametrize("screen_only", [True, False], ids=["screen-only", "agent-tools"])
+async def test_agent_masking_covers_macro_screens(write_macro, mask, visible, screen_only):
+    source = write_macro([tap(1, 50, _EXPECTED, _EXPECTED)])
+    login = await DictCredentials({"login": "handoff-secret"}).get("/login")
+    probe = ScreenProbe()
+    agent = MobilerunAgent(probe, tools=[] if screen_only else [login]).with_masking(
+        screen_resources=[login] if screen_only else [], mask_screens=mask, mask_recordings=mask
+    )
+    async with fake_device(driver=credential_driver()) as phone:
+        result = await operator(source, agent).do(phone, "read", output=Output)
+    assert result.success, result.answer
+    assert probe.views == [visible]
+    assert bool(leaked_files(result)) is visible
+
+
+@pytest.mark.anyio
+async def test_screen_only_credential_checked_before_replay(write_macro):
+    source = write_macro([tap(1, 50, _EXPECTED, _EXPECTED)])
+    login = await DictCredentials({"login": "handoff-secret"}).get("/login")
+    agent = MobilerunAgent().with_masking(screen_resources=[login])
+    driver = credential_driver()
+    async with fake_device(driver=driver) as phone, ScreenRecording(phone, mask=True) as recorder:
+        with pytest.raises(ValueError, match="credential"):
+            await operator(source, agent, recorder=recorder).do(phone, "read")
+    assert not taps(driver)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("mask, visible", [(True, False), (False, True)])
+async def test_repair_credential_visibility(write_macro, credential_tools, mask, visible):
+    source = write_macro([tap(1, 50, fp("other.app"), _EXPECTED)])
+    macro_tools, agent_tools = credential_tools
+    probe = ScreenProbe(SelectedCall(tool_id="tap", tool_name="tap", tool_kwargs={"x": 3, "y": 0}))
+    agent = MobilerunAgent(probe, tools=agent_tools)
+    replay = operator(source, agent, tools=macro_tools, mask_screens=mask, mask_recordings=mask)
+    async with fake_device(driver=credential_driver()) as phone:
+        result = await replay.do(phone, "repair")
+    assert result.success, result.answer
+    assert probe.views == [visible, visible]
+    assert bool(leaked_files(result)) is visible
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("mask, visible", [(True, False), (False, True)])
+async def test_standalone_credential_visibility(macros, mask, visible):
+    login = await DictCredentials({"login": "handoff-secret"}).get("/login")
+    probe = ScreenProbe()
+    agent = MobilerunAgent(
+        probe,
+        tools=[login],
+        record=True,
+        full_evidence=True,
+        mask_screens=mask,
+        mask_recordings=mask,
+    )
+    async with fake_device(driver=credential_driver()) as phone:
+        result = await agent.do(phone, "read", output=Output)
+    assert result.success, result.answer
+    assert probe.views == [visible]
+    assert bool(leaked_files(result)) is visible
 
 
 @pytest.mark.anyio
@@ -448,6 +626,17 @@ async def test_recording_mask_propagates_to_builtin_handoff_evidence(write_macro
 
 
 @pytest.mark.anyio
+async def test_borrowed_masked_recorder_refuses_custom_handoff(write_macro):
+    source = write_macro([tap(1, 1)])
+    phone, _ = await screen_phone(after_one="ready")
+    custom = Repair()
+    async with phone, ScreenRecording(phone, mask=True) as recorder:
+        result = await operator(source, custom, recorder=recorder).do(phone, "read", output=Output)
+    assert not result.success and not custom.calls
+    assert "requires a built-in agent" in result.answer
+
+
+@pytest.mark.anyio
 async def test_recording_mask_alone_refuses_custom_handoff(write_macro):
     source = write_macro([tap(1, 1)])
     phone, _ = await screen_phone(after_one="ready")
@@ -457,6 +646,7 @@ async def test_recording_mask_alone_refuses_custom_handoff(write_macro):
             phone, "read", output=Output
         )
     assert not result.success and not custom.calls
+    assert "requires a built-in agent" in result.answer
 
 
 @pytest.mark.anyio
@@ -473,6 +663,7 @@ async def test_macro_python_config_refuses_custom_handoff(write_macro, setting):
     with ConfigLoader.override(config):
         result = await operator(source, custom).do(phone, "read", output=Output)
     assert not result.success and not custom.calls
+    assert "requires a built-in agent" in result.answer
 
 
 @pytest.mark.anyio
@@ -497,13 +688,16 @@ async def test_macro_python_config_enables_masked_recording(write_macro, monkeyp
 
 
 @pytest.mark.anyio
-async def test_macro_borrowed_recorder_requires_replay_vault(write_macro, tmp_path):
-    source = write_macro([tap(1, 1)])
-    phone, _ = await screen_phone()
-    vault = await DictCredentials({"login": "synthetic-value"}).get("/login")
-    async with phone, ScreenRecording(phone, runs_dir=tmp_path) as recorder:
+async def test_macro_borrowed_recorder_requires_credential(write_macro, credential_tools):
+    source = write_macro([tap(1, 50)])
+    macro_tools, agent_tools = credential_tools
+    agent = MobilerunAgent(tools=agent_tools)
+    async with (
+        fake_device(driver=credential_driver()) as phone,
+        ScreenRecording(phone, mask=True) as recorder,
+    ):
         with pytest.raises(ValueError, match="credential"):
-            await operator(source, Repair(), tools=[vault], recorder=recorder).do(phone, "goal")
+            await operator(source, agent, tools=macro_tools, recorder=recorder).do(phone, "goal")
         assert recorder.step_index == 0
 
 
@@ -610,7 +804,7 @@ async def test_entire_macro_preflight_precedes_dispatch_even_with_step_limit(wri
 @pytest.mark.anyio
 async def test_full_preflight_uses_the_same_extension_catalog(write_macro):
     class Service(Extension):
-        @function
+        @extension_tool
         async def ping(self, count: int) -> None:
             dispatched.append(count)
 
@@ -640,7 +834,7 @@ async def test_full_preflight_uses_the_same_extension_catalog(write_macro):
 @pytest.mark.anyio
 async def test_borrowed_recorder_records_replay_extension_without_rebinding(write_macro):
     class Service(Extension):
-        @function
+        @extension_tool
         async def ping(self, count: int) -> None:
             """Record a ping."""
 
@@ -662,7 +856,7 @@ async def test_borrowed_recorder_records_replay_extension_without_rebinding(writ
 @pytest.mark.parametrize("blocked_by", ["preflight", "screen", "authorization"])
 async def test_blocked_extension_audits_only_an_attempted_invocation(write_macro, blocked_by):
     class Service(Extension):
-        @function
+        @extension_tool
         async def ping(self, count: int) -> None:
             pytest.fail("A blocked call must not reach the extension")
 
@@ -700,7 +894,7 @@ async def test_handoff_denies_aliased_and_nested_unknown_commerce(write_macro, e
         return [notify]
 
     class SMS(Extension):
-        @function(name="purchase", to_atomic=atomic)
+        @extension_tool(name="purchase", to_atomic=atomic)
         async def charge(self) -> bool:
             dispatched.append(True)
             return True
@@ -738,14 +932,29 @@ async def test_handoff_denies_aliased_and_nested_unknown_commerce(write_macro, e
 
 
 @pytest.mark.anyio
-async def test_custom_handoff_is_refused_when_replay_has_vault(write_macro):
-    source = write_macro([tap(1, 1)])
-    phone, _ = await screen_phone(after_one="ready")
-    vault = await DictCredentials({"login": "synthetic-value"}).get("/login")
-    repair = Repair()
-    async with phone:
-        result = await operator(source, repair, tools=[vault]).do(phone, "read", output=Output)
+async def test_custom_handoff_refused_with_credential(write_macro, credential_tools):
+    source = write_macro([tap(1, 50)])
+    macro_tools, agent_tools = credential_tools
+    repair = Repair(tools=agent_tools)
+    async with fake_device(driver=credential_driver()) as phone:
+        result = await operator(source, repair, tools=macro_tools).do(phone, "read", output=Output)
     assert not result.success and not repair.calls
+    assert "requires a built-in agent" in result.answer
+
+
+@pytest.mark.anyio
+async def test_custom_handoff_accepts_noncredential_resources(write_macro):
+    class Extract(Operator):
+        async def _execute(self, device, instruction, **options):
+            return ExecutionResult(success=True, device="fake", output=Output(title="Inbox"))
+
+    source = write_macro([tap(1, 50)])
+    async with fake_device() as phone:
+        agent = Extract(tools=[phone.tap])
+        result = await operator(source, agent, tools=[FakeMailbox()]).do(
+            phone, "read", output=Output
+        )
+    assert result.success and result.output == Output(title="Inbox")
 
 
 @pytest.mark.anyio
@@ -762,7 +971,7 @@ async def test_extraction_masks_replay_vault_without_offering_vault_tools(write_
             snapshot = (await ctx.store.get_state()).current
             assert marker not in snapshot.ui.model_dump_json()
             assert "***" in snapshot.ui.formatted_text
-            assert not any(name.startswith("vault__") for name in registry.by_name)
+            assert "credential_type_field" not in registry.by_name
             return Selection(
                 calls=[
                     SelectedCall(
@@ -778,7 +987,7 @@ async def test_extraction_masks_replay_vault_without_offering_vault_tools(write_
         vault = await DictCredentials({"login": marker}).get("/login")
 
         class Fill(Extension):
-            @function
+            @extension_tool
             async def run(self) -> None:
                 """Enter a stored credential."""
                 from mobilerun_core.domains import type_credential
@@ -899,7 +1108,7 @@ async def test_authored_custom_extension_disables_later_repair(write_macro):
     calls = []
 
     class Service(Extension):
-        @function
+        @extension_tool
         async def deliver(self) -> None:
             calls.append("delivered")
 

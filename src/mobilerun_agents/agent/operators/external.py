@@ -7,7 +7,6 @@ from typing import Self, TypeVar
 
 from mobilerun.core.operator import CloudAgentOperator, Operator, create_operator, load_operator
 from mobilerun.core.operator.bindings import Device
-from mobilerun.core.operator.helpers.selection import select_tools
 from mobilerun.models.results import ExecutionResult
 from pydantic import BaseModel
 
@@ -22,9 +21,8 @@ class ExternalOperator(Operator):
         plugin: str,
         *,
         tools: Sequence[object] | None = None,
-        extensions: Sequence[object] | None = None,
     ) -> None:
-        super().__init__(tools=select_tools(tools, extensions, stacklevel=3))
+        super().__init__(tools=tools)
         self._plugin = plugin
         # Bind mutable domain handles now, before the caller can retarget them.
         if self.resources:

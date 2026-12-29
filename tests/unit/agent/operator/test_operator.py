@@ -3,14 +3,13 @@ import json
 import logging
 import re
 import warnings
-from contextlib import nullcontext
 from datetime import date
 from enum import Enum
 from pathlib import Path
 from unittest.mock import patch
 
 import pytest
-from mobilerun.core.extensions import Extension, function
+from mobilerun.core.extensions import Extension
 from mobilerun.core.extensions import tool as extension_tool
 from mobilerun.core.runs import ActionRecording, ScreenRecording, recording_scope
 from mobilerun.macro import load_macro
@@ -124,35 +123,9 @@ async def test_plain_tool_runs_with_device_and_context_injected(config, planning
 
 
 @pytest.mark.parametrize("factory", [MobilerunAgent, PlanningOperator], ids=["direct", "planning"])
-def test_legacy_extensions_warn_and_preserve_mailbox_tools(factory):
-    mailbox = FakeMailbox()
-
-    with pytest.warns(DeprecationWarning, match="pass the same items in tools=") as caught:
-        legacy = factory(extensions=[mailbox])
-
-    (warning,) = caught
-    assert Path(warning.filename).resolve() == Path(__file__).resolve()
-    current = factory(tools=[mailbox])
-    assert (
-        {tool.name for tool in legacy.tools()}
-        == {tool.name for tool in current.tools()}
-        == {
-            "mailbox_messages",
-            "mailbox_wait_for_otp",
-        }
-    )
-
-
-@pytest.mark.parametrize("factory", [MobilerunAgent, PlanningOperator], ids=["direct", "planning"])
-@pytest.mark.parametrize(
-    "options",
-    [{}, {"extensions": None}, {"extensions": []}, {"extensions": ()}],
-    ids=["omitted", "none", "list", "tuple"],
-)
-def test_empty_extensions_do_not_warn(factory, options):
-    with warnings.catch_warnings():
-        warnings.simplefilter("error", DeprecationWarning)
-        factory(**options)
+def test_operator_rejects_extensions(factory):
+    with pytest.raises(TypeError, match="extensions"):
+        factory(extensions=[])
 
 
 @pytest.mark.parametrize("name", ["agent", "planning"])
@@ -375,9 +348,7 @@ async def test_tools_credential_survives_copy_and_masks_screen(config):
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("planning", [False, True], ids=["direct", "planning"])
-async def test_framework_vault_is_masked_in_actions_only_run(config, planning):
-    from mobilerun.core.credentials import DictCredentials as FrameworkVault
-
+async def test_core_credential_is_masked_in_actions_only_run(config, planning):
     marker = "fixture-visible-vault-value"
     seen = []
 
@@ -397,9 +368,10 @@ async def test_framework_vault_is_masked_in_actions_only_run(config, planning):
 
     driver = EchoDriver()
     async with fake_device(driver=driver) as phone:
-        vault = FrameworkVault({"login": marker}, device=phone)
+        vault = await DictCredentials({"login": marker}).get("/login")
         selector = Probe(
-            ("vault__type_secret_login", {}), ("complete", {"success": True, "message": "done"})
+            ("credential_type_field", {"id": "/login", "field": "password"}),
+            ("complete", {"success": True, "message": "done"}),
         )
         options = dict(tools=[vault], mask_screens=True, record=True)
         agent = (
@@ -415,11 +387,9 @@ async def test_framework_vault_is_masked_in_actions_only_run(config, planning):
 
 
 @pytest.mark.anyio
-async def test_borrowed_screen_recorder_must_cover_framework_vault(config, tmp_path):
-    from mobilerun.core.credentials import DictCredentials as FrameworkVault
-
+async def test_borrowed_screen_recorder_must_cover_core_credential(config, tmp_path):
     async with fake_device() as phone:
-        vault = FrameworkVault({"login": "fixture-value"}, device=phone)
+        vault = await DictCredentials({"login": "fixture-value"}).get("/login")
         agent = MobilerunAgent(
             Script(("complete", {"success": True, "message": "done"})),
             tools=[vault],
@@ -428,10 +398,10 @@ async def test_borrowed_screen_recorder_must_cover_framework_vault(config, tmp_p
         )
         with ConfigLoader.override(config):
             async with ScreenRecording(phone, runs_dir=tmp_path) as recorder:
-                with pytest.raises(ValueError, match="does not cover credential extension"):
+                with pytest.raises(ValueError, match="does not cover credential"):
                     await agent.do(phone, "Finish", recorder=recorder)
             async with ScreenRecording(
-                phone, runs_dir=tmp_path, extensions=[vault], mask=True
+                phone, runs_dir=tmp_path, resources=[vault], mask=True
             ) as recorder:
                 assert (await agent.do(phone, "Finish", recorder=recorder)).success
 
@@ -461,7 +431,7 @@ async def test_python_operators_honor_config_mask_settings(monkeypatch, planning
             if planning
             else MobilerunAgent(Script(), tools=[credential])
         )
-        masked = instance.with_masking(screen_extensions=[vault])
+        masked = instance.with_masking(screen_resources=[vault])
         await masked.do(fake_device(), "goal")
     granted, screen_only = captured[0]["resources"]
     assert granted is credential
@@ -476,7 +446,7 @@ def test_with_masking_returns_independent_handoff_copy(planning):
     vault = DictCredentials({"login": "example"})
     instance = PlanningOperator() if planning else MobilerunAgent()
     masked = instance.with_masking(
-        screen_extensions=[vault], mask_screens=True, mask_recordings=True
+        screen_resources=[vault], mask_screens=True, mask_recordings=True
     )
     assert masked is not instance
     assert masked._screen_resources == (vault,)
@@ -662,16 +632,16 @@ async def test_stock_operator_keeps_extension_tool_order_and_exclusions(config, 
         return (read_status,)
 
     class Service(Extension):
-        @function
+        @extension_tool
         async def ping(self) -> None:
             pass
 
-        @function(to_atomic=expand)
+        @extension_tool(to_atomic=expand)
         async def status(self) -> str:
             dispatched.append(self)
             return "ready"
 
-        @function
+        @extension_tool
         async def excluded(self) -> None:
             pass
 
@@ -1170,7 +1140,7 @@ async def test_message_reads_use_ordinary_agent_evidence(config, caplog, kind, a
         default_name = "email"
         address = None
 
-        @function
+        @extension_tool
         async def wait_for_code(self) -> str:
             """Read the fixture verification code."""
             return secret
@@ -1186,7 +1156,7 @@ async def test_message_reads_use_ordinary_agent_evidence(config, caplog, kind, a
         async def send(self, to, text):
             raise AssertionError("no SMS should be sent")
 
-        @function
+        @extension_tool
         async def messages(self) -> list[Item]:
             """Read the fixture SMS."""
             return [
@@ -1254,7 +1224,7 @@ async def test_framework_code_is_available_as_tool_feedback(config, caplog, monk
     code = "314159"
 
     class Inbox(Extension):
-        @function
+        @extension_tool
         async def wait_for_code(self) -> str:
             """Return a synthetic code."""
             return code
@@ -1588,7 +1558,7 @@ async def test_owned_recording_records_each_extension_invocation_once(config):
     class Service(Extension):
         default_name = "service"
 
-        @function
+        @extension_tool
         async def ping(self, value: str) -> str:
             """Return the provided value."""
             return value
@@ -1687,7 +1657,7 @@ async def test_with_masking_redacts_bound_credential_in_observation(config):
         bound = bind(credential, LoopOwner(), run_device=phone)
         selector = Probe(("complete", {"success": True, "message": "done"}))
         operator = MobilerunAgent(selector, record=False).with_masking(
-            screen_extensions=[bound], mask_screens=True
+            screen_resources=[bound], mask_screens=True
         )
         with ConfigLoader.override(config):
             assert (await operator.do(phone, "read account")).success
@@ -1721,7 +1691,7 @@ async def test_nested_vault_tool_masks_later_screen_content(config):
         class Fill(Extension):
             default_name = "fill"
 
-            @function
+            @extension_tool
             async def saved(self) -> None:
                 """Type a saved value using the vault tool."""
                 await type_credential(phone, vault, "password")
@@ -2021,12 +1991,9 @@ def test_operator_rejects_obsolete_selection(operator):
         "local",
         "local_empty_list",
         "local_empty_tuple",
-        "extension_empty_tuple",
         "local_and_extension",
-        "legacy_mixed",
         "resource",
         "explicit",
-        "empty",
         "extension",
         "extension_tap",
         "extension_none",
@@ -2044,7 +2011,7 @@ async def test_public_operator_native_grants(config, planning, mode):
     box = FakeMailbox(codes=["123456"])
 
     class Bench(Extension):
-        @function
+        @extension_tool
         async def status(self) -> str:
             """Report status."""
             return "ready"
@@ -2059,24 +2026,18 @@ async def test_public_operator_native_grants(config, planning, mode):
         "local": {"tools": (warehouse_label,)},
         "local_empty_list": {"tools": []},
         "local_empty_tuple": {"tools": ()},
-        "extension_empty_tuple": {"extensions": ()},
         "local_and_extension": {"tools": [bench, warehouse_label]},
-        "legacy_mixed": {"extensions": [bench], "tools": [warehouse_label]},
         "resource": {"tools": [box.wait_for_otp]},
         "explicit": {"tools": [warehouse_label], "native_names": ["tap"]},
-        "empty": {"extensions": []},
     }[mode]
     tap_selected = mode in {"explicit", "extension_tap"}
     default_actions = {
         "legacy",
         "extension",
-        "empty",
         "local",
         "local_empty_list",
         "local_empty_tuple",
-        "extension_empty_tuple",
         "local_and_extension",
-        "legacy_mixed",
         "resource",
         "extension_mixed",
     }
@@ -2091,12 +2052,11 @@ async def test_public_operator_native_grants(config, planning, mode):
         "extension_mixed",
         "extension_tap",
         "local_and_extension",
-        "legacy_mixed",
     }:
         expected.add("bench__status")
     if mode in {"resource", "extension_mixed"}:
         expected.add("mailbox_wait_for_otp")
-    if mode in {"local", "local_and_extension", "legacy_mixed", "explicit"}:
+    if mode in {"local", "local_and_extension", "explicit"}:
         expected.add("warehouse_label")
 
     class Probe(ActionSelector):
@@ -2113,17 +2073,11 @@ async def test_public_operator_native_grants(config, planning, mode):
                 name, args = "complete", {"success": True, "message": "ok"}
             return Selection(calls=[SelectedCall(tool_id=name, tool_name=name, tool_kwargs=args)])
 
-    warning = (
-        pytest.warns(DeprecationWarning, match="extensions= is deprecated")
-        if mode == "legacy_mixed"
-        else nullcontext()
+    operator = (
+        PlanningOperator(ScriptPlanner(), Probe(), record=False, **options)
+        if planning
+        else MobilerunAgent(Probe(), record=False, **options)
     )
-    with warning:
-        operator = (
-            PlanningOperator(ScriptPlanner(), Probe(), record=False, **options)
-            if planning
-            else MobilerunAgent(Probe(), record=False, **options)
-        )
     driver = FakeDriver()
     with ConfigLoader.override(config):
         async with fake_device(driver=driver) as phone:
@@ -2432,13 +2386,11 @@ async def test_sdk_number_and_proxy_share_only_explicit_grants(config, monkeypat
 
 
 @pytest.mark.anyio
-async def test_screen_extensions_mask_without_granting_tools(config, tmp_path):
-    from mobilerun.core.credentials import DictCredentials as FrameworkVault
-
+async def test_screen_resources_mask_without_granting_tools(config, tmp_path):
     marker = "screen-only-marker"
     driver = FakeDriver()
     driver.ui_tree["a11y_tree"][0]["text"] = marker
-    vault = FrameworkVault({"login": marker})
+    vault = await DictCredentials({"login": marker}).get("/login")
     seen = []
 
     class Probe(Script):
@@ -2449,12 +2401,12 @@ async def test_screen_extensions_mask_without_granting_tools(config, tmp_path):
 
     finish = ("complete", {"success": True, "message": "done"})
     operator = MobilerunAgent(Probe(finish, finish), native_names=(), record=True).with_masking(
-        screen_extensions=[vault], mask_screens=True
+        screen_resources=[vault], mask_screens=True
     )
     with ConfigLoader.override(config):
         async with fake_device(driver=driver) as phone:
             assert (await operator.do(phone, "read account")).success
-            async with ScreenRecording(phone, runs_dir=tmp_path, extensions=[vault]) as covered:
+            async with ScreenRecording(phone, runs_dir=tmp_path, resources=[vault]) as covered:
                 assert (await operator.do(phone, "read account", recorder=covered)).success
             async with ScreenRecording(phone, runs_dir=tmp_path) as uncovered:
                 with pytest.raises(ValueError, match="credential"):

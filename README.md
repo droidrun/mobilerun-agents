@@ -4,7 +4,11 @@ Run model-guided tasks and guarded macro replay on Mobilerun devices.
 
 ## Quick start
 
-Use a default agent setup, an open emulator, and an existing mailbox. Install this add-on with the paired Framework and Core 3 sources for this branch.
+Use a default agent setup, an open emulator, and an existing mailbox. Install this add-on with Framework 2.0 and Core 3.
+
+```sh
+pip install "mobilerun-agents>=0.2.0,<0.3"
+```
 
 ```python
 from mobilerun_agents import MobilerunAgent
@@ -80,20 +84,21 @@ async with await LocalDevices().get("emulator-5554") as device:
     result = await MacroAgentOperator("macros/my-task/v1.jsonl").do(device, "Finish the task")
 ```
 
-Everything you pass adds to the phone's standard actions. Name single phone actions, such as `phone.tap`, to limit the phone to these. Use `native_names=()` for an agent without phone actions. Completion and configured memory tools remain available. Framework extensions use `@tool` from `mobilerun.core.extensions`. The `AgentOperator` name still works. The `extensions=` parameter on operators is deprecated. Pass the same items in `tools=`. See the [tool selection guide](src/mobilerun_agents/agent/operators/README.md#tool-selection-and-compatibility).
+Everything you pass adds to the phone's standard actions. Name single phone actions, such as `phone.tap`, to limit the phone to these. Use `native_names=()` for an agent without phone actions. Completion and configured memory tools remain available. Framework extensions use `@tool` from `mobilerun.core.extensions`. The `AgentOperator` name still works. Pass extensions and Core resources in `tools=`. See the [tool selection guide](src/mobilerun_agents/agent/operators/README.md#tool-selection-and-compatibility).
 
 For a login screen already open in the target app, supply one credential and allow taps to focus the password field. Here `values` is a caller-provided mapping of package names to credential names and fields.
 
 ```python
+from mobilerun_agents import MobilerunAgent
 from mobilerun_core.domains import DictCredentials
 
-vault = DictCredentials(values)
-login = await vault.get("com.example.app/login")
+credentials = DictCredentials(values)
+login = await credentials.get("com.example.app/login")
 agent = MobilerunAgent(tools=[login], native_names={"tap_element"}, mask_screens=True)
 result = await agent.do(device, "Tap the password field and enter the saved login password.")
 ```
 
-The credential tool types a field by reference. The model does not need the password or a general text-entry action. Macro repair keeps the supplied agent's native selection and blocks extension and resource calls. Schema-3 macros can still use legacy vault references.
+The credential tool types a field by reference. The model does not need the password or a general text-entry action. Macro repair keeps the supplied agent's native selection and blocks extension and resource calls. Schema-3 macros can still use `vault.type_secret` with selected Core credentials. Set `mask_screens=True` and `mask_recordings=True` on the macro or its built-in agent to mask the agent’s view and macro-owned evidence. A borrowed screen recorder keeps its own mask setting, so pass `resources=[login]` and `mask=True` when creating it.
 
 ### External operators
 
@@ -108,7 +113,7 @@ Declare `PLUGIN_API_VERSION = 1` in the entry module and register the class in `
 inventory = "my_package.plugin:InventoryOperator"
 ```
 
-Export a concrete `mobilerun.core.operator.Operator` subclass constructible with `tools=` alone. Existing plugins that accept only `extensions=` still work. After installing the package, call `await ExternalOperator("inventory", tools=[service]).do(device, "Count items")` (import `ExternalOperator` from `mobilerun_agents`). It loads and constructs the plug-in once per wrapper and forwards the device, output type, step budget, and timeout. This package registers `agent` and `planning` in this group; `agent_macro` belongs only to `mobilerun.macro_handoff`.
+Export a concrete `mobilerun.core.operator.Operator` subclass constructible with `tools=` alone. After installing the package, call `await ExternalOperator("inventory", tools=[service]).do(device, "Count items")` (import `ExternalOperator` from `mobilerun_agents`). It loads and constructs the plug-in once per wrapper and forwards the device, output type, step budget, and timeout. This package registers `agent` and `planning` in this group; `agent_macro` belongs only to `mobilerun.macro_handoff`.
 
 To add context without replacing the operator, [write a memory block](src/mobilerun_agents/agent/memory/README.md#write-your-own-block). Register its factory in `mobilerun.memory_blocks`, or pass it to an operator's `memory_blocks` mapping, then enable it by name in `agents.yaml`.
 
@@ -155,7 +160,7 @@ Product telemetry sends `run_started` (including the raw task goal and settings)
 
 ### Secrets
 
-Both outputs are raw by default. Use `mask_screens=True` / `--mask` for model input and `mask_recordings=True` / `--mask-recording` for operator-owned full evidence (`--full-evidence` on `agent run`). Each replaces password and held vault values in its UI tree text, descriptions and hints with `***` and blacks out their screenshot areas. Borrowed recordings keep their own `ScreenRecording(mask=...)` setting. Pass individual credentials through `tools=`. A borrowed screen recorder must cover the same objects that supply masking values. Mailboxes and their bound methods need no masking entry. Matching uses exact strings, so transformed or partial values may remain visible. Masking only uses values already held locally.
+Both outputs are raw by default. Use `mask_screens=True` / `--mask` for model input and `mask_recordings=True` / `--mask-recording` for operator-owned full evidence (`--full-evidence` on `agent run`). Each replaces password fields and values of the selected credentials in its UI tree text, descriptions and hints with `***` and blacks out their screenshot areas. Borrowed recordings keep their own `ScreenRecording(mask=...)` setting. Pass individual credentials through `tools=`. A borrowed screen recorder must cover the same objects that supply masking values. Mailboxes and their bound methods need no masking entry. Matching uses exact strings, so transformed or partial values may remain visible. Masking requires credential values in memory. For cloud or file credentials, use `DictCredentials` instead or turn off both masking options. Macros reject these credentials before replay if either option is enabled.
 
 When masking is enabled, screenshots are withheld if the tree is unavailable or a sensitive region has unusable bounds. The tree and screenshot are separate device reads, so other sensitive content can still appear. Raw tap targets (for example `snapshot.element(i).text`) are not masked. Treat screen data and recordings as sensitive.
 

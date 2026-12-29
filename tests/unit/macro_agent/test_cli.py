@@ -9,7 +9,7 @@ from llama_index.core.base.llms.types import ChatMessage, ChatResponse, ToolCall
 from llama_index.core.llms import MockLLM
 from mobilerun.cli.app import cli
 from mobilerun.cli.base import menu
-from mobilerun.core.extensions import Extension, function, tool
+from mobilerun.core.extensions import Extension, tool
 from mobilerun.core.operator.bindings import NATIVE_NAMES
 from mobilerun.core.runs import observation_fingerprint
 from PIL import Image
@@ -281,7 +281,7 @@ def sms_replay(write_macro, monkeypatch):
     messages, opened = [], []
 
     class Outbox(Extension):
-        @function
+        @tool
         async def send(self, to: str, text: str) -> None:
             """Record an offline message."""
             messages.append((to, text))

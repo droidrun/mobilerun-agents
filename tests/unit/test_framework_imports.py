@@ -15,7 +15,6 @@ PUBLIC = {
     "mobilerun.cli.base.run": {"coro"},
     "mobilerun.cli.devices.base.device": {"device_command"},
     "mobilerun.config.settings": {"get_settings"},
-    "mobilerun.core.credentials": {"CredentialProvider"},
     "mobilerun.core.operator.bindings": {
         "RunFacts",
         "Device",
@@ -27,18 +26,17 @@ PUBLIC = {
         "InvalidOperation",
     },
     "mobilerun.core.operator.recording": {"check_recorder", "recording_session"},
-    "mobilerun.core.operator.helpers.selection": {"select_tools"},
     "mobilerun.core.extensions": {
         "Extension",
         "Tool",
         "ToolArgumentsError",
         "ToolCall",
         "ToolCallInfo",
+        "is_credential",
         "is_resource",
         "run_tool",
         "tool_dispatch_guard",
     },
-    "mobilerun.core.mailbox": {"CloudMailbox", "Mailbox"},
     "mobilerun.core.operator": {
         "CloudAgentOperator",
         "Operator",
@@ -58,8 +56,8 @@ PUBLIC = {
         "CloudAPIError",
         "CloudAuthRequired",
         "CloudResourceNotFound",
+        "CredentialError",
         "CredentialFormatError",
-        "CredentialNotFoundError",
         "MobilerunError",
         "PluginAPIVersionError",
     },
@@ -98,6 +96,7 @@ PUBLIC = {
         "image_dimensions",
     },
     "mobilerun.utils.prompts": {"PromptLoader"},
+    "mobilerun.utils.screen.masking": {"masking_resources"},
 }
 
 TEMPORARY = {

@@ -2,7 +2,8 @@ import json
 
 import pytest
 from llama_index.core.tools import ToolSelection
-from mobilerun.core.extensions import Extension, function
+from mobilerun.core.extensions import Extension
+from mobilerun.core.extensions import tool as extension_tool
 from mobilerun.core.operator.bindings import NATIVE_NAMES
 from mobilerun.core.runs import ScreenRecording
 from mobilerun.core.screen import ScreenProvider
@@ -52,7 +53,7 @@ async def test_operator_registry_describes_explicit_extension_tools():
     class Extra(Extension):
         default_name = "extra"
 
-        @function
+        @extension_tool
         async def ping(self) -> str:
             """Read status."""
             return "ready"

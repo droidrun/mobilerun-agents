@@ -8,7 +8,6 @@ from typing import Self, TypeVar
 from mobilerun.core.extensions import is_resource
 from mobilerun.core.operator import Operator
 from mobilerun.core.operator.bindings import Device
-from mobilerun.core.operator.helpers.selection import select_tools
 from mobilerun.core.runs import ActionRecording
 from mobilerun.models.results import ExecutionResult
 from pydantic import BaseModel
@@ -29,33 +28,31 @@ class RecordingOperator(Operator):
         self,
         *,
         tools: Sequence[object] | None = None,
-        extensions: Sequence[object] | None = None,
         native_names: Collection[str] | None = None,
     ) -> None:
-        selection = select_tools(tools, extensions, stacklevel=4)
         resources: list[object] = []
         local_tools: list[Tool] = []
-        for item in selection or ():
+        for item in tools or ():
             if isinstance(item, Tool):
                 local_tools.append(item)
             elif is_resource(item):
                 resources.append(item)
             else:
                 local_tools.append(Tool.from_callable(item))
-        super().__init__(tools=None if selection is None else resources)
+        super().__init__(tools=None if tools is None else resources)
         self._local_tools = tuple(local_tools)
         self._native_names = None if native_names is None else tuple(native_names)
 
     def with_masking(
         self,
         *,
-        screen_extensions: Sequence[object] = (),
+        screen_resources: Sequence[object] = (),
         mask_screens: bool = False,
         mask_recordings: bool = False,
     ) -> Self:
         """Copy the operator with extra screen-only credentials and masking enabled."""
         cloned = copy(self)
-        cloned._screen_resources = (*self._screen_resources, *screen_extensions)
+        cloned._screen_resources = (*self._screen_resources, *screen_resources)
         cloned._mask_screens = self._mask_screens or mask_screens
         cloned._mask_recordings = self._mask_recordings or mask_recordings
         return cloned

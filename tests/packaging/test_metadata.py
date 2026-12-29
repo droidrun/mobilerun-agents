@@ -10,6 +10,7 @@ def test_metadata():
     metadata = tomllib.loads((ROOT / "pyproject.toml").read_text())
     data = metadata["project"]
     assert data["name"] == "mobilerun-agents"
+    assert data["version"] == "0.2.0"
     assert data["requires-python"] == ">=3.11,<3.14"
     for raw in [*data["dependencies"], *sum(data["optional-dependencies"].values(), [])]:
         dependency = Requirement(raw)
@@ -21,8 +22,7 @@ def test_metadata():
         specifiers = {(item.operator, item.version) for item in dependency.specifier}
         if dependency.name == "mobilerun":
             assert "1.0.1" not in dependency.specifier
-            assert (">=", "1.1.0.dev0") in specifiers
-            assert ("<", "2") in specifiers
+            assert specifiers == {(">=", "2.0.0"), ("<", "3")}
         else:
             assert len(specifiers) == 1
             assert next(iter(specifiers))[0] == ">="

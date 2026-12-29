@@ -10,7 +10,6 @@ from pathlib import Path
 from typing import Protocol, TypeVar
 from uuid import uuid4
 
-from mobilerun.core.credentials import CredentialProvider
 from mobilerun.core.extensions import Extension
 from mobilerun.core.operator import Operator
 from mobilerun.core.operator.bindings import (
@@ -141,18 +140,6 @@ async def execute_workflow(
     mask_screens: bool = False,
     mask_recordings: bool = False,
 ) -> ExecutionResult[T]:
-    credential_extensions = tuple(
-        extension for extension in extensions if isinstance(extension, CredentialProvider)
-    )
-    if isinstance(recorder, ScreenRecording):
-        covered = (*recorder.extensions, *recorder.resources)
-        credential_resources = (
-            *(resource for resource in resources if isinstance(resource, CredentialProvider)),
-            *credential_extensions,
-        )
-        for resource in credential_resources:
-            if not any(resource is item for item in covered):
-                raise ValueError("Borrowed recorder does not cover credential extension")
     status: RunStatus = "failed"
     folder = None
     async with recording_session(
@@ -174,9 +161,7 @@ async def execute_workflow(
                         device,
                         mask=mask_screens,
                         resources=(
-                            (*active.resources, *active.extensions)
-                            if isinstance(active, ScreenRecording)
-                            else (*resources, *credential_extensions)
+                            active.resources if isinstance(active, ScreenRecording) else resources
                         ),
                     )
                 )

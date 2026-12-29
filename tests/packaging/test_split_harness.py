@@ -38,8 +38,8 @@ def test_wheel_metadata_dependencies(tmp_path):
     wheel = tmp_path / "test.whl"
     with ZipFile(wheel, "w") as archive:
         archive.writestr(
-            "mobilerun_agents-0.1.0.dist-info/METADATA",
-            'Metadata-Version: 2.3\nName: mobilerun-agents\nVersion: 0.1.0\nRequires-Dist: mobilerun>=0.7.4\nRequires-Dist: alpha>=1\nRequires-Dist: beta>=2; extra == "dev"\nRequires-Dist: gamma; extra == "langfuse"\n\n',
+            "mobilerun_agents-0.2.0.dist-info/METADATA",
+            'Metadata-Version: 2.3\nName: mobilerun-agents\nVersion: 0.2.0\nRequires-Dist: mobilerun>=2.0.0,<3\nRequires-Dist: alpha>=1\nRequires-Dist: beta>=2; extra == "dev"\nRequires-Dist: gamma; extra == "langfuse"\n\n',
         )
     assert mod.wheel_dependencies(wheel, ["dev"]) == ["alpha>=1", "beta>=2"]
 
@@ -77,12 +77,12 @@ def test_base_version_compatibility(tmp_path):
     wheel = tmp_path / "test.whl"
     with ZipFile(wheel, "w") as archive:
         archive.writestr(
-            "mobilerun_agents-0.1.0.dist-info/METADATA",
-            'Metadata-Version: 2.3\nName: mobilerun-agents\nVersion: 0.1.0\nRequires-Dist: mobilerun>=0.7.4; python_version >= "3.11"\n\n',
+            "mobilerun_agents-0.2.0.dist-info/METADATA",
+            'Metadata-Version: 2.3\nName: mobilerun-agents\nVersion: 0.2.0\nRequires-Dist: mobilerun>=2.0.0,<3; python_version >= "3.11"\n\n',
         )
-    mod.verify_base_version(wheel, "0.7.4", [])
-    with pytest.raises(ValueError, match="0.7.3"):
-        mod.verify_base_version(wheel, "0.7.3", [])
+    mod.verify_base_version(wheel, "2.0.0", [])
+    with pytest.raises(ValueError, match="1.0.1"):
+        mod.verify_base_version(wheel, "1.0.1", [])
 
 
 def test_refuses_running_environment_before_build(monkeypatch, tmp_path):
@@ -92,7 +92,7 @@ def test_refuses_running_environment_before_build(monkeypatch, tmp_path):
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     monkeypatch.setattr(sys, "prefix", str(tmp_path))
-    monkeypatch.setattr(sys, "argv", ["harness", "--base-version", "0.7.4", "--env", str(tmp_path)])
+    monkeypatch.setattr(sys, "argv", ["harness", "--base-version", "2.0.0", "--env", str(tmp_path)])
     with pytest.raises(ValueError, match="another Python"):
         mod.main()
 
@@ -104,7 +104,7 @@ def test_version_check_with_packaging_blocked_in_harness(tmp_path):
     with ZipFile(wheel, "w") as archive:
         archive.writestr(
             "test.dist-info/METADATA",
-            'Requires-Dist: mobilerun>=0.7.4; python_version >= "3.11"\n\n',
+            'Requires-Dist: mobilerun>=2.0.0,<3; python_version >= "3.11"\n\n',
         )
     code = """
 import importlib.abc, importlib.util, sys
@@ -116,7 +116,7 @@ sys.meta_path.insert(0, Block())
 spec = importlib.util.spec_from_file_location("harness", sys.argv[1])
 module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)
-module.check_base_version(sys.argv[2], sys.argv[3], "0.7.4", [])
+module.check_base_version(sys.argv[2], sys.argv[3], "2.0.0", [])
 """
     result = subprocess.run(
         [

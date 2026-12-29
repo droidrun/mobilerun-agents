@@ -106,7 +106,7 @@ def test_installed_cli_help_from_empty_cwd(args, expected, tmp_path):
         check=True,
         env=env,
     ).stdout.strip()
-    required = SpecifierSet(">=1.1.0.dev0,<2")
+    required = SpecifierSet(">=2.0.0,<3")
     assert (
         installed in required
     ), f"Installed framework version mismatch: mobilerun {installed}; requires {required}"
