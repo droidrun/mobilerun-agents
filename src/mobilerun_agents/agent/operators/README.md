@@ -40,8 +40,14 @@ The workflow streams live data; the operator writes only `agent.json` into the r
 Pass `on_event=` to `MobilerunAgent` or `PlanningOperator` to receive each live
 `RunEvent` once, including events forwarded from planning subgoals. The event type
 and its classes are available from `mobilerun_agents`. The synchronous callback
-receives detached copies with raw values even when masking is enabled. Return
-quickly and redact sensitive values before storing or forwarding events.
+receives detached copies. A subgoal is reported when it starts and again with
+its result. An exception in the callback is logged by type and the run
+continues. `CancelledError` ends the run.
+
+Tool arguments, thoughts and results are raw even when masking is enabled.
+Screen text follows `mask_screens`. Memory `Detail` events are emitted only
+for unmasked recordings or debug logging. Return quickly and redact sensitive
+values before storing or forwarding events.
 
 ### Tool selection and compatibility
 
