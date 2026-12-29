@@ -10,6 +10,7 @@ from .agent.action_selector import (
     Selection,
     Vision,
 )
+from .agent.events import Acted, Detail, Finished, Observed, Repaired, RunEvent, Selected, Subgoal
 from .agent.memory import BlockContext, StateBlock
 from .agent.operators import AgentOperator, ExternalOperator, MobilerunAgent, PlanningOperator
 from .agent.planner import LlamaIndexPlanner, Planner
@@ -36,6 +37,14 @@ def __getattr__(name: str) -> object:
 
 __all__ = [
     "ActionSelector",
+    "Acted",
+    "Detail",
+    "Finished",
+    "Observed",
+    "Repaired",
+    "RunEvent",
+    "Selected",
+    "Subgoal",
     "AgentOperator",
     "MobilerunAgent",
     "ExternalOperator",

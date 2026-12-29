@@ -1,5 +1,7 @@
 """Live workflow events, including safe tool selections and device-step links."""
 
+from typing import TypeAlias
+
 from pydantic import Field
 from workflows.events import Event
 
@@ -49,3 +51,6 @@ class Finished(Event):
     steps: int
     planner_turns: int | None = None
     budget: int | None = None
+
+
+RunEvent: TypeAlias = Observed | Selected | Acted | Repaired | Subgoal | Detail | Finished

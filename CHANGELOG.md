@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.0
+
+- Stream live run events to a host callback with `on_event=` on `MobilerunAgent` and `PlanningOperator`.
+
 ## 0.2.1
 
 - Keep recent tool results and failures visible to the executor after the next step so it can reuse them later in the run.

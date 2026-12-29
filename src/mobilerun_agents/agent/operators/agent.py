@@ -1,4 +1,4 @@
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from functools import partial
 
 from mobilerun.core.operator.bindings import Device
@@ -7,6 +7,7 @@ from mobilerun.models.results import ExecutionResult
 
 from mobilerun_agents.agent.action_selector import ActionSelector
 from mobilerun_agents.agent.action_selector.loader import default_setup
+from mobilerun_agents.agent.events import RunEvent
 from mobilerun_agents.agent.memory import BlockFactory
 from mobilerun_agents.agent.memory.memory import RunMemory
 from mobilerun_agents.agent.memory.models import NO_MEMORY_BLOCKS
@@ -32,6 +33,7 @@ class MobilerunAgent(RecordingOperator):
         full_evidence: bool = False,
         mask_screens: bool = False,
         mask_recordings: bool = False,
+        on_event: Callable[[RunEvent], None] | None = None,
     ) -> None:
         """Items in `tools=` add to the phone's standard actions.
 
@@ -46,6 +48,7 @@ class MobilerunAgent(RecordingOperator):
         self._full_evidence = full_evidence
         self._mask_screens = mask_screens
         self._mask_recordings = mask_recordings
+        self._on_event = on_event
         self._screen_resources: tuple[object, ...] = ()
 
     async def _execute(
@@ -87,6 +90,7 @@ class MobilerunAgent(RecordingOperator):
             full_evidence=self._full_evidence,
             mask_screens=self._mask_screens or config.agent.mask_screens,
             mask_recordings=self._mask_recordings or config.recording.mask_recordings,
+            on_event=self._on_event,
         )
 
 
