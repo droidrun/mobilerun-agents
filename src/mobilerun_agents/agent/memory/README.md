@@ -137,6 +137,10 @@ from `memory.executor.blocks`. Delete the removed top-level `memory.blocks` key.
 `last_step` includes every call from the previous step and its screen transition.
 It includes call arguments, the executor's thought, and actual result summaries,
 which are not in the stored chat reply.
+It also shows up to eight earlier tool results, including failures, with up to 512
+characters each for the arguments and summary. The earlier results omit native
+device actions and retain the newest result for each name and set of arguments,
+including calls shown for the previous step.
 The block contains no prior screenshot. Omit
 `memory.executor.options.last_step.screenshot` or set it to `false`; use model
 profile `vision: on` for the current screen in the selector prompt.

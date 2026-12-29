@@ -302,7 +302,8 @@ def test_executor_config_and_last_step_content(snapshot, tmp_path):
                 "Order is pending",
             ):
                 assert part in text
-            assert "Old result" not in text and "<history>" not in text
+            assert 'open({"index": 19}) · ok=true: Old result' in text
+            assert "<history>" not in text
             assert all(not isinstance(block, ImageBlock) for block in message.blocks)
             assert not list(tmp_path.rglob("*.png"))
             print(text)
@@ -310,6 +311,76 @@ def test_executor_config_and_last_step_content(snapshot, tmp_path):
             await memory.aclose()
 
     asyncio.run(check())
+
+
+@pytest.mark.parametrize(
+    ("older", "latest", "expected"),
+    [
+        (
+            [
+                (Action("tap", {"x": 1, "y": 2}, "device"), True, "Tapped"),
+                (Action("bench.ping", {}, "extension"), True, "Ready"),
+            ],
+            Action("wait", {}, "device"),
+            ["bench.ping({}) · ok=true: Ready"],
+        ),
+        (
+            [
+                (Action("lookup", {"b": 2, "a": 1}, "tool"), True, "Old"),
+                (Action("lookup", {"a": 1, "b": 2}, "tool"), True, "New"),
+                (Action("lookup", {"a": 3}, "tool"), True, "Different query"),
+            ],
+            Action("wait", {}, "device"),
+            [
+                'lookup({"a": 1, "b": 2}) · ok=true: New',
+                'lookup({"a": 3}) · ok=true: Different query',
+            ],
+        ),
+        (
+            [
+                (Action("lookup", {}, "tool"), True, "Superseded"),
+                (Action("other_tool", {}, "tool"), True, "Keep this"),
+            ],
+            Action("lookup", {}, "tool"),
+            ["other_tool({}) · ok=true: Keep this"],
+        ),
+        (
+            [(Action("lookup", {}, "tool"), False, "Unavailable\nTry later")],
+            Action("wait", {}, "device"),
+            ["lookup({}) · ok=false: Unavailable Try later"],
+        ),
+        (
+            [(Action("lookup", {"page": page}, "tool"), True, "Found") for page in range(10)],
+            Action("wait", {}, "device"),
+            [
+                'lookup({"page": 2}) · ok=true: Found',
+                'lookup({"page": 3}) · ok=true: Found',
+                'lookup({"page": 4}) · ok=true: Found',
+                'lookup({"page": 5}) · ok=true: Found',
+                'lookup({"page": 6}) · ok=true: Found',
+                'lookup({"page": 7}) · ok=true: Found',
+                'lookup({"page": 8}) · ok=true: Found',
+                'lookup({"page": 9}) · ok=true: Found',
+            ],
+        ),
+        (
+            [(Action("lookup", {}, "tool"), True, "a" * 512 + "end")],
+            Action("wait", {}, "device"),
+            ["lookup({}) · ok=true: " + "a" * 512],
+        ),
+    ],
+    ids=["phone", "repeat", "latest", "failure", "count", "characters"],
+)
+def test_last_step_keeps_bounded_earlier_tool_results(snapshot, older, latest, expected):
+    actions = [
+        ActionRecord(
+            step=step, action=action, call_id=str(step), ok=ok, summary=summary, before=snapshot
+        )
+        for step, (action, ok, summary) in enumerate([*older, (latest, True, "Latest")], 1)
+    ]
+    (block,) = asyncio.run(LastStepBlock().render(AgentState(actions=actions)))
+    recent = block.text.partition("\nEarlier tool results:\n")[2]
+    assert recent.splitlines() == expected
 
 
 def test_shared_engine_keeps_sessions_separate_and_is_caller_owned():

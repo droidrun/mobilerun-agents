@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.1
+
+- Keep recent tool results and failures visible to the executor after the next step so it can reuse them later in the run.
+
 ## 0.2.0
 
 - Require Framework 2.0. Pass Core credential handles in `tools=[login]` on agents and macros. Existing schema-3 `vault.type_secret` rows replay with selected Core credentials.

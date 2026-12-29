@@ -20,7 +20,7 @@ def test_wheel_scope(tmp_path):
         mod.validate_wheel(wheel)
     with ZipFile(wheel, "w") as archive:
         archive.writestr("mobilerun_agents/assets/prompt.md", "prompt")
-        archive.writestr("mobilerun_agents-0.2.0.dist-info/METADATA", "")
+        archive.writestr("mobilerun_agents-0.2.1.dist-info/METADATA", "")
     assert "mobilerun_agents/assets/prompt.md" in mod.validate_wheel(wheel)
 
 

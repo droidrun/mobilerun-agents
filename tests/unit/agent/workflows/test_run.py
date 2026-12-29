@@ -7,7 +7,7 @@ from io import BytesIO
 from pathlib import Path
 
 import pytest
-from llama_index.core.base.llms.types import ChatMessage, ChatResponse, ImageBlock
+from llama_index.core.base.llms.types import ChatMessage, ChatResponse, ImageBlock, ToolCallBlock
 from llama_index.core.memory import Memory
 from mobilerun.core.extensions import Extension
 from mobilerun.core.extensions import tool as extension_tool
@@ -98,6 +98,7 @@ async def run(
     record=False,
     veto=False,
     extensions=(),
+    tools=(),
     **settings,
 ):
     from mobilerun_agents.agent.memory.memory import RunMemory
@@ -148,7 +149,7 @@ async def run(
             screen = StepScreen(ScreenProvider(device).observe)
             registry = prepare_tools(
                 device,
-                [write, write_sensitive, tap_twice],
+                [write, write_sensitive, tap_twice, *tools],
                 ToolsConfig(),
                 settings.get("output"),
                 extensions=extensions,
@@ -668,10 +669,12 @@ def png(color):
     return stream.getvalue()
 
 
-def chat_selector(vision):
+def chat_selector(vision, *, native=False):
     from mobilerun_agents.agent.action_selector.llm.base import LLMSelector
 
     class Chat(LLMSelector):
+        supports_native_tool_calls = native
+
         def __init__(self):
             super().__init__(vision)
             self.requests = []
@@ -693,6 +696,8 @@ def chat_selector(vision):
             reply = next(self.replies)
             if reply is None:
                 return None
+            if isinstance(reply, ChatMessage):
+                return ChatResponse(message=reply)
             return ChatResponse(
                 message=ChatMessage(
                     role="assistant",
@@ -701,6 +706,59 @@ def chat_selector(vision):
             )
 
     return Chat()
+
+
+@pytest.mark.parametrize(
+    ("native", "replies"),
+    [
+        (
+            False,
+            (
+                '<invoke name="lookup_order"></invoke>',
+                '<invoke name="wait"></invoke>',
+                '<invoke name="complete"><parameter name="success">true</parameter>'
+                '<parameter name="message">done</parameter></invoke>',
+            ),
+        ),
+        (
+            True,
+            (
+                ChatMessage(
+                    role="assistant",
+                    blocks=[ToolCallBlock(tool_name="lookup_order", tool_kwargs={})],
+                ),
+                ChatMessage(
+                    role="assistant", blocks=[ToolCallBlock(tool_name="wait", tool_kwargs={})]
+                ),
+                ChatMessage(
+                    role="assistant",
+                    blocks=[
+                        ToolCallBlock(
+                            tool_name="complete", tool_kwargs={"success": True, "message": "done"}
+                        )
+                    ],
+                ),
+            ),
+        ),
+    ],
+    ids=["text", "native"],
+)
+def test_llm_sees_earlier_tool_result_on_step_three(tmp_path, monkeypatch, native, replies):
+    from mobilerun_agents import tool
+
+    @tool
+    async def lookup_order() -> str:
+        """Find the current order ID."""
+        return "A-1742"
+
+    selector = chat_selector("off", native=native)
+    selector.replies = iter(replies)
+    result, _, _, _, _ = asyncio.run(
+        run(tmp_path, monkeypatch, [], [], selector=selector, tools=[lookup_order])
+    )
+    assert result.status.success
+    step_three = "\n".join(message.content for message in selector.requests[2])
+    assert step_three.count("lookup_order({}) · ok=true: A-1742") == 1
 
 
 def test_empty_llm_response_repairs_on_same_observation(tmp_path, monkeypatch):
