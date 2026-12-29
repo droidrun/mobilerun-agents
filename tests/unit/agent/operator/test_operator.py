@@ -31,15 +31,18 @@ from workflows import Context, Workflow, step
 from workflows.events import StartEvent, StopEvent
 
 from mobilerun_agents import (
+    Acted,
     ExternalOperator,
+    Finished,
     MacroAgentOperator,
     MobilerunAgent,
     PlanningOperator,
+    RunEvent,
+    Selected,
     Selection,
     tool,
 )
 from mobilerun_agents.agent.action_selector import ActionSelector
-from mobilerun_agents.agent.events import Acted, Finished
 from mobilerun_agents.agent.memory.memory import RunMemory
 from mobilerun_agents.agent.models.selection import SelectedCall
 from mobilerun_agents.agent.operators import agent as agent_entry
@@ -792,6 +795,147 @@ async def test_execute_maps_result_and_exports_recorded_actions(config, planning
     assert [
         (step.i, step.action.name, step.action.arguments["text"]) for step in load_macro(macro_path)
     ] == [(1, "type", "sample text")]
+
+
+@pytest.mark.anyio
+async def test_direct_on_event_delivers_events_in_order(config):
+    events: list[RunEvent] = []
+    selector = Script(
+        ("type", {"text": "sample"}),
+        ("complete", {"success": True, "message": "done"}),
+    )
+    operator = MobilerunAgent(selector, on_event=events.append, record=False)
+
+    with ConfigLoader.override(config):
+        result = await operator.do(fake_device(), "Type sample")
+
+    assert result.success
+    assert [type(event).__name__ for event in events] == [
+        "Observed",
+        "Selected",
+        "Acted",
+        "Observed",
+        "Selected",
+        "Acted",
+        "Finished",
+    ]
+
+
+@pytest.mark.anyio
+async def test_planning_on_event_delivers_forwarded_events_once(config):
+    events: list[RunEvent] = []
+    selector = Script(
+        ("type", {"text": "sample"}),
+        ("complete", {"success": True, "message": "done"}),
+    )
+    operator = PlanningOperator(ScriptPlanner(), selector, on_event=events.append, record=False)
+
+    with ConfigLoader.override(config):
+        result = await operator.do(fake_device(), "Type sample")
+
+    assert result.success
+    assert [type(event).__name__ for event in events] == [
+        "Observed",
+        "Subgoal",
+        "Observed",
+        "Selected",
+        "Acted",
+        "Observed",
+        "Selected",
+        "Acted",
+        "Subgoal",
+        "Observed",
+        "Finished",
+    ]
+
+
+@pytest.mark.anyio
+async def test_on_event_delivers_raw_thought_with_masked_recording(config):
+    class ThinkingScript(Script):
+        async def select(self, ctx, device, memory, registry):
+            selection = await super().select(ctx, device, memory, registry)
+            selection.thought = "Fixture thought"
+            return selection
+
+    events: list[RunEvent] = []
+    selector = ThinkingScript(("complete", {"success": True, "message": "done"}))
+    operator = MobilerunAgent(selector, on_event=events.append, mask_recordings=True, record=True)
+
+    with ConfigLoader.override(config):
+        result = await operator.do(fake_device(), "Finish")
+
+    assert result.success
+    assert [event.thought for event in events if isinstance(event, Selected)] == [
+        "Fixture thought",
+    ]
+    evidence = json.loads((Path(result.trajectory_path) / "agent.json").read_text())
+    assert [entry["kind"] for entry in evidence] == ["tool"]
+
+
+@pytest.mark.anyio
+async def test_on_event_logs_callback_exception_type_only(config, caplog):
+    def on_event(event: RunEvent) -> None:
+        if isinstance(event, Selected):
+            raise ValueError("private fixture message")
+
+    selector = Script(("complete", {"success": True, "message": "done"}))
+    operator = MobilerunAgent(selector, on_event=on_event, record=False)
+
+    with ConfigLoader.override(config):
+        result = await operator.do(fake_device(), "Finish")
+
+    assert result.success
+    assert caplog.messages.count("Run event callback raised ValueError") == 1
+    assert "private fixture message" not in caplog.text
+
+
+@pytest.mark.anyio
+async def test_on_event_detaches_nested_step_ids(config):
+    def on_event(event: RunEvent) -> None:
+        if isinstance(event, Acted):
+            event.step_ids.append(999)
+
+    selector = Script(
+        ("type", {"text": "sample"}),
+        ("complete", {"success": True, "message": "done"}),
+    )
+    operator = MobilerunAgent(selector, on_event=on_event, record=True)
+
+    with ConfigLoader.override(config):
+        result = await operator.do(fake_device(), "Type sample")
+
+    assert result.success
+    evidence = json.loads((Path(result.trajectory_path) / "agent.json").read_text())
+    assert [(entry["text"], entry["step_ids"]) for entry in evidence] == [
+        ("type", [1]),
+        ("complete", []),
+    ]
+
+
+@pytest.mark.anyio
+async def test_on_event_propagates_callback_cancellation(config):
+    def on_event(event: RunEvent) -> None:
+        if isinstance(event, Selected):
+            raise asyncio.CancelledError
+
+    selector = Script(("complete", {"success": True, "message": "done"}))
+    operator = MobilerunAgent(selector, on_event=on_event, record=False)
+
+    with ConfigLoader.override(config):
+        with pytest.raises(asyncio.CancelledError):
+            await operator.do(fake_device(), "Finish")
+
+
+@pytest.mark.anyio
+async def test_operator_without_on_event_completes_without_callback_errors(config, caplog):
+    selector = Script(("complete", {"success": True, "message": "done"}))
+    operator = MobilerunAgent(selector, record=False)
+
+    with ConfigLoader.override(config):
+        result = await operator.do(fake_device(), "Finish")
+
+    assert result.success and result.answer == "done"
+    assert "Run event callback raised" not in caplog.text
 
 
 @pytest.mark.anyio

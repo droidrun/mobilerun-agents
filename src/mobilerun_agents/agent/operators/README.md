@@ -35,6 +35,14 @@ or incur costs; inspect and trust it before running.
 
 The workflow streams live data; the operator writes only `agent.json` into the recorded run. It stores sanitized thoughts, plans, memory, and tool choices linked to committed action IDs in the core `steps.jsonl`. Workflow contexts and prompt screenshots are not saved by the agent. If a successful workflow's output does not match the requested schema, `ExecutionResult.output` is `None`.
 
+### Observe a live run
+
+Pass `on_event=` to `MobilerunAgent` or `PlanningOperator` to receive each live
+`RunEvent` once, including events forwarded from planning subgoals. The event type
+and its classes are available from `mobilerun_agents`. The synchronous callback
+receives detached copies with raw values even when masking is enabled. Return
+quickly and redact sensitive values before storing or forwarding events.
+
 ### Tool selection and compatibility
 
 Use the same `tools=` list for LLMs and decision models, with an LLM for tools that require free text such as `tasks_run`.

@@ -7,7 +7,7 @@ Run model-guided tasks and guarded macro replay on Mobilerun devices.
 Use a default agent setup, an open emulator, and an existing mailbox. Install this add-on with Framework 2.0 and Core 3.
 
 ```sh
-pip install "mobilerun-agents>=0.2.1,<0.3"
+pip install "mobilerun-agents>=0.3.0,<0.4"
 ```
 
 ```python
@@ -132,6 +132,8 @@ To run your own agent implementation, [connect an operator plugin](src/mobilerun
 | Screen settling | Pause 100 ms before observing after an action (`agent.settle_delay: 0.1`, in seconds; `0` disables it) |
 
 ## Saved data and diagnostics
+
+Pass `on_event=` to `MobilerunAgent` or `PlanningOperator` to receive each live `RunEvent` once. The synchronous callback receives detached copies with raw values even when masking is enabled. Return quickly and redact sensitive values before storing or forwarding events.
 
 The agent observes, selects, acts, and finishes. A planning run shares the same device, screen, and recorder with each child, but creates fresh executor memory for each subgoal. LLM executors remember recent text turns and the latest action result. Vision-enabled models can see the current live screen; model images are not stored in chat history or workflow state, or exported to traces. Full screen recording is a separate, explicit choice.
 

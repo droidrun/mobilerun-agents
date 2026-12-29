@@ -32,7 +32,7 @@ from mobilerun_agents.agent.action_selector.delegating import DelegatingSelector
 from mobilerun_agents.agent.action_selector.llm.llama_index import LlamaIndexLLMSelector
 from mobilerun_agents.agent.analytics.consumer import RunAnalytics
 from mobilerun_agents.agent.analytics.tracing import trace_run
-from mobilerun_agents.agent.events import Acted, Finished, Observed, Selected, Subgoal
+from mobilerun_agents.agent.events import Acted, Finished, Observed, RunEvent, Selected, Subgoal
 from mobilerun_agents.agent.logs import ConsoleLog
 from mobilerun_agents.agent.logs.memory import MemoryDetail, memory_evidence_scope
 from mobilerun_agents.agent.memory.memory import RunMemory
@@ -139,6 +139,7 @@ async def execute_workflow(
     full_evidence: bool = False,
     mask_screens: bool = False,
     mask_recordings: bool = False,
+    on_event: Callable[[RunEvent], None] | None = None,
 ) -> ExecutionResult[T]:
     status: RunStatus = "failed"
     folder = None
@@ -198,6 +199,7 @@ async def execute_workflow(
                     mask_recordings=(
                         mask_recordings or (isinstance(active, ScreenRecording) and active.mask)
                     ),
+                    on_event=on_event,
                 )
             finally:
                 try:
@@ -240,6 +242,7 @@ async def _consume(
     timeout: float | None = None,
     *,
     mask_recordings: bool = False,
+    on_event: Callable[[RunEvent], None] | None = None,
 ) -> ExecutionResult[T]:
     run_id = folder.name if folder is not None else uuid4().hex
     evidence = AgentEvidence(folder) if folder is not None else None
@@ -325,6 +328,11 @@ async def _consume(
         async def consume_events() -> None:
             nonlocal action_steps, finished, shared_steps, steps
             async for event in handler.stream_events():
+                if on_event is not None and isinstance(event, RunEvent):
+                    try:
+                        on_event(event.model_copy(deep=True))
+                    except Exception as error:
+                        _log.warning("Run event callback raised %s", type(error).__name__)
                 match event:
                     case Acted(action=action):
                         batch.append(event)
