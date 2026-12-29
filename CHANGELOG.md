@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.1
 
 - Keep recent tool results and failures visible to the executor after the next step so it can reuse them later in the run.
 

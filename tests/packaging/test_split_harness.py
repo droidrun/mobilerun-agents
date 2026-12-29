@@ -38,8 +38,8 @@ def test_wheel_metadata_dependencies(tmp_path):
     wheel = tmp_path / "test.whl"
     with ZipFile(wheel, "w") as archive:
         archive.writestr(
-            "mobilerun_agents-0.2.0.dist-info/METADATA",
-            'Metadata-Version: 2.3\nName: mobilerun-agents\nVersion: 0.2.0\nRequires-Dist: mobilerun>=2.0.0,<3\nRequires-Dist: alpha>=1\nRequires-Dist: beta>=2; extra == "dev"\nRequires-Dist: gamma; extra == "langfuse"\n\n',
+            "mobilerun_agents-0.2.1.dist-info/METADATA",
+            'Metadata-Version: 2.3\nName: mobilerun-agents\nVersion: 0.2.1\nRequires-Dist: mobilerun>=2.0.0,<3\nRequires-Dist: alpha>=1\nRequires-Dist: beta>=2; extra == "dev"\nRequires-Dist: gamma; extra == "langfuse"\n\n',
         )
     assert mod.wheel_dependencies(wheel, ["dev"]) == ["alpha>=1", "beta>=2"]
 
@@ -77,8 +77,8 @@ def test_base_version_compatibility(tmp_path):
     wheel = tmp_path / "test.whl"
     with ZipFile(wheel, "w") as archive:
         archive.writestr(
-            "mobilerun_agents-0.2.0.dist-info/METADATA",
-            'Metadata-Version: 2.3\nName: mobilerun-agents\nVersion: 0.2.0\nRequires-Dist: mobilerun>=2.0.0,<3; python_version >= "3.11"\n\n',
+            "mobilerun_agents-0.2.1.dist-info/METADATA",
+            'Metadata-Version: 2.3\nName: mobilerun-agents\nVersion: 0.2.1\nRequires-Dist: mobilerun>=2.0.0,<3; python_version >= "3.11"\n\n',
         )
     mod.verify_base_version(wheel, "2.0.0", [])
     with pytest.raises(ValueError, match="1.0.1"):
