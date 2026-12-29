@@ -9,3 +9,10 @@ App: {{ before.package or 'unknown' }} / {{ before.activity or 'unknown' }} → 
 Focused element: {{ before.focus or 'none reported' }} → {{ after.focus or 'none reported' }}
 Keyboard visible: {{ 'unknown' if before.keyboard is none else before.keyboard | tojson }} → {{ 'unknown' if after.keyboard is none else after.keyboard | tojson }}
 Screen changed: {{ 'unknown' if screen_changed is none else screen_changed | tojson }}
+{% if earlier_results %}
+
+Earlier tool results:
+{% for name, arguments, ok, summary in earlier_results %}
+{{ name }}({{ arguments }}) · ok={{ ok | tojson }}: {{ summary }}
+{% endfor %}
+{% endif %}

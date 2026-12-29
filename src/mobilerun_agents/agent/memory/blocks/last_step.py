@@ -3,11 +3,15 @@ import json
 from llama_index.core.base.llms.types import ContentBlock, TextBlock
 
 from mobilerun_agents.agent.workflows.core.snapshot import StepSnapshot
-from mobilerun_agents.agent.workflows.core.state import AgentState
+from mobilerun_agents.agent.workflows.core.state import ActionRecord, AgentState
 from mobilerun_agents.agent.workflows.core.utils.targets.elements import element_label
 from mobilerun_agents.config.prompts import render_prompt
 
 from . import StateBlock
+
+_MAX_EARLIER_RESULTS = 8
+_MAX_RESULT_CHARS = 512
+_MAX_ARGUMENT_CHARS = 512
 
 
 def _screen(snapshot: StepSnapshot | None) -> dict[str, object]:
@@ -30,6 +34,33 @@ class LastStepBlock(StateBlock[AgentState, list[ContentBlock]]):
 
     name: str = "last_step"
     priority: int = 0
+
+    @staticmethod
+    def _earlier_results(
+        actions: list[ActionRecord], latest_step: int
+    ) -> list[tuple[str, str, bool, str]]:
+        seen: set[tuple[str, str]] = set()
+        results = []
+        for record in reversed(actions):
+            name, arguments, scope = (
+                record.action.name,
+                record.action.arguments,
+                record.action.scope,
+            )
+            if scope == "device":
+                continue
+            encoded = json.dumps(dict(arguments), sort_keys=True)
+            key = (name, encoded)
+            if key in seen:
+                continue
+            seen.add(key)
+            if record.step == latest_step:
+                continue
+            summary = " ".join(record.summary[:_MAX_RESULT_CHARS].splitlines())
+            results.append((name, encoded[:_MAX_ARGUMENT_CHARS], record.ok, summary))
+            if len(results) == _MAX_EARLIER_RESULTS:
+                break
+        return results[::-1]
 
     async def render(self, state: AgentState) -> list[ContentBlock]:
         if not state.actions:
@@ -54,5 +85,6 @@ class LastStepBlock(StateBlock[AgentState, list[ContentBlock]]):
             before=_screen(before),
             after=_screen(state.current),
             screen_changed=first.screen_changed,
+            earlier_results=self._earlier_results(state.actions, step),
         )
         return [TextBlock(text=text)]

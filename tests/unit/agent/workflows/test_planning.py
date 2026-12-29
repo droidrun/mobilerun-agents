@@ -231,6 +231,27 @@ async def test_planner_prompt_describes_executor_and_context_restores_it(
 
 
 @pytest.mark.anyio
+async def test_planning_executor_sees_earlier_tool_result(make_workflow):
+    class ReadMemory(FakeSelector):
+        requests = []
+
+        async def select(self, ctx, device, memory, registry):
+            self.requests.append(await memory.read(ctx))
+            return await super().select(ctx, device, memory, registry)
+
+    executor = ReadMemory(
+        SelectedCall(tool_id="first", tool_name="tick", tool_kwargs={}),
+        SelectedCall(tool_id="second", tool_name="wait", tool_kwargs={}),
+        complete(),
+    )
+    planner = FakePlanner(Plan(("Check result",)), Finish(True, "Done"))
+    workflow = await make_workflow(planner, executor)
+    assert (await workflow.run(goal="Check the result")).status.success
+    (message,) = executor.requests[2]
+    assert "tick({}) · ok=true: tick" in message.content
+
+
+@pytest.mark.anyio
 async def test_planner_replans_after_jev_abstains(make_workflow):
     from mobilerun_agents.agent.action_selector import DecisionSelector, DelegatingSelector
     from mobilerun_agents.config.user_config import DecisionConfig
