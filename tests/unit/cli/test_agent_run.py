@@ -20,6 +20,7 @@ from mobilerun_agents.agent.action_selector import loader
 from mobilerun_agents.agent.action_selector.decision_model.base import DecisionSelector
 from mobilerun_agents.agent.action_selector.delegating import DelegatingSelector
 from mobilerun_agents.agent.action_selector.llm.llama_index import LlamaIndexLLMSelector
+from mobilerun_agents.agent.analytics import consumer as run_analytics
 from mobilerun_agents.cli.agent import adapter
 from mobilerun_agents.config.loader import ConfigLoader
 from tests.unit.device_fixtures import FakeDriver, fake_device
@@ -197,6 +198,23 @@ def test_unknown_setup_reports_error_after_device_connects(connection):
     assert result.exit_code == 1 and "Unknown setup 'missing'" in result.output
     connection.connect.assert_awaited_once_with(
         "serial", backend="local-android-adb", portal_mode="auto", use_tcp=False
+    )
+
+
+def test_missing_model_reports_setup_failure(monkeypatch, connection):
+    telemetry = Mock()
+    monkeypatch.setattr(run_analytics, "telemetry", telemetry)
+    monkeypatch.setattr(run_analytics, "_AGENTS_VERSION", "1.2.3")
+
+    result = CliRunner().invoke(cli, ["agent", "run", "x", "serial"])
+
+    assert result.exit_code == 1
+    assert result.stdout == ""
+    assert result.stderr == (
+        "Error: Operator 'agent': No model configured. Run: mobilerun agent profiles add --help\n"
+    )
+    telemetry.capture.assert_called_once_with(
+        "run_setup_failed", {"error": "NoModelConfigured", "agents_version": "1.2.3"}
     )
 
 
@@ -463,6 +481,9 @@ def test_agent_run_reports_aborted_recording(
     from mobilerun_agents.agent.events import Subgoal
     from mobilerun_agents.agent.operators.consumers import AgentWorkflow
 
+    telemetry = Mock()
+    monkeypatch.setattr(run_analytics, "telemetry", telemetry)
+
     class FailedRun:
         ctx = SimpleNamespace(store=SimpleNamespace(get_state=AsyncMock(return_value=None)))
 
@@ -489,6 +510,7 @@ def test_agent_run_reports_aborted_recording(
     assert result.stdout == ""
     [recording] = tmp_path.glob("*/run.json")
     assert result.stderr.count(f"{status} (7 steps · {recording.parent})") == 1
+    assert "run_setup_failed" not in [call.args[0] for call in telemetry.capture.call_args_list]
 
 
 @pytest.mark.parametrize(

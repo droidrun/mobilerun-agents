@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Replace task text and custom tool names in telemetry with a character count and a count of tools outside the built-in name list.
+- Report the add-on version, device platform and backend, elapsed run time, terminal reasons and exception classes, including failures during run setup.
+
 ## 0.2.3
 
 - Let interactive `agent run` sessions ask you to solve a CAPTCHA on the phone.

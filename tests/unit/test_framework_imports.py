@@ -16,6 +16,7 @@ PUBLIC = {
     "mobilerun.cli.devices.base.device": {"device_command"},
     "mobilerun.config.settings": {"get_settings"},
     "mobilerun.core.operator.bindings": {
+        "NATIVE_NAMES",
         "RunFacts",
         "Device",
         "ObservationUnavailable",
