@@ -121,8 +121,7 @@ class AgentCLI(_ConfiguredCLI):
                         mask_screens=mask,
                         mask_recordings=mask_recording,
                     )
-            except StopRun as exc:
-                click.ClickException(" ".join(str(exc).split())).show()
+            except StopRun:
                 raise click.exceptions.Exit(1) from None
 
 

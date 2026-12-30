@@ -2649,6 +2649,7 @@ async def test_alone_repairs_before_dispatch(config, names):
 @pytest.mark.parametrize("planning", [False, True])
 async def test_extension_stops_run(config, planning):
     refusal = StopRun("Declined")
+    cause = ValueError("Host declined")
 
     class Shop(Extension):
         default_name = "shop"
@@ -2656,7 +2657,7 @@ async def test_extension_stops_run(config, planning):
         @extension_tool
         async def halt(self) -> None:
             """End the run."""
-            raise refusal
+            raise refusal from cause
 
     selector = Script(("shop__halt", {}), ("complete", {"success": True, "message": "unexpected"}))
     agent = (
@@ -2669,6 +2670,7 @@ async def test_extension_stops_run(config, planning):
             with pytest.raises(StopRun) as stopped:
                 await agent.do(phone, "stop")
     assert stopped.value is refusal
+    assert stopped.value.__cause__ is cause
 
 
 @pytest.mark.anyio

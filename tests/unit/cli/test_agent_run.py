@@ -518,7 +518,7 @@ def test_agent_run_uses_configured_masks_without_flags(
 
 @pytest.mark.parametrize("planning", [False, True])
 @pytest.mark.parametrize("answer", [True, False])
-def test_interactive_captcha(monkeypatch, connection, planning, answer):
+def test_interactive_captcha(monkeypatch, connection, tmp_path, planning, answer):
     from tests.unit.agent.operator.test_operator import Script, ScriptPlanner
 
     selector = Script(
@@ -533,12 +533,18 @@ def test_interactive_captcha(monkeypatch, connection, planning, answer):
     monkeypatch.setattr(menu, "is_interactive", lambda: True)
     monkeypatch.setattr(prompts, "confirm_prompt_async", confirm)
     monkeypatch.setenv("MOBILERUN_RUN_SETTLE_SECONDS", "0")
-
-    result = CliRunner().invoke(cli, ["agent", "run", "sign in", "serial", "--no-record"])
+    monkeypatch.setenv("COLUMNS", "300")
+    monkeypatch.setenv("MOBILERUN_RUNS_DIR", str(tmp_path))
+    result = CliRunner().invoke(cli, ["agent", "run", "sign in", "serial"])
 
     if answer:
         assert result.exit_code == 0, result.exception
     else:
         assert result.exit_code == 1
-        assert result.output.splitlines() == ["Error: Run stopped at the CAPTCHA."]
+        [recording] = tmp_path.rglob("run.json")
+        steps = "1 step" if planning else "0 steps"
+        message = "Run stopped at the CAPTCHA."
+        assert result.output.count(message) == 1
+        assert f"{message} ({steps} · {recording.parent})" in result.output
+        assert "Traceback" not in result.output
     confirm.assert_awaited_once_with("Solve the CAPTCHA on the phone. Continue?", default=True)
