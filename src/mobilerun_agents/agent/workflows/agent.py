@@ -26,6 +26,11 @@ from mobilerun_agents.errors import StopRun
 from .core.state import ActionRecord, AgentState, Outcome, TerminalStatus
 from .resources import MemoryResource, SessionResource
 
+_REPAIR_EXHAUSTED = (
+    "The model did not return a valid action after several attempts. "
+    "Try again or use a different model."
+)
+
 
 class Begin(StartEvent):
     goal: str
@@ -197,11 +202,12 @@ class AgentWorkflow(Workflow):
             attempt = state.repairs
             spent = attempt > self.config.decision.max_response_repair_attempts
             state.repair = None if spent else reason
-        ctx.write_event_to_stream(Repaired(step=number, attempt=attempt, reason=reason))
+        message = _REPAIR_EXHAUSTED if spent else reason
+        ctx.write_event_to_stream(Repaired(step=number, attempt=attempt, reason=message))
         if spent:
             return Done(
                 outcome=Outcome(
-                    status=TerminalStatus(success=False, message=reason, reason="repair_attempts")
+                    status=TerminalStatus(success=False, message=message, reason="repair_attempts")
                 )
             )
         return Select(thoughts=thoughts)

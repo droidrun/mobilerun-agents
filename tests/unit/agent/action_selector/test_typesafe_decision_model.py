@@ -170,7 +170,7 @@ def test_completion_works_without_discrete_options_and_is_validated_at_sdk_bound
         criteria["complete_failure"]["description"]
         == "complete: report failure (blocked or impossible)"
     )
-    with pytest.raises(InvalidResponse, match="Invalid arguments"):
+    with pytest.raises(InvalidResponse, match="Your last response could not be used"):
         asyncio.run(TypeSafeDecisionModel().decide(request()))
 
 
@@ -256,7 +256,7 @@ def test_out_of_range_sdk_box_coordinate_is_repairable(sdk):
             box=SimpleNamespace(left=0.05, right=1.1, top=0.2, bottom=0.4), confidence=0.9
         )
     }
-    with pytest.raises(InvalidResponse, match="Invalid arguments"):
+    with pytest.raises(InvalidResponse, match="Your last response could not be used"):
         asyncio.run(
             TypeSafeDecisionModel().decide(
                 request(
@@ -306,7 +306,7 @@ async def test_bad_located_point_is_repairable(point, confidence):
     registry = prepare_tools(device, (), ToolsConfig(), screen=screen, native_names={"tap"})
     turn = Turn(device=device, registry=registry, snapshot=snapshot)
 
-    with pytest.raises(InvalidResponse, match="Invalid arguments"):
+    with pytest.raises(InvalidResponse, match="Your last response could not be used"):
         await turn.select(selector)
 
 

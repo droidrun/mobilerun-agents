@@ -88,7 +88,7 @@ def test_malformed_argument_reports_only_safe_feedback(key, bad):
     action = _schema(typed)
     raw = dict(value=1, enabled=True, size=1, mode="a")
     raw[key] = bad
-    with pytest.raises(InvalidResponse, match="^Invalid arguments$"):
+    with pytest.raises(InvalidResponse, match="^Your last response could not be used"):
         parsing.coerce_arguments(action, raw)
 
 
@@ -243,7 +243,7 @@ def test_typed_completion_rejects_bad_dispatch_arguments(native, invalid):
         config=AgentConfig(streaming=False),
     )
 
-    with pytest.raises(InvalidResponse, match="^Invalid arguments$"):
+    with pytest.raises(InvalidResponse, match="^Your last response could not be used"):
         _select(turn, selector)
 
 
