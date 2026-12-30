@@ -34,6 +34,14 @@ class StepSnapshot(BaseModel):
             screen_projection=True,
         )
 
+    @property
+    def location(self) -> tuple[str | None, str | None]:
+        package = self.ui.phone_state.get("packageName")
+        activity = self.ui.phone_state.get("activityName")
+        return package if isinstance(package, str) else None, (
+            activity if isinstance(activity, str) else None
+        )
+
     def compare(self, other: StepSnapshot) -> bool | None:
         """Compare screen content, not its screenshot-dependent presentation."""
         if self.screen_projection and other.screen_projection:

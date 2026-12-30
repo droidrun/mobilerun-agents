@@ -7,6 +7,7 @@
 **Contents:**
 
 - `README.md` — Module overview.
+- `stop_run.py` — End a run from a tool with a message for the host.
 - `__init__.py` — Agent errors with actionable messages, including `UnknownModel` for local adapter rejection.
 
 **Examples:**

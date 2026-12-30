@@ -19,6 +19,7 @@ from mobilerun.models.context import ContextItem
 from mobilerun.models.results import ExecutionResult
 from mobilerun_core import Device
 from mobilerun_core.domains import DictCredentials
+from mobilerun_core.domains.cloud import WaitFailureError
 from mobilerun_core.testing import FakeDevice, FakeMailbox
 from pydantic import (
     BaseModel,
@@ -41,6 +42,9 @@ from mobilerun_agents import (
     RunEvent,
     Selected,
     Selection,
+    StopRun,
+    UserActionRequest,
+    request_user_action,
     tool,
 )
 from mobilerun_agents.agent.action_selector import ActionSelector
@@ -2736,3 +2740,203 @@ async def test_screen_resources_mask_without_granting_tools(config, tmp_path):
         assert "***" in text
         assert marker not in text
         assert names == {"complete"}
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("entry", ["direct", "planning", "wait"])
+async def test_tool_stops_run(config, monkeypatch, entry):
+    class Declined(StopRun):
+        pass
+
+    refusal = Declined("Person declined")
+    closed = []
+    close = RunMemory.aclose
+
+    async def track_close(memory):
+        await close(memory)
+        closed.append(memory)
+
+    monkeypatch.setattr(RunMemory, "aclose", track_close)
+
+    async def decline() -> None:
+        """End this run."""
+        raise refusal
+
+    selector = Script(("decline", {}), ("complete", {"success": True, "message": "unexpected"}))
+    agent = (
+        PlanningOperator(ScriptPlanner(), selector, tools=[decline], record=False)
+        if entry == "planning"
+        else MobilerunAgent(selector, tools=[decline], record=False)
+    )
+    with ConfigLoader.override(config):
+        async with fake_device() as phone:
+            if entry == "wait":
+                task = await agent.run(device=phone, task="stop")
+                with pytest.raises(WaitFailureError) as error:
+                    await task.wait()
+                assert error.value.__cause__ is refusal
+                assert str(error.value) == "Local task failed: Person declined"
+            else:
+                with pytest.raises(Declined) as stopped:
+                    await agent.do(phone, "stop")
+                assert stopped.value is refusal
+    if entry == "planning":
+        assert len(closed) == 2
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("names", [("pause", "send"), ("send", "pause")])
+async def test_alone_repairs_before_dispatch(config, names):
+    called = []
+    repairs = []
+
+    @tool(alone=True)
+    async def pause() -> None:
+        """Pause the task."""
+        called.append("pause")
+
+    async def send() -> None:
+        """Send the message."""
+        called.append("send")
+
+    class Batch(Script):
+        async def select(self, ctx, device, memory, registry):
+            state = await ctx.store.get_state()
+            if state.repair or state.actions:
+                repairs.append(state.repair)
+                return await super().select(ctx, device, memory, registry)
+            return Selection(
+                calls=[SelectedCall(tool_id=name, tool_name=name, tool_kwargs={}) for name in names]
+            )
+
+    config.agent.parallel_tools = True
+    selector = Batch(("complete", {"success": True, "message": "done"}))
+    with ConfigLoader.override(config):
+        async with FakeDevice.build() as phone:
+            result = await MobilerunAgent(selector, tools=[pause, send], record=False).do(
+                phone, "go"
+            )
+    assert result.success
+    assert called == []
+    assert repairs == ["Call pause alone."]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("planning", [False, True])
+async def test_extension_stops_run(config, planning):
+    refusal = StopRun("Declined")
+    cause = ValueError("Host declined")
+
+    class Shop(Extension):
+        default_name = "shop"
+
+        @extension_tool
+        async def halt(self) -> None:
+            """End the run."""
+            raise refusal from cause
+
+    selector = Script(("shop__halt", {}), ("complete", {"success": True, "message": "unexpected"}))
+    agent = (
+        PlanningOperator(ScriptPlanner(), selector, tools=[Shop()], record=False)
+        if planning
+        else MobilerunAgent(selector, tools=[Shop()], record=False)
+    )
+    with ConfigLoader.override(config):
+        async with fake_device() as phone:
+            with pytest.raises(StopRun) as stopped:
+                await agent.do(phone, "stop")
+    assert stopped.value is refusal
+    assert stopped.value.__cause__ is cause
+
+
+@pytest.mark.anyio
+async def test_planner_memory_tool_stops_run(config):
+    from mobilerun_agents.agent.memory.blocks.notes import NotesBlock
+
+    refusal = StopRun("Declined")
+
+    @tool
+    async def halt() -> None:
+        """End the run."""
+        raise refusal
+
+    class LocalBlock(NotesBlock):
+        name: str = "local"
+
+        def tools(self):
+            return (halt,)
+
+    class StopPlanner(ScriptPlanner):
+        async def plan(self, ctx, memory):
+            self.turn += 1
+            if self.turn == 1:
+                return SelectedCall(tool_id="1", tool_name="halt", tool_kwargs={})
+            return Finish(success=True, message="unexpected")
+
+    config.memory.planner.blocks = ["local"]
+    agent = PlanningOperator(
+        StopPlanner(), Script(), memory_blocks={"local": lambda context: LocalBlock()}, record=False
+    )
+    with ConfigLoader.override(config):
+        async with fake_device() as phone:
+            with pytest.raises(StopRun) as stopped:
+                await agent.do(phone, "stop")
+    assert stopped.value is refusal
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("planning", [False, True])
+@pytest.mark.parametrize("challenge", ["input", "persistent", "clears"])
+async def test_user_action_resumes_on_fresh_screen(config, planning, challenge):
+    driver = FakeDriver()
+    requests = []
+    observed = []
+    config.tools.wait_duration = 0.001
+    driver.ui_tree["a11y_tree"][0]["text"] = (
+        "Enter the code" if challenge == "input" else "Checking"
+    )
+
+    async def ask(request):
+        requests.append(request)
+        driver.ui_tree["phone_state"]["packageName"] = "signed.in"
+
+    class Login(Script):
+        async def select(self, ctx, device, memory, registry):
+            state = await ctx.store.get_state()
+            observed.append(state.current.ui.phone_state["packageName"])
+            assert "tap" in registry.by_name
+            assert "wait" in registry.by_name
+            description = registry.by_name["request_user_action"].metadata.description
+            assert "use wait once and read" in description
+            if state.actions and state.actions[-1].action.name == "request_user_action":
+                assert state.actions[-1].summary == "Read the screen again and continue."
+            if not state.actions and challenge == "clears":
+                driver.ui_tree["phone_state"]["packageName"] = "signed.in"
+            return await super().select(ctx, device, memory, registry)
+
+    wait = [] if challenge == "input" else [("wait", {})]
+    handoff = [] if challenge == "clears" else [("request_user_action", {"reason": "captcha"})]
+    selector = Login(
+        *wait,
+        *handoff,
+        ("complete", {"success": True, "message": "done"}),
+    )
+    tools = [request_user_action(ask)]
+    agent = (
+        PlanningOperator(ScriptPlanner(), selector, tools=tools, record=False)
+        if planning
+        else MobilerunAgent(selector, tools=tools, record=False)
+    )
+    with ConfigLoader.override(config):
+        async with fake_device(driver=driver) as phone:
+            result = await agent.do(phone, "Sign in")
+    assert result.success
+    assert requests == (
+        [] if challenge == "clears" else [UserActionRequest("captcha", "example.app")]
+    )
+    assert observed == (
+        ["example.app", "example.app", "signed.in"]
+        if challenge == "persistent"
+        else ["example.app", "signed.in"]
+    )
+    assert {name for name, _, _ in driver.calls} <= {"get_ui_tree", "screenshot"}

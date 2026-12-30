@@ -53,6 +53,7 @@ from mobilerun_agents.agent.workflows.planning import PlanningWorkflow
 from mobilerun_agents.agent.workflows.resources import ContextSupplier, RunSession, run_resources
 from mobilerun_agents.config.prompts import render_prompt
 from mobilerun_agents.config.user_config import DecisionConfig, MobileConfig, ToolsConfig
+from mobilerun_agents.errors import StopRun
 
 from .evidence import AgentEntry, AgentEntryKind, AgentEvidence
 
@@ -422,12 +423,10 @@ async def _consume(
             except BaseException:
                 # State is best-effort here; preserve the error that ended the run.
                 pass
-            console.finish(
-                "cancelled" if cancelled else type(error).__name__,
-                console_steps,
-                folder,
-                aborted=True,
-            )
+            reason = "cancelled" if cancelled else type(error).__name__
+            if isinstance(error, StopRun):
+                reason = str(error)
+            console.finish(reason, console_steps, folder, aborted=True)
             if not cancelled:
                 await analytics.finish(False, steps, "error", type(error).__name__)
             if type(error) is WorkflowTimeoutError:

@@ -21,9 +21,10 @@ from mobilerun_agents.agent.tools.models.results import ActionResult, Completion
 from mobilerun_agents.agent.tools.registry import ToolRegistry
 from mobilerun_agents.agent.workflows.core.state import Action
 from mobilerun_agents.config.user_config import AgentConfig
+from mobilerun_agents.errors import StopRun
 
 from .core.state import ActionRecord, AgentState, Outcome, TerminalStatus
-from .resources import MemoryResource, SessionResource, screen_location
+from .resources import MemoryResource, SessionResource
 
 
 class Begin(StartEvent):
@@ -67,8 +68,12 @@ class AgentWorkflow(Workflow):
     def _invalid_selection(self, selection: Selection, registry: ToolRegistry) -> str | None:
         if not selection.calls:
             return "No tool selected; choose an available tool."
-        if not self.config.parallel_tools and len(selection.calls) != 1:
-            return "Call exactly one tool."
+        if len(selection.calls) > 1:
+            for call in selection.calls:
+                if registry.requires_alone(call.tool_name):
+                    return f"Call {call.tool_name} alone."
+            if not self.config.parallel_tools:
+                return "Call exactly one tool."
         for call in selection.calls:
             if reason := registry.validate(call):
                 return reason
@@ -105,7 +110,7 @@ class AgentWorkflow(Workflow):
             stopped = check(state, self.config)
         if stopped is not None:
             return Done(outcome=Outcome(status=stopped))
-        package, activity = screen_location(snapshot)
+        package, activity = snapshot.location
         ctx.write_event_to_stream(
             Observed(
                 step=number + 1,
@@ -235,6 +240,8 @@ class AgentWorkflow(Workflow):
                             feedback = raw
                         case _:
                             feedback = ActionResult(True, str(raw))
+                except StopRun:
+                    raise
                 except ValidationError as error:
                     schema = self.output if call.tool_name == "complete" else None
                     feedback = ActionResult(False, tool_error_summary(error, schema))

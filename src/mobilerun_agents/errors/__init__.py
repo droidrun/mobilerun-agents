@@ -4,6 +4,8 @@ from importlib.metadata import version
 
 from mobilerun.errors import AgentError
 
+from .stop_run import StopRun as StopRun
+
 
 class SelectorCannotServe(Exception):
     """The selector cannot choose a usable action from the offered tools."""
