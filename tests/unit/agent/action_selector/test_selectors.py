@@ -184,13 +184,18 @@ async def test_executor_request_renders_default_memory_order():
 
 
 @pytest.mark.anyio
-async def test_llm_replays_text_turns_without_images_or_unmatched_native_calls(image):
+@pytest.mark.parametrize("api", ["responses", "anthropic", "gemini"])
+async def test_llm_replays_text_turns_without_images_or_unmatched_native_calls(image, api):
     requests = []
 
     class Chat(LLMSelector):
         @property
         def supports_native_tool_calls(self):
             return True
+
+        @property
+        def native_tool_api(self) -> NativeToolAPI:
+            return api
 
         async def _achat(self, messages, **kwargs):
             requests.append(messages)
@@ -337,7 +342,7 @@ async def test_chat_completions_replays_calls_and_matching_receipts(image, visio
         for i, call_id in zip((2, 5, 6, 9), ids, strict=True):
             assert history[i] == {
                 "role": "tool",
-                "content": "The next message shows the result.",
+                "content": "Call recorded. The next message shows the current screen.",
                 "tool_call_id": call_id,
             }
     finally:
@@ -444,15 +449,20 @@ async def test_vault_selection_preserves_other_calls_in_chat_history():
     [
         pytest.param(20, {}, ["screen 2", "thought 2", "screen 3", "thought 3"], id="text"),
         pytest.param(
-            54,
-            {"calls": (SelectedCall(tool_name="wait", tool_id="provider-id", tool_kwargs={}),)},
+            62,
+            {
+                "calls": (
+                    SelectedCall(
+                        tool_name="note",
+                        tool_id="provider-id",
+                        tool_kwargs={"text": "one two three four five six seven eight nine ten"},
+                    ),
+                ),
+            },
             [
-                "screen 2",
-                "thought 2",
-                "The next message shows the result.",
                 "screen 3",
                 "thought 3",
-                "The next message shows the result.",
+                "Call recorded. The next message shows the current screen.",
             ],
             id="native",
         ),
@@ -510,6 +520,44 @@ async def test_chat_history_admission_counts_native_call_arguments():
             enforce_budget=True,
         )
         assert await memory.aget_all() == []
+    finally:
+        await memory.aclose()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "thought,expected",
+    [
+        ("Save the label.", 'Save the label.\nnote({"text": "Café"})'),
+        ("", 'note({"text": "Café"})'),
+    ],
+)
+async def test_jev_reads_native_turn_as_thought_and_call_text(thought, expected):
+    turn = _wait_turn()
+    memory = RunMemory.for_executor(
+        MobileConfig(memory=MemoryConfig.model_validate({"executor": {"blocks": []}})), "android"
+    )
+    prompt = LlamaIndexPromptMemory(memory)
+    try:
+        await prompt.commit(
+            ChatTurn(
+                user="Find the label.",
+                assistant=thought,
+                calls=(
+                    SelectedCall(
+                        tool_name="note",
+                        tool_id="provider-id",
+                        tool_kwargs={"text": "Café"},
+                    ),
+                ),
+            ),
+            enforce_budget=True,
+        )
+        history = await prompt.read(turn.ctx, vision=False, selector="jev")
+        assert [(msg.role, msg.content) for msg in history] == [
+            ("user", "Find the label."),
+            ("assistant", expected),
+        ]
     finally:
         await memory.aclose()
 

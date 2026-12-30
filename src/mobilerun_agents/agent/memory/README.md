@@ -5,8 +5,10 @@
 
 **What belongs here / what doesn't:** Blocks render from live workflow state.
 When the executor workflow accepts a selection from the LLM, it stores the
-user prompt and the assistant's thought and calls as text. It never saves
-screenshots or provider tool-call metadata.
+user prompt and the assistant's thought. Native Chat Completions stores tool
+calls with fresh IDs and matching receipts. Other LLM paths store calls as
+text. The decision selector also reads earlier calls as text. Chat history
+excludes screenshots and provider tool-call IDs.
 Tool arguments, thoughts and screen text can contain sensitive values; the agent
 does not redact them.
 The planner and decision selector do not store chat history.

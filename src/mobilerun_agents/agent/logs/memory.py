@@ -11,6 +11,7 @@ from llama_index.core.memory import Memory
 
 from mobilerun_agents.agent.events import Detail
 from mobilerun_agents.agent.models.turn import TurnContext
+from mobilerun_agents.agent.utils.llama_index.messages import format_tool_call
 from mobilerun_agents.agent.workflows.core.state import AgentState, PlanningState
 
 _log = logging.getLogger("mobilerun_agents.agent.logs.console")
@@ -48,15 +49,19 @@ def report_memory(
         return
 
     blocks = dict.fromkeys((block.name for block in memory.memory_blocks), "")
-    text = "\n".join(
-        f"{message.role.value}: {message.content}" for message in messages if message.content
-    )
     estimate = memory._estimate_token_count(
         "\n".join(message.content or "" for message in messages) if selector == "jev" else messages
     )
     counts = f"{_count(estimate)}/{_count(memory.token_limit)} tokens"
     lines = [counts]
     for message in messages:
+        calls = [
+            format_tool_call(block.tool_name, block.tool_kwargs)
+            for block in message.blocks
+            if block.block_type == "tool_call"
+        ]
+        if text := "\n".join(filter(None, (message.content, *calls))):
+            lines.append(f"{message.role.value}: {text}")
         # The default LlamaIndex template labels the final (possibly truncated)
         # blocks in one text block, whether inserted under the system or user role.
         for block in message.blocks:
@@ -72,8 +77,6 @@ def report_memory(
                         )
                         if found is not None:
                             blocks[name] = found[1]
-    if text:
-        lines.append(text)
     ctx.write_event_to_stream(
         MemoryDetail(
             section="memory",

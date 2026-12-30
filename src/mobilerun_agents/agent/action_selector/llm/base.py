@@ -16,7 +16,7 @@ from mobilerun_agents.agent.tools.atomic import is_native_tool
 from mobilerun_agents.agent.tools.helpers import coordinate_pairs, visual_tool_names
 from mobilerun_agents.agent.tools.helpers.elements import tap_eligible
 from mobilerun_agents.agent.tools.registry import ToolRegistry
-from mobilerun_agents.agent.utils.llama_index.messages import chat_messages
+from mobilerun_agents.agent.utils.llama_index.messages import chat_messages, format_tool_call
 from mobilerun_agents.agent.workflows.core.state import AgentState
 from mobilerun_agents.config.loader import ConfigLoader
 from mobilerun_agents.config.prompts import render_prompt
@@ -265,10 +265,7 @@ class LLMSelector(ActionSelector):
         else:
             # Keep text replay for protocols without self-contained call history.
             assistant = [thought] if thought else []
-            assistant.extend(
-                f"{call.tool_name}({json.dumps(call.tool_kwargs, ensure_ascii=False)})"
-                for call in calls
-            )
+            assistant.extend(format_tool_call(call.tool_name, call.tool_kwargs) for call in calls)
             chat_turn = ChatTurn(user=text, assistant="\n".join(assistant))
         return Selection(calls=calls, thought=thought, chat_turn=chat_turn)
 
