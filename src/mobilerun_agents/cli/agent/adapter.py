@@ -6,6 +6,7 @@ from contextlib import asynccontextmanager, contextmanager
 import click
 
 from mobilerun_agents.agent.action_selector.loader import build_setup
+from mobilerun_agents.agent.analytics.consumer import RunAnalytics
 from mobilerun_agents.agent.auth import CredentialMissing
 from mobilerun_agents.agent.logs import configure_cli_logging
 from mobilerun_agents.agent.operators.agent import MobilerunAgent
@@ -86,7 +87,8 @@ class AgentCLI(_ConfiguredCLI):
     ) -> AsyncIterator[MobilerunAgent | PlanningOperator]:
         with self._configured(agent_config):
             try:
-                spec = await build_setup(setup, vision)
+                async with RunAnalytics.report_setup_failure():
+                    spec = await build_setup(setup, vision)
             except (CredentialMissing, UnknownModel) as exc:
                 # Show the error before exiting to avoid a traceback under --debug.
                 click.ClickException(" ".join(str(exc).split())).show()

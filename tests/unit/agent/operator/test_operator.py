@@ -7,8 +7,7 @@ from dataclasses import replace
 from datetime import date
 from enum import Enum
 from pathlib import Path
-from threading import get_ident
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import pytest
 from mobilerun.core.extensions import Extension
@@ -1301,8 +1300,7 @@ async def test_run_setup_failure_telemetry(config, monkeypatch, stage):
     from mobilerun import telemetry
 
     events = []
-    flushes = []
-    loop_thread = get_ident()
+    flush = Mock()
     failure = asyncio.CancelledError() if stage == "cancelled" else ValueError("private message")
 
     def recording_session(*args, **kwargs):
@@ -1311,11 +1309,6 @@ async def test_run_setup_failure_telemetry(config, monkeypatch, stage):
     async def run_resources(*args, **kwargs):
         raise failure
 
-    def flush(timeout):
-        flushes.append((timeout, get_ident()))
-        raise RuntimeError("fixture flush failure")
-
-    monkeypatch.setenv("MOBILERUN_FINALIZE_TELEMETRY_SECONDS", "1.25")
     monkeypatch.setattr(run_analytics, "_AGENTS_VERSION", "1.2.3")
     monkeypatch.setattr(telemetry, "capture", lambda name, props: events.append((name, props)))
     monkeypatch.setattr(telemetry, "flush", flush)
@@ -1328,14 +1321,11 @@ async def test_run_setup_failure_telemetry(config, monkeypatch, stage):
         await MobilerunAgent(Script(), record=False).do(fake_device(), "private goal")
 
     assert caught.value is failure
+    flush.assert_not_called()
     if stage == "cancelled":
         assert events == []
-        assert flushes == []
     else:
         assert events == [("run_setup_failed", {"error": "ValueError", "agents_version": "1.2.3"})]
-        [(timeout, worker_thread)] = flushes
-        assert timeout == 1.25
-        assert worker_thread != loop_thread
 
 
 @pytest.mark.anyio

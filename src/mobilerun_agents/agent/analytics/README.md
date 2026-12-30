@@ -29,7 +29,7 @@
 - `llms` contains adapter class labels for `manager`, `executor`, `fast_agent` and `app_opener`. `vision` contains flags for `manager`, `executor` and `fast_agent`. `reasoning` indicates planning mode. `custom_prompts` marks changed prompt fields with the value `custom`.
 - `app_visited` reports app package and activity names when the observed package or activity changes.
 - `duration_seconds` uses a monotonic clock and is rounded to three decimal places before the telemetry flush. The possible terminal reasons are `complete`, `max_steps`, `stuck`, `cycle`, `abstained`, `repair_attempts`, `output_attempts`, `output_validation`, `error` and `unknown`.
-- `error` is an exception class name or, on a finished run without an exception, null. A setup exception emits one `run_setup_failed` and propagates to the caller. This covers direct and planning operator setup from configuration loading through model or selector resolution and memory preparation, and workflow setup from recording entry until event consumption begins. Cancellation sends neither outcome event.
+- `error` is an exception class name or, on a finished run without an exception, null. A setup exception queues one `run_setup_failed` and propagates immediately. This covers model setup for `mobilerun agent run`, direct and planning operator setup from configuration loading through model or selector resolution and memory preparation, and workflow setup from recording entry until event consumption begins. The framework flushes queued telemetry at process exit. Cancellation during setup emits no `run_setup_failed`.
 
 The add-on sends no task text, prompt text or exception messages. Set `DO_NOT_TRACK=1` to disable product telemetry.
 

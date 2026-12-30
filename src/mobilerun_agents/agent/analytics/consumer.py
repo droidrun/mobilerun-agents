@@ -138,9 +138,9 @@ class RunAnalytics:
         )
         await self._flush()
 
-    @classmethod
+    @staticmethod
     @asynccontextmanager
-    async def report_setup_failure(cls) -> AsyncIterator[asyncio.Event]:
+    async def report_setup_failure() -> AsyncIterator[asyncio.Event]:
         run_started = asyncio.Event()
         try:
             yield run_started
@@ -150,7 +150,6 @@ class RunAnalytics:
                     "run_setup_failed",
                     {"agents_version": _AGENTS_VERSION, "error": type(error).__name__},
                 )
-                await cls._flush()
             raise
 
     @staticmethod
