@@ -1,10 +1,12 @@
 # Changelog
 
-## Unreleased
+## 0.2.5
 
-- Keep earlier executor messages stable so providers can reuse cached input between steps. The LLM executor always puts live memory in the newest user message and ignores `memory.insert_method`.
-- Tell models to scroll before tapping off-screen elements and explain rejected element indices in retry hints.
-- Give CAPTCHA checks that are still loading up to five waits before asking for help.
+- Keep earlier messages of a run unchanged, so providers can bill repeated input from their cache.
+- Keep noted facts on long runs: when the history is full, older screens are dropped first.
+- Tell models to scroll before tapping off-screen elements and name a rejected element index in the retry hint.
+- Wait longer for CAPTCHA checks that clear by themselves before asking for help.
+- The LLM executor puts live memory into the newest user message and ignores `memory.insert_method`.
 
 ## 0.2.4
 
