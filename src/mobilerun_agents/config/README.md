@@ -24,7 +24,7 @@
 | Reasoning effort | Planner: high; executor: low; agent: medium. An LLM profile can override `reasoning` for supported OpenAI models. |
 | Vision | On for OpenAI, Anthropic, Gemini and TypeSafe; off for other providers unless configured. Use `vision: off`, `on`, or `only` on a profile. |
 | Step budget | Agent: 25 (`agent.max_steps`); planning: 40 shared by planner turns and executor actions (`agent.planning_max_steps`). |
-| Timeout | 120 seconds per LLM call (`agent.decision.timeout`); no whole-run deadline unless `agent.workflow_timeout` or `execute(timeout=…)` is set. |
+| Timeout | 120 seconds per LLM call (`agent.decision.timeout`); no whole-run deadline unless you set `agent.workflow_timeout`, `run(execution_timeout=…)` or `do(timeout=…)`. |
 | Screen settling | Pause 100 ms (`agent.settle_delay: 0.1`, in seconds) before observing after an action. Set the delay to `0` to disable it. |
 
 **Examples:**

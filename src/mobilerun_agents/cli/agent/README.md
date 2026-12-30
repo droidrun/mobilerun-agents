@@ -8,6 +8,9 @@
 
 **Examples:**
 
+Agent runs may send screen contents to a model and incur provider charges.
+Use a test phone without private data. Cloud phone time can also cost money.
+
 ## Provider credentials
 
 ```sh
