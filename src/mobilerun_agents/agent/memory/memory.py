@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable, Mapping
 from typing import Any, cast
 
+from llama_index.core.base.llms.types import ChatMessage, ContentBlock, ToolCallBlock
 from llama_index.core.memory import BaseMemoryBlock, Memory
 from pydantic import PrivateAttr
 from sqlalchemy.ext.asyncio import AsyncEngine
@@ -20,6 +22,24 @@ from .utils.storage import engine as storage
 
 class RunMemory(Memory):
     _owned_engine: AsyncEngine | None = PrivateAttr(default=None)
+
+    def _estimate_token_count(
+        self, message_or_blocks: str | ChatMessage | list[ChatMessage] | list[ContentBlock]
+    ) -> int:
+        tokens = super()._estimate_token_count(message_or_blocks)
+        items = message_or_blocks if isinstance(message_or_blocks, list) else (message_or_blocks,)
+        # LlamaIndex's message estimate skips tool calls. Count their names and
+        # arguments for both admission and eviction.
+        for item in items:
+            if not isinstance(item, ChatMessage):
+                continue
+            for block in item.blocks:
+                if isinstance(block, ToolCallBlock):
+                    arguments = block.tool_kwargs
+                    if not isinstance(arguments, str):
+                        arguments = json.dumps(arguments)
+                    tokens += len(self.tokenizer_fn(f"{block.tool_name} {arguments}"))
+        return tokens
 
     async def aclose(self) -> None:
         """Release the private SQLite connection after the workflow stops using memory."""

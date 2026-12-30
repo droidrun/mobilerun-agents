@@ -169,7 +169,7 @@ Screen text follows `mask_screens`. Memory `Detail` events are emitted only
 for unmasked recordings or debug logging. Return quickly and redact sensitive
 values before storing or forwarding events.
 
-The agent observes, selects, acts, and finishes. A planning run shares the same device, screen, and recorder with each child, but creates fresh executor memory for each subgoal. LLM executors remember recent text turns and the latest action result. Vision-enabled models can see the current live screen; model images are not stored in chat history or workflow state, or exported to traces. Full screen recording is a separate, explicit choice.
+The agent observes, selects, acts, and finishes. A planning run shares the same device, screen, and recorder with each child, but creates fresh executor memory for each subgoal. LLM executors remember recent turns and the latest action result. Native Chat Completions executors replay previous tool calls with matching receipts. Vision-enabled models can see the current live screen; model images are not stored in chat history or workflow state, or exported to traces. Full screen recording is a separate, explicit choice.
 
 Each planner turn and executor action costs one step. Override the total with `PlanningOperator().do(device, goal, max_steps=...)`. If the planner takes the last step, it must call `complete` and report what blocked it if the goal is unfinished.
 

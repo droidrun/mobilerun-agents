@@ -12,7 +12,7 @@
 - `factory.py` — build an LLM and resolve its capabilities.
 - `image.py` — prepare the model’s image and its `ModelGeometry` without modifying the observation.
 - `llama_index.py` — `LlamaIndexLLMSelector` transport adapter.
-- `memory.py` — adapt run memory and commit accepted text-only chat turns.
+- `memory.py` — adapt run memory and commit accepted chat turns, including native Chat Completions tool calls and receipts.
 - `models.py` — supported adapter and grounding metadata.
 - `parsing.py` — parse XML/native calls and coerce wire arguments against the selected action’s schema. Parsing alone leaves argument values unchanged.
 - `resize.py` — size images to the configured chat model’s limits.

@@ -1,4 +1,4 @@
-"""Selections and replayable, text-only chat turns."""
+"""Selections and replayable chat turns."""
 
 from dataclasses import dataclass, field
 
@@ -18,6 +18,7 @@ class SelectedCall(BaseModel):
 class ChatTurn:
     user: str = field(repr=False)
     assistant: str = field(repr=False)
+    calls: tuple[SelectedCall, ...] = field(default=(), repr=False)
 
 
 class Selection(BaseModel):
