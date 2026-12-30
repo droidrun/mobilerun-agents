@@ -46,6 +46,7 @@ class PromptAttachment:
 class PromptMessage:
     role: str
     blocks: tuple[str | PromptImage | PromptAttachment, ...] = field(repr=False)
+    tool_call_id: str | None = None
 
     @property
     def content(self) -> str:

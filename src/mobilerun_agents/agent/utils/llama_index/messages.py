@@ -16,6 +16,8 @@ def chat_messages(messages: Iterable[PromptMessage]) -> list[ChatMessage]:
     result = []
     for message in messages:
         native = ChatMessage(role=MessageRole(message.role))
+        if message.tool_call_id is not None:
+            native.additional_kwargs["tool_call_id"] = message.tool_call_id
         for block in message.blocks:
             match block:
                 case str() as text:

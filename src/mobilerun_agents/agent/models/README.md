@@ -10,7 +10,7 @@
 | --- | --- |
 | `__init__.py` | Package marker. |
 | `turn.py` | Turn state and read-only prompt memory interfaces; text and optional prompt media. |
-| `selection.py` | Selected calls, selector results, and text-only chat turns awaiting validation. |
+| `selection.py` | Selected calls, selector results, and chat turns awaiting validation. |
 | `plan.py` | Subgoal plans and final outcomes. |
 
 **Examples:** `SelectedCall(tool_id="call-1", tool_name="wait", tool_kwargs={})` requests a tool without executing it.

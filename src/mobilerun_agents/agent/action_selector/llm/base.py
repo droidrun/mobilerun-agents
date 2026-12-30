@@ -260,21 +260,17 @@ class LLMSelector(ActionSelector):
         if not config.parallel_tools and len(calls) != 1:
             raise InvalidResponse(error)
         thought = parsed.thought or None
-        # Replay calls as text: no provider-specific tool IDs, thinking blocks, or
-        # unmatched native calls. Persist a fresh user message, not the live image.
-        assistant = [thought] if thought else []
-        assistant.extend(
-            f"{call.tool_name}({json.dumps(call.tool_kwargs, ensure_ascii=False)})"
-            for call in calls
-        )
-        return Selection(
-            calls=calls,
-            thought=thought,
-            chat_turn=ChatTurn(
-                user=text,
-                assistant="\n".join(assistant),
-            ),
-        )
+        if self.supports_native_tool_calls and self.native_tool_api == "chat_completions":
+            chat_turn = ChatTurn(user=text, assistant=thought or "", calls=tuple(calls))
+        else:
+            # Keep text replay for protocols without self-contained call history.
+            assistant = [thought] if thought else []
+            assistant.extend(
+                f"{call.tool_name}({json.dumps(call.tool_kwargs, ensure_ascii=False)})"
+                for call in calls
+            )
+            chat_turn = ChatTurn(user=text, assistant="\n".join(assistant))
+        return Selection(calls=calls, thought=thought, chat_turn=chat_turn)
 
     @abstractmethod
     async def _achat(self, messages: list[ChatMessage], **kwargs: Any) -> ChatResponse | None: ...
