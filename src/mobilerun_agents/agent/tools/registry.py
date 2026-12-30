@@ -248,9 +248,9 @@ class ToolRegistry:
                 result = await member.invoke(call.tool_kwargs)
             return self._summary(call.tool_name, result)
         except Exception as error:
-            if stopped is not None:
-                raise stopped from None
-            return ActionResult(False, tool_error_summary(error))
+            if stopped is None:
+                return ActionResult(False, tool_error_summary(error))
+        raise stopped
 
     def _summary(self, title: str, result: object) -> ActionResult:
         suffix = "" if result is None or result is True else f" → {result!r}"

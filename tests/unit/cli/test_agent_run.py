@@ -63,6 +63,7 @@ def test_keyboard_interrupt_exits_with_130_without_traceback(monkeypatch, connec
 def test_recording_override_is_forwarded_to_the_selected_operator(
     monkeypatch, connection, tmp_path, planner, flags, record, evidence_flags, enabled
 ):
+    monkeypatch.setattr(menu, "is_interactive", lambda: False)
     settings = tmp_path / "agents.yaml"
     settings.write_text("agent: {mask_screens: true}\nrecording: {mask_recordings: true}\n")
     spec = Mock(planner=planner)
@@ -97,6 +98,7 @@ def test_recording_override_is_forwarded_to_the_selected_operator(
     if planner is None:
         agent.assert_called_once_with(
             selector=spec.selector,
+            tools=None,
             full_evidence=enabled,
             mask_screens=enabled,
             mask_recordings=enabled,
@@ -106,6 +108,7 @@ def test_recording_override_is_forwarded_to_the_selected_operator(
         planning.assert_called_once_with(
             planner=planner,
             executor=spec.executor,
+            tools=None,
             full_evidence=enabled,
             mask_screens=enabled,
             mask_recordings=enabled,
@@ -160,7 +163,7 @@ def test_agent_run_flags_independently_mask_tree_and_image(
     monkeypatch.setattr(
         adapter,
         "MobilerunAgent",
-        lambda **kw: MobilerunAgent(tools=[vault], **kw),
+        lambda tools, **kw: MobilerunAgent(tools=[vault, *(tools or ())], **kw),
     )
 
     async def consume(config, workflow, folder, goal, output, max_steps, session, timeout, **_):
@@ -511,3 +514,37 @@ def test_agent_run_uses_configured_masks_without_flags(
     assert result.exit_code == 0, result.output
     assert execute.await_args.kwargs["mask_screens"] is True
     assert execute.await_args.kwargs["mask_recordings"] is True
+
+
+@pytest.mark.parametrize("planning", [False, True])
+@pytest.mark.parametrize("answer", [True, False])
+def test_interactive_captcha(monkeypatch, connection, tmp_path, planning, answer):
+    from tests.unit.agent.operator.test_operator import Script, ScriptPlanner
+
+    selector = Script(
+        ("request_user_action", {"reason": "captcha"}),
+        ("complete", {"success": True, "message": "done"}),
+    )
+    spec = SimpleNamespace(
+        planner=ScriptPlanner() if planning else None, executor=selector, selector=selector
+    )
+    confirm = AsyncMock(return_value=answer)
+    monkeypatch.setattr(adapter, "build_setup", AsyncMock(return_value=spec))
+    monkeypatch.setattr(menu, "is_interactive", lambda: True)
+    monkeypatch.setattr(prompts, "confirm_prompt_async", confirm)
+    monkeypatch.setenv("MOBILERUN_RUN_SETTLE_SECONDS", "0")
+    monkeypatch.setenv("COLUMNS", "300")
+    monkeypatch.setenv("MOBILERUN_RUNS_DIR", str(tmp_path))
+    result = CliRunner().invoke(cli, ["agent", "run", "sign in", "serial"])
+
+    if answer:
+        assert result.exit_code == 0, result.exception
+    else:
+        assert result.exit_code == 1
+        [recording] = tmp_path.rglob("run.json")
+        steps = "1 step" if planning else "0 steps"
+        message = "Run stopped at the CAPTCHA."
+        assert result.output.count(message) == 1
+        assert f"{message} ({steps} · {recording.parent})" in result.output
+        assert "Traceback" not in result.output
+    confirm.assert_awaited_once_with("Solve the CAPTCHA on the phone. Continue?", default=True)
