@@ -412,13 +412,32 @@ def test_repair_keeps_same_observation_and_records_only_valid_calls(tmp_path, mo
     assert all("Invalid arguments" not in message.content for message in selector.history[-1])
 
 
-def test_repair_budget_ends_without_saving_an_image(tmp_path, monkeypatch):
-    result, state, _, phone, selector = asyncio.run(
-        run(tmp_path, monkeypatch, [call("unknown")] * 4, [b"A"])
+@pytest.mark.parametrize(
+    ("native", "template"),
+    [(False, None), (True, "assets/prompts/providers/empty_response.jinja2")],
+    ids=["default", "native-custom"],
+)
+def test_repair_budget_ends_without_saving_an_image(tmp_path, monkeypatch, native, template):
+    from mobilerun_agents.agent.events import Repaired
+    from mobilerun_agents.config.user_config import AgentConfig
+
+    selector = chat_selector("off", native=native)
+    if template:
+        selector.config = AgentConfig(decision={"invalid_arguments_prompt": template})
+    selector.replies = iter(["bad reply"] * 4)
+    result, state, events, phone, _ = asyncio.run(
+        run(tmp_path, monkeypatch, [], [b"A"], selector=selector)
     )
     assert not result.status.success and result.status.reason == "repair_attempts"
+    assert result.status.message == (
+        "The model did not return a valid action after several attempts. "
+        "Try again or use a different model."
+    )
+    assert [event.reason for event in events if isinstance(event, Repaired)][-1] == (
+        result.status.message
+    )
     assert not state.actions and not list(tmp_path.rglob("*.png"))
-    assert phone.captures == 1 and len(selector.history) == 4
+    assert phone.captures == 1 and len(selector.requests) == 4
 
 
 @pytest.mark.parametrize("exhausted", [False, True])
@@ -761,13 +780,25 @@ def test_llm_sees_earlier_tool_result_on_step_three(tmp_path, monkeypatch, nativ
     assert step_three.count("lookup_order({}) · ok=true: A-1742") == 1
 
 
-def test_empty_llm_response_repairs_on_same_observation(tmp_path, monkeypatch):
+@pytest.mark.parametrize(
+    ("reply", "template", "reason"),
+    [
+        (None, None, "No tool selected; choose an available tool."),
+        ("bad reply", None, "Your last response could not be used."),
+        ("bad reply", "assets/prompts/providers/empty_response.jinja2", "Empty response content"),
+    ],
+    ids=["empty", "default", "custom"],
+)
+def test_llm_response_repairs_on_same_observation(tmp_path, monkeypatch, reply, template, reason):
     from mobilerun_agents.agent.events import Repaired
+    from mobilerun_agents.config.user_config import AgentConfig
 
     selector = chat_selector("off")
+    if template:
+        selector.config = AgentConfig(decision={"invalid_arguments_prompt": template})
     selector.replies = iter(
         [
-            None,
+            reply,
             '<invoke name="complete"><parameter name="success">true</parameter>'
             '<parameter name="message">done</parameter></invoke>',
         ]
@@ -775,13 +806,13 @@ def test_empty_llm_response_repairs_on_same_observation(tmp_path, monkeypatch):
     result, state, events, phone, _ = asyncio.run(
         run(tmp_path, monkeypatch, [], [b"A"], selector=selector)
     )
-    reason = "No tool selected; choose an available tool."
     assert result.status.success and phone.captures == 1 and len(selector.requests) == 2
-    assert [event.reason for event in events if isinstance(event, Repaired)] == [reason]
+    (feedback,) = [event.reason for event in events if isinstance(event, Repaired)]
+    assert feedback.startswith(reason)
     assert state.repair is None
     assert [message.role for message in selector.requests[1]] == ["system", "user", "user"]
     assert reason not in selector.requests[1][-2].content
-    assert f"<repair>{reason}</repair>" in selector.requests[1][-1].content
+    assert f"<repair>{feedback}</repair>" in selector.requests[1][-1].content
 
 
 def test_workflow_commits_only_accepted_llm_turns(tmp_path, monkeypatch):

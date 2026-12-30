@@ -637,6 +637,29 @@ async def test_child_cannot_consume_the_planners_final_step(make_workflow):
 
 
 @pytest.mark.anyio
+async def test_planning_executor_reports_repair_exhaustion(make_workflow):
+    from mobilerun_agents.agent.action_selector.llm.calls import InvalidResponse
+
+    class Reject(ActionSelector):
+        async def select(self, ctx, device, memory, registry):
+            raise InvalidResponse("Retry with a valid tool call.")
+
+    planner = FakePlanner(Plan(("Find price",)), Finish(False, "Price unavailable"))
+    config = AgentConfig(decision={"max_response_repair_attempts": 1})
+    flow = await make_workflow(planner, Reject(), config=config)
+    handler = flow.run(goal="Find price")
+    events = [event async for event in handler.stream_events()]
+    await handler
+
+    (child,) = [event.result for event in events if isinstance(event, Subgoal) and event.result]
+    assert (child.status.reason, child.status.message) == (
+        "repair_attempts",
+        "The model did not return a valid action after several attempts. "
+        "Try again or use a different model.",
+    )
+
+
+@pytest.mark.anyio
 @pytest.mark.parametrize("valid_final_reply", [True, False])
 async def test_invalid_first_reply_preserves_final_complete_only_step(
     make_workflow, valid_final_reply
@@ -662,6 +685,7 @@ async def test_invalid_first_reply_preserves_final_complete_only_step(
     result = await handler
 
     assert steps == [2]
+    assert "Your last response could not be used" not in result.model_dump_json()
     assert (result.status.reason, result.status.message) == (
         ("complete", blocker) if valid_final_reply else ("max_steps", "Step limit reached")
     )
