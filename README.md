@@ -166,7 +166,7 @@ Add the root `--debug` option, as in `mobilerun --debug agent run "Read the batt
 
 ### Telemetry
 
-Product telemetry sends `run_started` (including the raw task goal and settings), `app_visited`, and `run_finished` via `mobilerun.telemetry`. Set `DO_NOT_TRACK=1` to opt out. This does not control opt-in OpenTelemetry tracing.
+Product telemetry sends run configuration, app visits and run outcomes through `mobilerun.telemetry`. It counts task characters and tools outside the built-in name list. See the [event and field reference](src/mobilerun_agents/agent/analytics/README.md). Set `DO_NOT_TRACK=1` to opt out of product telemetry. OpenTelemetry tracing has its own opt-in settings.
 
 ### Secrets
 

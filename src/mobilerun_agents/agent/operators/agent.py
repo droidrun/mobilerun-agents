@@ -7,6 +7,7 @@ from mobilerun.models.results import ExecutionResult
 
 from mobilerun_agents.agent.action_selector import ActionSelector
 from mobilerun_agents.agent.action_selector.loader import default_setup
+from mobilerun_agents.agent.analytics.consumer import RunAnalytics
 from mobilerun_agents.agent.events import RunEvent
 from mobilerun_agents.agent.memory import BlockFactory
 from mobilerun_agents.agent.memory.memory import RunMemory
@@ -61,13 +62,14 @@ class MobilerunAgent(RecordingOperator):
         timeout: float | None = None,
         recorder: ActionRecording | None = None,
     ) -> ExecutionResult[T]:
-        config = ConfigLoader.load()
-        selector = self._selector
-        if selector is None:
-            setup = await default_setup()
-            selector = setup.selector or setup.executor
+        async with RunAnalytics.report_setup_failure():
+            config = ConfigLoader.load()
+            selector = self._selector
             if selector is None:
-                raise ValueError("The default setup has no action selector.")
+                setup = await default_setup()
+                selector = setup.selector or setup.executor
+                if selector is None:
+                    raise ValueError("The default setup has no action selector.")
         return await execute_workflow(
             partial(AgentWorkflow, selector, config=config.agent, output=output),
             config,

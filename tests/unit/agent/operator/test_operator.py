@@ -3,9 +3,11 @@ import json
 import logging
 import re
 import warnings
+from dataclasses import replace
 from datetime import date
 from enum import Enum
 from pathlib import Path
+from threading import get_ident
 from unittest.mock import patch
 
 import pytest
@@ -43,6 +45,8 @@ from mobilerun_agents import (
     tool,
 )
 from mobilerun_agents.agent.action_selector import ActionSelector
+from mobilerun_agents.agent.action_selector.loader import NoModelConfigured
+from mobilerun_agents.agent.analytics import consumer as run_analytics
 from mobilerun_agents.agent.memory.memory import RunMemory
 from mobilerun_agents.agent.models.selection import SelectedCall
 from mobilerun_agents.agent.operators import agent as agent_entry
@@ -1177,20 +1181,38 @@ async def test_run_telemetry_uses_actual_run_configuration(config, monkeypatch):
     events = []
     monkeypatch.setattr(telemetry, "capture", lambda name, props: events.append((name, props)))
     monkeypatch.setattr(telemetry, "flush", lambda timeout: None)
+    monkeypatch.setattr(run_analytics, "_AGENTS_VERSION", "1.2.3")
     config.tracing.enabled = False
     config.agent.system_prompt = "custom private prompt"
+    config.memory.executor.blocks.append("notes")
+
+    @tool
+    async def local_lookup() -> None:
+        """Look up a fixture."""
+
+    class Service(Extension):
+        @extension_tool
+        async def status(self) -> None:
+            pass
+
     selector = Script(("complete", {"success": True, "message": "done"}))
+    phone = fake_device()
+    info = replace(phone.info(), platform="iOS", backend="local-android-adb")
+    monkeypatch.setattr(phone, "info", lambda: info)
+    operator = MobilerunAgent(selector, tools=[local_lookup, Service(name="sample")])
     with ConfigLoader.override(config):
-        result = await MobilerunAgent(selector).do(
-            fake_device(), "private goal", max_steps=7, timeout=60
-        )
+        result = await operator.do(phone, "private goal", max_steps=7, timeout=60)
     assert result.success
     started = next(props for name, props in events if name == "run_started")
     assert set(started) == {
         "run_id",
-        "goal",
+        "agents_version",
+        "goal_length",
+        "platform",
+        "backend",
         "llms",
         "tools",
+        "other_tools_count",
         "max_steps",
         "timeout",
         "vision",
@@ -1200,6 +1222,9 @@ async def test_run_telemetry_uses_actual_run_configuration(config, monkeypatch):
     }
     assert started["max_steps"] == 7
     assert started["timeout"] == 60
+    assert started["agents_version"] == "1.2.3"
+    assert started["platform"] == "ios"
+    assert started["backend"] == "local-android-adb"
     assert started["llms"] == {
         "manager": "None",
         "executor": "None",
@@ -1210,12 +1235,19 @@ async def test_run_telemetry_uses_actual_run_configuration(config, monkeypatch):
     assert started["reasoning"] is False
     assert started["enable_tracing"] is False
     assert started["custom_prompts"] == {"system_prompt": "custom"}
-    assert "complete" in started["tools"].split(",")
-    assert started["goal"] == "private goal"
+    assert (
+        started["tools"]
+        == "complete,key,list_apps,open_deep_link,start_app,swipe,tap,tap_element,type,wait"
+    )
+    assert started["other_tools_count"] == 3
+    assert started["goal_length"] == 12
+    assert "private goal" not in str(events)
     assert "custom private prompt" not in str(events)
     finished = next(props for name, props in events if name == "run_finished")
     assert set(finished) == {
         "run_id",
+        "agents_version",
+        "duration_seconds",
         "success",
         "steps",
         "reason",
@@ -1225,6 +1257,85 @@ async def test_run_telemetry_uses_actual_run_configuration(config, monkeypatch):
     }
     assert finished["reason"] == "complete"
     assert finished["error"] is None
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("operator_type", "operator_module"),
+    [(MobilerunAgent, agent_entry), (PlanningOperator, planning_entry)],
+)
+async def test_missing_model_reports_setup_failure(
+    config, monkeypatch, operator_type, operator_module
+):
+    from mobilerun import telemetry
+
+    events = []
+    failures = []
+    default_setup = operator_module.default_setup
+
+    async def observe_default_setup():
+        try:
+            return await default_setup()
+        except NoModelConfigured as error:
+            failures.append(error)
+            raise
+
+    monkeypatch.setattr(operator_module, "default_setup", observe_default_setup)
+    monkeypatch.setattr(run_analytics, "_AGENTS_VERSION", "1.2.3")
+    monkeypatch.setattr(telemetry, "capture", lambda name, props: events.append((name, props)))
+    monkeypatch.setattr(telemetry, "flush", lambda timeout: None)
+
+    with ConfigLoader.override(config), pytest.raises(NoModelConfigured) as caught:
+        await operator_type(record=False).do(fake_device(), "private goal")
+
+    [original] = failures
+    assert caught.value is original
+    assert events == [
+        ("run_setup_failed", {"error": "NoModelConfigured", "agents_version": "1.2.3"})
+    ]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("stage", ["recording", "resources", "cancelled"])
+async def test_run_setup_failure_telemetry(config, monkeypatch, stage):
+    from mobilerun import telemetry
+
+    events = []
+    flushes = []
+    loop_thread = get_ident()
+    failure = asyncio.CancelledError() if stage == "cancelled" else ValueError("private message")
+
+    def recording_session(*args, **kwargs):
+        raise failure
+
+    async def run_resources(*args, **kwargs):
+        raise failure
+
+    def flush(timeout):
+        flushes.append((timeout, get_ident()))
+        raise RuntimeError("fixture flush failure")
+
+    monkeypatch.setenv("MOBILERUN_FINALIZE_TELEMETRY_SECONDS", "1.25")
+    monkeypatch.setattr(run_analytics, "_AGENTS_VERSION", "1.2.3")
+    monkeypatch.setattr(telemetry, "capture", lambda name, props: events.append((name, props)))
+    monkeypatch.setattr(telemetry, "flush", flush)
+    if stage == "recording":
+        monkeypatch.setattr(consumers, "recording_session", recording_session)
+    else:
+        monkeypatch.setattr(consumers, "run_resources", run_resources)
+
+    with ConfigLoader.override(config), pytest.raises(type(failure)) as caught:
+        await MobilerunAgent(Script(), record=False).do(fake_device(), "private goal")
+
+    assert caught.value is failure
+    if stage == "cancelled":
+        assert events == []
+        assert flushes == []
+    else:
+        assert events == [("run_setup_failed", {"error": "ValueError", "agents_version": "1.2.3"})]
+        [(timeout, worker_thread)] = flushes
+        assert timeout == 1.25
+        assert worker_thread != loop_thread
 
 
 @pytest.mark.anyio
@@ -1273,6 +1384,7 @@ async def test_run_finished_terminal_details(config, monkeypatch, case):
             result = await run()
             assert not result.success
 
+    assert [name for name, _ in events] == ["run_started", "run_finished"]
     finished = [props for name, props in events if name == "run_finished"]
     assert len(finished) == 1
     assert (

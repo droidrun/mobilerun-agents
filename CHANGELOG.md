@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Replace task text and custom tool names in telemetry with a character count and a count of tools outside the built-in name list.
+- Report the add-on version, device platform and backend, elapsed run time, terminal reasons and exception classes, including failures during run setup.
+
 ## 0.2.2
 
 - Stream live run events to a host callback with `on_event=` on `MobilerunAgent` and `PlanningOperator`.
@@ -26,8 +31,6 @@
   Pass credential references as arguments. The built-in `complete` and memory tools produce no recording rows.
 
 - Remove `MacroAgentOperator(indexed_tap_approval=...)` and `mobilerun_agents.agent.approval`. Macro repair needs no grant; drop the argument.
-
-- Include terminal reasons and exception class names in run-finished telemetry.
 
 - Known limit: verification codes appear in run data.
 

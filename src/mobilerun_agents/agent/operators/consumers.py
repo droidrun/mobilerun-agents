@@ -143,16 +143,19 @@ async def execute_workflow(
 ) -> ExecutionResult[T]:
     status: RunStatus = "failed"
     folder = None
-    async with recording_session(
-        device,
-        record,
-        config,
-        recorder=recorder,
-        full_evidence=full_evidence,
-        extensions=extensions,
-        resources=resources,
-        mask_recordings=mask_recordings,
-    ) as (active, owned):
+    async with (
+        RunAnalytics.report_setup_failure() as run_started,
+        recording_session(
+            device,
+            record,
+            config,
+            recorder=recorder,
+            full_evidence=full_evidence,
+            extensions=extensions,
+            resources=resources,
+            mask_recordings=mask_recordings,
+        ) as (active, owned),
+    ):
         try:
             folder = active.start_run() if active is not None else None
             memory = memory_factory()
@@ -187,6 +190,7 @@ async def execute_workflow(
                 )
                 manager = await run_resources(session, memory)
                 workflow = factory(timeout=timeout, resource_manager=manager)
+                run_started.set()
                 result = await _consume(
                     config,
                     workflow,
@@ -265,18 +269,21 @@ async def _consume(
         for candidate in (primary, llm_selector)
     )
     planner_vision = bool(planner and planner.wants_screenshot)
+    info = session.facts.info()
     analytics = RunAnalytics(
         run_id,
         goal=goal,
         planner_llm=planner_llm,
         selector_llm=selector_llm,
-        tools=[tool.metadata.get_name() for tool in session.registry.by_name.values()],
+        tools=session.registry.by_name.keys(),
         max_steps=max_steps,
         timeout=timeout,
         planner_vision=planner_vision,
         selector_vision=selector_vision,
         planning=planning,
         config=config,
+        platform=info.platform,
+        backend=info.backend,
     )
     finished: Finished | None = None
     pending: list[Event] = []
