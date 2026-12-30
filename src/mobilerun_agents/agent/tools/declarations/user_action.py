@@ -17,9 +17,11 @@ def request_user_action(ask: Callable[[UserActionRequest], Awaitable[None]]) -> 
     @tool(alone=True)
     async def request_user_action(reason: Literal["captcha"], ctx: Context[AgentState]) -> str:
         """Ask a person to solve a CAPTCHA or similar human check.
-        If it only shows a spinner or says "checking", use wait once and read
-        the screen again without touching the check. If it is still there or
-        asks for any input, call this tool alone with reason "captcha".
+        If it only shows a spinner or says "checking", use wait and read the
+        screen again after each wait. Give it up to five waits and aim for about
+        20 seconds total. If wait takes a duration, use four seconds per wait.
+        Continue without asking if the check clears. If it needs input or is
+        still there after the fifth wait, call this tool alone with reason "captcha".
         Never solve, tap or retry the check. Read the screen again after the
         person responds, then continue.
         """

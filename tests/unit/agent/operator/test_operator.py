@@ -2901,8 +2901,6 @@ async def test_user_action_resumes_on_fresh_screen(config, planning, challenge):
             observed.append(state.current.ui.phone_state["packageName"])
             assert "tap" in registry.by_name
             assert "wait" in registry.by_name
-            description = registry.by_name["request_user_action"].metadata.description
-            assert "use wait once and read" in description
             if state.actions and state.actions[-1].action.name == "request_user_action":
                 assert state.actions[-1].summary == "Read the screen again and continue."
             if not state.actions and challenge == "clears":
