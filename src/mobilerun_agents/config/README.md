@@ -119,7 +119,7 @@ import, move your `agents.yaml` aside first; do not delete the source file.
 
 ### Telemetry
 
-Set `DO_NOT_TRACK=1` to disable anonymous product telemetry. Remove `analytics`
+Set `DO_NOT_TRACK=1` to disable [product telemetry](../agent/analytics/README.md). Remove `analytics`
 from `agents.yaml` and replace `MOBILERUN_TELEMETRY_ENABLED` with `DO_NOT_TRACK=1`
 if you previously opted out. The importer does not carry over `telemetry.enabled`
 from shared `config.yaml`. `DO_NOT_TRACK` does not disable opt-in tracing.

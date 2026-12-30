@@ -7,6 +7,7 @@ from mobilerun.models.results import ExecutionResult
 
 from mobilerun_agents.agent.action_selector import ActionSelector
 from mobilerun_agents.agent.action_selector.loader import default_setup
+from mobilerun_agents.agent.analytics.consumer import RunAnalytics
 from mobilerun_agents.agent.events import RunEvent
 from mobilerun_agents.agent.memory import BlockFactory
 from mobilerun_agents.agent.memory.memory import RunMemory
@@ -65,19 +66,20 @@ class PlanningOperator(RecordingOperator):
         timeout: float | None = None,
         recorder: ActionRecording | None = None,
     ) -> ExecutionResult[T]:
-        config = ConfigLoader.load()
-        planner, executor = self._planner, self._executor
-        if planner is None or executor is None:
-            setup = await default_setup()
-            planner = planner or setup.planner
-            executor = executor or setup.executor or setup.selector
-        if planner is None or executor is None:
-            raise ValueError(
-                "Pass a planner and executor or configure a planning setup as default."
-            )
-        state = PlanningState(executor=executor_kind(executor))
-        platform = device.info().platform
-        child_memory_factory = RunMemory.prepare_children(config, platform, self._memory_blocks)
+        async with RunAnalytics.report_setup_failure():
+            config = ConfigLoader.load()
+            planner, executor = self._planner, self._executor
+            if planner is None or executor is None:
+                setup = await default_setup()
+                planner = planner or setup.planner
+                executor = executor or setup.executor or setup.selector
+            if planner is None or executor is None:
+                raise ValueError(
+                    "Pass a planner and executor or configure a planning setup as default."
+                )
+            state = PlanningState(executor=executor_kind(executor))
+            platform = device.info().platform
+            child_memory_factory = RunMemory.prepare_children(config, platform, self._memory_blocks)
         return await execute_workflow(
             partial(
                 PlanningWorkflow,

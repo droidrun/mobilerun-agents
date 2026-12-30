@@ -144,16 +144,19 @@ async def execute_workflow(
 ) -> ExecutionResult[T]:
     status: RunStatus = "failed"
     folder = None
-    async with recording_session(
-        device,
-        record,
-        config,
-        recorder=recorder,
-        full_evidence=full_evidence,
-        extensions=extensions,
-        resources=resources,
-        mask_recordings=mask_recordings,
-    ) as (active, owned):
+    async with (
+        RunAnalytics.report_setup_failure() as run_started,
+        recording_session(
+            device,
+            record,
+            config,
+            recorder=recorder,
+            full_evidence=full_evidence,
+            extensions=extensions,
+            resources=resources,
+            mask_recordings=mask_recordings,
+        ) as (active, owned),
+    ):
         try:
             folder = active.start_run() if active is not None else None
             memory = memory_factory()
@@ -188,6 +191,7 @@ async def execute_workflow(
                 )
                 manager = await run_resources(session, memory)
                 workflow = factory(timeout=timeout, resource_manager=manager)
+                run_started.set()
                 result = await _consume(
                     config,
                     workflow,
@@ -266,18 +270,21 @@ async def _consume(
         for candidate in (primary, llm_selector)
     )
     planner_vision = bool(planner and planner.wants_screenshot)
+    info = session.facts.info()
     analytics = RunAnalytics(
         run_id,
         goal=goal,
         planner_llm=planner_llm,
         selector_llm=selector_llm,
-        tools=[tool.metadata.get_name() for tool in session.registry.by_name.values()],
+        tools=session.registry.by_name.keys(),
         max_steps=max_steps,
         timeout=timeout,
         planner_vision=planner_vision,
         selector_vision=selector_vision,
         planning=planning,
         config=config,
+        platform=info.platform,
+        backend=info.backend,
     )
     finished: Finished | None = None
     pending: list[Event] = []
@@ -372,6 +379,7 @@ async def _consume(
             answer = display_message(status)
             public_output = None
             success = status.success
+            reason = status.reason
             if output is not None and success:
                 try:
                     public_output = output.model_validate_json(
@@ -379,6 +387,7 @@ async def _consume(
                     )
                 except ValidationError:
                     success = False
+                    reason = "output_validation"
                     answer = "Requested output did not match the schema"
                     _log.warning(answer)
             result: ExecutionResult[T] = ExecutionResult(
@@ -391,7 +400,7 @@ async def _consume(
             )
             console.finish("completed" if success else "failed", finished, folder)
             trace.finish(success, steps)
-            await analytics.finish(success, steps)
+            await analytics.finish(success, steps, reason)
             return result
         except BaseException as error:
             if not handler.is_done():
@@ -419,7 +428,7 @@ async def _consume(
                 reason = str(error)
             console.finish(reason, console_steps, folder, aborted=True)
             if not cancelled:
-                await analytics.finish(False, steps)
+                await analytics.finish(False, steps, "error", type(error).__name__)
             if type(error) is WorkflowTimeoutError:
                 raise TimeoutError("Workflow timed out") from error
             raise
