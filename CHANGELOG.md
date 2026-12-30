@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Let tools end a run with `StopRun` and require a separate response with `@tool(alone=True)`.
+
 ## 0.2.2
 
 - Stream live run events to a host callback with `on_event=` on `MobilerunAgent` and `PlanningOperator`.
