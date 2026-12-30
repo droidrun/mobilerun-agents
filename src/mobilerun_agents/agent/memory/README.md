@@ -24,8 +24,9 @@ The planner and decision selector do not store chat history.
 **Examples:** Read workflow memory with `await read_memory(memory, ctx)`. It loads the latest
 `AgentState` or `PlanningState` with `await ctx.store.get_state()` and passes it to
 `memory.aget(state=state)`. Do not pass snapshots or read from a selector's local
-copy of state. The `setup` factory renders its prompt once into a native
-`StaticMemoryBlock` at priority 0.
+copy of state. The executor uses a static `setup` block. The planner's
+`setup` block reads executor capabilities from the current planning state.
+Both use priority 0.
 
 Create one planner memory per planning run and a fresh executor memory for each
 child. Both are closed when their workflows exit. Each memory owns its SQLite
@@ -76,8 +77,7 @@ def price_watch(context: BlockContext) -> PriceWatch:
 
 The factory receives the role (`executor` or `planner`), device platform, raw
 options for this block, and the read-only run config. Planner factories also
-receive the initial or restored `PlanningState` as `context.state`, so setup
-can use `state.executor` before any turns run. Use `render`'s `state` argument for
+receive the initial or restored `PlanningState` as `context.state`. Use `render`'s `state` argument for
 live content instead of retaining build-time state. The factory should return a
 fresh block whose `name` matches its registration.
 

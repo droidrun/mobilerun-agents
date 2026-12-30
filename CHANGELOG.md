@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add `request_user_action(ask)` to pause a run while a person solves a CAPTCHA on the phone.
+
 - Let tools end a run with `StopRun` and require a separate response with `@tool(alone=True)`.
 
 ## 0.2.2

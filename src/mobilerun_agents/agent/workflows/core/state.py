@@ -106,6 +106,7 @@ class SubgoalResult(BaseModel):
 class PlanningState(BaseModel):
     goal: str = ""
     executor: Literal["decision", "decision_delegate", "llm", "custom"] = "custom"
+    can_request_user_action: bool = False
     plan: list[str] = Field(default_factory=list)
     results: list[SubgoalResult] = Field(default_factory=list)
     planner_turns: int = 0
