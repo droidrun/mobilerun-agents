@@ -35,11 +35,18 @@ class LlamaIndexPromptMemory:
     ) -> list[PromptMessage]:
         source = self._source
         match source:
-            case Memory() if selector == "llm":
+            case Memory() if selector is not None:
                 # Render live blocks separately without changing the shared memory.
                 # Stored turns contain only user, assistant and tool messages.
                 view = source.model_copy(update={"insert_method": InsertMethod.SYSTEM})
                 messages = await read_memory(view, ctx)
+                if selector == "jev":
+                    for message in messages:
+                        text = message.content or ""
+                        if message.role == "user" and text.startswith("<memory>\n"):
+                            _, end, screen = text.partition("\n</memory>\n")
+                            if end:
+                                message.blocks = [TextBlock(text=screen)]
                 if messages and messages[0].role == "system":
                     messages.append(ChatMessage(role="user", blocks=messages.pop(0).blocks))
             case _:
@@ -122,19 +129,24 @@ class LlamaIndexPromptMemory:
             )
         history_limit = source.token_limit * source.chat_history_token_ratio
         tokens = source._estimate_token_count(messages)
+        omitted = render_prompt("assets/prompts/llm/earlier_screen.jinja2")
         if enforce_budget and tokens > history_limit:
-            return
+            messages[0].blocks = [TextBlock(text=omitted)]
+            tokens = source._estimate_token_count(messages)
+            if tokens > history_limit:
+                return
 
-        # Compact before aput_messages can evict whole turns. The incoming
-        # screen and the last two stored screens always stay intact.
+        # Compact before aput_messages can evict whole turns. Keep the two
+        # most recent stored screens only while the remaining history fits.
         history = await source.aget_all(status=MessageStatus.ACTIVE)
         total = tokens + source._estimate_token_count(history)
         if total > history_limit:
             screens = [message for message in history if message.role == "user"]
-            omitted = render_prompt("assets/prompts/llm/earlier_screen.jinja2")
             replacement = source._estimate_token_count(omitted)
             changed = False
-            for screen in screens[:-2]:
+            for index, screen in enumerate(screens):
+                if index >= len(screens) - 2 and total <= history_limit:
+                    break
                 saved = source._estimate_token_count(screen) - replacement
                 if saved <= 0:
                     continue

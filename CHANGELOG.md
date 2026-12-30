@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Keep earlier executor messages stable so providers can reuse cached input between steps.
+- Keep earlier executor messages stable so providers can reuse cached input between steps. The LLM executor always puts live memory in the newest user message and ignores `memory.insert_method`.
 - Tell models to scroll before tapping off-screen elements and explain rejected element indices in retry hints.
 - Give CAPTCHA checks that are still loading up to five waits before asking for help.
 

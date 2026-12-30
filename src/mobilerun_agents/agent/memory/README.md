@@ -4,16 +4,20 @@
 `Memory.from_defaults(memory_blocks=…, token_limit=…, chat_history_token_ratio=…, insert_method=…)`.
 
 **What belongs here / what doesn't:** Blocks render from live workflow state.
-The executor puts live blocks in the newest user message and replays its
-text unchanged after acceptance, excluding retry hints and media.
-When history fills up, it replaces older user messages with a short placeholder
-until half the budget is free or only three full screens remain, preserving
-thoughts, calls and receipts unless whole turns still need to be evicted. Native Chat Completions stores tool
-calls with fresh IDs and matching receipts. Other LLM paths store calls as
-text. The decision selector also reads earlier calls as text. Chat history
-excludes screenshots and provider tool-call IDs.
-Tool arguments, thoughts and screen text can contain sensitive values; the agent
-does not redact them.
+The LLM executor always puts live blocks in the newest user message,
+regardless of `memory.insert_method`, and stores accepted user text exactly
+as sent except for retry hints.
+When history fills up, it replaces older screens with a short placeholder
+until half the budget is free or three full screens remain. If history still
+exceeds the budget, it clears the remaining stored screens oldest first
+before evicting whole turns, preserving thoughts, calls and receipts longer.
+
+Native Chat Completions stores tool calls with fresh IDs and matching receipts.
+Other LLM paths store calls as text. The decision selector reads earlier calls
+as text and sees only the current memory blocks, after the stored turns.
+Chat history excludes screenshots and provider tool-call IDs.
+Tool arguments, tool results, thoughts and screen text can contain sensitive
+values that the agent does not redact.
 The planner and decision selector do not store chat history.
 
 **Contents:**
@@ -122,8 +126,8 @@ workflow `Context` to read or edit live state.
   is full. For a known model context window, the executor lowers the effective
   memory budget if needed to leave at least a quarter of that window outside
   memory. LlamaIndex removes the oldest turns from active history first. For
-  a model with a known limit, a single turn too large for the history budget is
-  not stored.
+  a model with a known limit, the executor skips an oversized turn only if
+  it still exceeds the history budget after replacing the screen.
 - Under pressure, LlamaIndex sorts positive priorities in ascending order and
   calls `atruncate` on priority 1 before priority 2, even though its documentation
   calls 1 the highest priority. Retained blocks render in their configured order.

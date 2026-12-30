@@ -611,6 +611,71 @@ async def test_chat_history_evicts_oldest_turns_using_configured_token_share(
 
 
 @pytest.mark.anyio
+async def test_oversized_screen_keeps_the_thought():
+    memory = RunMemory.for_executor(MobileConfig(memory={"token_limit": 100}), "android")
+    try:
+        await LlamaIndexPromptMemory(memory).commit(
+            ChatTurn(user=" row" * 100, assistant="Order total is $42."), enforce_budget=True
+        )
+        assert [msg.content for msg in await memory.aget_all()] == [
+            "Earlier screen omitted.",
+            "Order total is $42.",
+        ]
+    finally:
+        await memory.aclose()
+
+
+@pytest.mark.anyio
+async def test_small_budget_keeps_thoughts_before_recent_screens():
+    turn = _wait_turn()
+    memory = RunMemory.for_executor(MobileConfig(memory={"token_limit": 14_000}), "android")
+    prompt = LlamaIndexPromptMemory(memory)
+    try:
+        for step in range(1, 21):
+            screen = "\n".join(
+                f'{row}. TextView "Order {step}-{row} pending" android:id/order_label '
+                f"bounds=[10,{row}][600,{row + 1}] isChecked=false isEnabled=true isClickable=true"
+                for row in range(110)
+            )
+            await prompt.commit(
+                ChatTurn(user=screen, assistant=f"Thought {step}"), enforce_budget=True
+            )
+        history = await prompt.read(turn.ctx, selector="llm")
+        assert [msg.content for msg in history if msg.role == "assistant"] == [
+            f"Thought {step}" for step in range(1, 21)
+        ]
+        assert "Order 20-0 pending" in history[-3].content
+    finally:
+        await memory.aclose()
+
+
+@pytest.mark.anyio
+async def test_decision_reads_only_current_blocks_after_stored_turns():
+    turn = _wait_turn("Current goal")
+    memory = RunMemory.for_executor(MobileConfig(), "android")
+    prompt = LlamaIndexPromptMemory(memory)
+    try:
+        for step in (1, 2, 3):
+            user = f"<memory>\n<goal>\nOld {step}\n</goal>\n</memory>\nScreen {step}"
+            await prompt.commit(
+                ChatTurn(user=user, assistant=f"Thought {step}"), enforce_budget=True
+            )
+        history = await prompt.read(turn.ctx, selector="jev")
+        assert [msg.content for msg in history[:-1]] == [
+            "Screen 1",
+            "Thought 1",
+            "Screen 2",
+            "Thought 2",
+            "Screen 3",
+            "Thought 3",
+        ]
+        assert history[-1].content.count("<goal>") == 1
+        assert "Current goal" in history[-1].content
+    finally:
+        await memory.aclose()
+
+
+@pytest.mark.anyio
 async def test_chat_history_admission_counts_native_call_arguments():
     config = MobileConfig(
         memory=MemoryConfig.model_validate(
