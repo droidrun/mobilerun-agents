@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.3
 
 - Let interactive `agent run` sessions ask you to solve a CAPTCHA on the phone.
 - Add `request_user_action(ask)` to pause a run while a person solves a CAPTCHA on the phone.
