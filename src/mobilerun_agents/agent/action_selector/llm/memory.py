@@ -18,6 +18,7 @@ from mobilerun_agents.agent.models.turn import (
 )
 from mobilerun_agents.agent.utils.llama_index.messages import NATIVE_BLOCK_FORMAT, format_tool_call
 from mobilerun_agents.agent.workflows.core.state import AgentState, PlanningState
+from mobilerun_agents.config.prompts import render_prompt
 
 
 class LlamaIndexPromptMemory:
@@ -104,7 +105,7 @@ class LlamaIndexPromptMemory:
             messages.append(
                 ChatMessage(
                     role="tool",
-                    content="Call recorded. The next message shows the current screen.",
+                    content=render_prompt("assets/prompts/llm/tool_call_receipt.jinja2"),
                     additional_kwargs={"tool_call_id": call_id},
                 )
             )
