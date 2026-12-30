@@ -223,7 +223,11 @@ class LLMSelector(ActionSelector):
                 )
                 if arguments.keys() - fields:
                     raise ValueError
-                if name == "tap_element" and arguments.get("index") not in tap_indices:
+                if name == "tap_element" and (index := arguments.get("index")) not in tap_indices:
+                    if type(index) is int:
+                        error = render_prompt(
+                            "assets/prompts/llm/untappable_element.jinja2", index=index
+                        )
                     raise ValueError
                 dispatch_arguments = (
                     {key: value for key, value in arguments.items() if key != "output"}

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Tell models to scroll before tapping off-screen elements and explain rejected element indices in retry hints.
 - Give CAPTCHA checks that are still loading up to five waits before asking for help.
 
 ## 0.2.4

@@ -230,6 +230,27 @@ def test_fast_agent_examples_use_registry_tool_signatures(native):
         assert '<invoke name="type">\n<parameter name="text">Team standup</parameter>' in prompt
 
 
+@pytest.mark.parametrize("screenshot_only", [False, True])
+@pytest.mark.parametrize("indexed_tap", [False, True])
+def test_fast_agent_explains_unindexed_rows_only_for_indexed_taps(screenshot_only, indexed_tap):
+    prompt = render_prompt(
+        AgentConfig().system_prompt,
+        platform="android",
+        native_tools=True,
+        parallel_tools=False,
+        screenshot_only=screenshot_only,
+        vision=True,
+        tool_descriptions="",
+        available_tools={"tap_element"} if indexed_tap else {"tap"},
+    )
+    guidance = (
+        "Lines starting with `-` have no index and cannot be tapped now, for example if the "
+        "element is off-screen or disabled. Scroll to bring an off-screen element into view "
+        "and never guess an index."
+    )
+    assert (guidance in prompt) == (indexed_tap and not screenshot_only)
+
+
 @pytest.mark.parametrize(
     ("tools", "expectation"),
     [
