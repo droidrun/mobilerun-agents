@@ -154,21 +154,31 @@ class LLMSelector(ActionSelector):
                 has_coordinate_tools=bool(coordinates.intersection(by_name)),
                 has_indexed_tools=bool(indexed.intersection(by_name)),
             )
-        text = render_prompt(
-            decision.llm_request_prompt,
-            state=screen,
-            device_context=snapshot.model_dump(mode="json", include={"device_context"})[
-                "device_context"
-            ],
-            repair=state.repair,
-        )
-        text = text or "Current screen unavailable."
+        context = chat_messages(await memory.read(ctx, vision=self.vision != "off", selector="llm"))
+        live_blocks = context.pop().blocks if context and context[-1].role == "user" else []
+        user_parts = [block.text for block in live_blocks if block.block_type == "text"]
         if previous := self._previous_action_feedback(state):
-            text = f"{previous}\n{text}"
-        user = ChatMessage(role="user", content=text)
+            user_parts.append(previous)
+        device_context = snapshot.model_dump(mode="json", include={"device_context"})[
+            "device_context"
+        ]
+
+        def request_text(repair: str | None) -> str:
+            observation = render_prompt(
+                decision.llm_request_prompt,
+                state=screen,
+                device_context=device_context,
+                repair=repair,
+            )
+            return "\n".join([*user_parts, observation or "Current screen unavailable."])
+
+        text = request_text(None)
+        user = ChatMessage(
+            role="user", content=request_text(state.repair) if state.repair else text
+        )
+        user.blocks.extend(block for block in live_blocks if block.block_type != "text")
         if image.data:
             user.blocks.append(ImageBlock(image=image.data))
-        context = chat_messages(await memory.read(ctx, vision=self.vision != "off", selector="llm"))
         system_message = ChatMessage(role="system", content=system)
         if context and context[0].role == "system":
             # Native adapters expect a single textual system message. Prior-screen

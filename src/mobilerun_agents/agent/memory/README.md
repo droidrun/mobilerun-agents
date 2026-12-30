@@ -4,8 +4,11 @@
 `Memory.from_defaults(memory_blocks=…, token_limit=…, chat_history_token_ratio=…, insert_method=…)`.
 
 **What belongs here / what doesn't:** Blocks render from live workflow state.
-When the executor workflow accepts a selection from the LLM, it stores the
-user prompt and the assistant's thought. Native Chat Completions stores tool
+The executor puts live blocks in the newest user message and replays its
+text unchanged after acceptance, excluding retry hints and media.
+When history fills up, it replaces older user messages with a short placeholder
+until half the budget is free or only three full screens remain, preserving
+thoughts, calls and receipts unless whole turns still need to be evicted. Native Chat Completions stores tool
 calls with fresh IDs and matching receipts. Other LLM paths store calls as
 text. The decision selector also reads earlier calls as text. Chat history
 excludes screenshots and provider tool-call IDs.
@@ -124,7 +127,7 @@ workflow `Context` to read or edit live state.
 - Under pressure, LlamaIndex sorts positive priorities in ascending order and
   calls `atruncate` on priority 1 before priority 2, even though its documentation
   calls 1 the highest priority. Retained blocks render in their configured order.
-- `InsertMethod.USER` prepends block content to the latest user message. If there
+- For direct reads, `InsertMethod.USER` prepends block content to the latest user message. If there
   is no user message, it appends a new one.
 - A block can return a `TextBlock` and an `ImageBlock` together. The default template
   preserves URL-backed images (the tested case) and handles paths, but omits

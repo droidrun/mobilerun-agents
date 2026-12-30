@@ -29,7 +29,6 @@ from mobilerun_agents.agent.action_selector.llm.memory import LlamaIndexPromptMe
 from mobilerun_agents.agent.action_selector.llm.models import Capabilities, NativeToolAPI
 from mobilerun_agents.agent.events import Detail, Observed
 from mobilerun_agents.agent.logs import ConsoleLog
-from mobilerun_agents.agent.memory import read_memory
 from mobilerun_agents.agent.memory.memory import RunMemory
 from mobilerun_agents.agent.models.selection import ChatTurn, SelectedCall
 from mobilerun_agents.agent.operators.consumers import prepare_tools
@@ -137,20 +136,135 @@ async def test_indexed_tap_eligibility_agrees_between_selectors_and_dispatch(
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize("api", ["chat_completions", "responses", "xml"])
+async def test_requests_keep_previous_messages_as_prefix(api):
+    requests = []
+
+    class Chat(LLMSelector):
+        @property
+        def supports_native_tool_calls(self):
+            return api != "xml"
+
+        @property
+        def native_tool_api(self):
+            return api
+
+        async def _achat(self, messages, **kwargs):
+            requests.append(messages)
+            if api == "xml":
+                return ChatResponse(
+                    message=ChatMessage(
+                        role="assistant",
+                        content='<function_calls><invoke name="wait"></invoke></function_calls>',
+                    )
+                )
+            call = ToolCallBlock(tool_name="wait", tool_call_id="reply", tool_kwargs={})
+            return ChatResponse(message=ChatMessage(role="assistant", blocks=[call]))
+
+    turn = _wait_turn("Find order", ScreenView(formatted_text="Inbox"))
+    turn.memory = RunMemory.for_executor(MobileConfig(), "android")
+    try:
+        for step in (1, 2, 3):
+            turn.state.actions.append(
+                ActionRecord(
+                    step=step,
+                    action=Action("wait", {}, "tool"),
+                    call_id=str(step),
+                    ok=True,
+                    summary=f"Result {step}",
+                    before=turn.state.current,
+                    screen_changed=False,
+                )
+            )
+            selection = await turn.select(Chat("off"))
+            await LlamaIndexPromptMemory(turn.memory).commit(
+                selection.chat_turn, enforce_budget=True
+            )
+        for previous, current in zip(requests[:-1], requests[1:], strict=True):
+            assert current[: len(previous)] == previous
+        for step, messages in enumerate(requests, 1):
+            text = messages[-1].content
+            assert text.count("<goal>") == text.count("Find order") == 1
+            assert text.count("<last_step>") == text.count(f"Result {step}") == 1
+            assert "Inbox" in text
+        assert requests[-1][-1].content.count("<progress>") == 1
+    finally:
+        await turn.memory.aclose()
+
+
+@pytest.mark.anyio
+async def test_large_screens_keep_thoughts_and_calls_across_history_compaction():
+    class Chat(LLMSelector):
+        supports_native_tool_calls = True
+        native_tool_api = "chat_completions"
+
+        async def _achat(self, messages, **kwargs):
+            self.request = messages
+            return ChatResponse(
+                message=ChatMessage(
+                    role="assistant",
+                    blocks=[
+                        TextBlock(text=f"Thought {step}"),
+                        ToolCallBlock(tool_name="wait", tool_call_id="reply", tool_kwargs={}),
+                    ],
+                )
+            )
+
+    turn = _wait_turn()
+    turn.memory = RunMemory.for_executor(MobileConfig(), "android")
+    turn.memory.tokenizer_fn = str.split
+    prompt = LlamaIndexPromptMemory(turn.memory)
+    chat = Chat("off")
+    previous = []
+    passes = 0
+    try:
+        for step in range(1, 61):
+            screen = ScreenView(formatted_text=f"Screen #{step} " + "row " * 2100)
+            turn.observe(StepSnapshot(ui=screen))
+            selection = await turn.select(chat)
+            request = chat.request
+            if request[: len(previous)] != previous:
+                passes += 1
+                history = request[1:-1]
+                assert turn.memory._estimate_token_count(history) <= 17_500
+                assert len(history) == 3 * (step - 1)
+                for index in range(1, len(previous)):
+                    if request[index] != previous[index]:
+                        assert previous[index].role == "user"
+                        assert request[index].content == "Earlier screen omitted."
+                for number, user in enumerate(history[-9::3], step - 3):
+                    assert f"Screen #{number} " in user.content
+                for assistant, receipt in zip(history[1::3], history[2::3], strict=True):
+                    call = assistant.blocks[-1]
+                    assert call.tool_name == "wait"
+                    assert receipt.role == "tool"
+                    assert receipt.additional_kwargs["tool_call_id"] == call.tool_call_id
+            previous = request
+            await prompt.commit(selection.chat_turn, enforce_budget=True)
+        assert 1 <= passes <= 8
+        assert request[1].content == "Earlier screen omitted."
+        assert request[2].content == "Thought 1"
+    finally:
+        await turn.memory.aclose()
+
+
+@pytest.mark.anyio
 async def test_executor_request_renders_default_memory_order():
     class Chat(LLMSelector):
         async def _achat(self, messages, **kwargs):
-            system, memory, step = messages
-            assert [message.role for message in messages] == ["system", "user", "user"]
+            system, step = messages
+            assert [message.role for message in messages] == ["system", "user"]
             assert "Mobilerun" in system.content
-            assert re.findall(r"^<(\w+)>$", memory.content, re.M) == [
+            assert re.findall(r"^<(\w+)>$", step.content, re.M) == [
                 "memory",
                 "setup",
                 "goal",
                 "last_step",
                 "app_cards",
             ]
-            assert "Inbox (current observation)" not in memory.content
+            assert step.content.index("</memory>") < step.content.index(
+                "Inbox (current observation)"
+            )
             assert "Inbox (current observation)" in step.content
             return ChatResponse(
                 message=ChatMessage(
@@ -219,19 +333,20 @@ async def test_llm_replays_text_turns_without_images_or_unmatched_native_calls(i
             await LlamaIndexPromptMemory(turn.memory).commit(
                 selection.chat_turn, enforce_budget=False
             )
-        stored = await read_memory(turn.memory, turn.ctx)
+        stored = await turn.memory.aget_all()
         assert [msg.role for msg in stored] == ["user", "assistant"] * 3
         assert [msg.content for msg in stored[1::2]] == [
             "Thought 1\nwait({})",
             "Thought 2\nwait({})",
             "Thought 3\nwait({})",
         ]
-        assert all(f"Screen hint {step}" in msg.content for step, msg in enumerate(stored[::2], 1))
+        assert all("Screen hint" not in msg.content for msg in stored[::2])
         assert all(isinstance(block, TextBlock) for msg in stored for block in msg.blocks)
 
         system, user1, assistant1, user2, assistant2, current = requests[2]
         assert "<goal>" in user2.content and "Find order" in user2.content
-        assert "Screen hint 1" in user1.content and "Screen hint 2" in user2.content
+        assert "Screen hint 3" in current.content
+        assert "Screen hint" not in user1.content + user2.content
         assert isinstance(current.blocks[-1], ImageBlock)
         assert all(isinstance(block, TextBlock) for msg in requests[2][:-1] for block in msg.blocks)
         for message in (assistant1, assistant2):
@@ -317,9 +432,8 @@ async def test_chat_completions_replays_calls_and_matching_receipts(image, visio
             "assistant",
             "tool",
         ]
-        assert "Screen hint 1" in history[0]["content"]
-        assert "Screen hint 2" in history[3]["content"]
-        assert "Screen hint 3" in history[7]["content"]
+        assert all("Screen hint" not in history[i]["content"] for i in (0, 3, 7))
+        assert all("Find order" in history[i]["content"] for i in (0, 3, 7))
         assert [history[i]["content"] for i in (1, 4, 8)] == [
             "Check the screen.",
             "Keep the label.",
@@ -355,7 +469,8 @@ async def test_llm_keeps_native_media_from_configured_memory():
 
     class Chat(LLMSelector):
         async def _achat(self, messages, **kwargs):
-            assert messages[-2].blocks == [TextBlock(text="Reference audio"), audio]
+            assert messages[-1].content.startswith("Reference audio\n")
+            assert messages[-1].blocks[-1] == audio
             return ChatResponse(
                 message=ChatMessage(
                     role="assistant",
@@ -402,7 +517,7 @@ async def test_llm_chat_history_contains_selected_tool_arguments():
         assert await memory.aget_all() == []
         assert selected.chat_turn is not None
         assert declared in selected.chat_turn.assistant
-        assert declared in selected.chat_turn.user
+        assert declared not in selected.chat_turn.user
     finally:
         await memory.aclose()
 
@@ -619,11 +734,13 @@ async def test_llm_uses_vision_specific_inputs_and_tools(vision, tool, has_image
         async def _achat(self, messages, **kwargs):
             assert any(isinstance(block, ImageBlock) for block in messages[-1].blocks) is has_image
             assert ("screen" in messages[-1].content) is (vision != "only") or has_image
-            assert messages[-2].content == "checked settings"
-            assert [message.role for message in messages] == ["system", "user", "user"]
+            assert messages[-1].content.startswith("checked settings\n")
+            assert [message.role for message in messages] == ["system", "user"]
             assert "retry here" in messages[-1].content
             assert "63" in messages[-1].content
-            assert any(isinstance(block, ImageBlock) for block in messages[-2].blocks) is has_image
+            assert sum(isinstance(block, ImageBlock) for block in messages[-1].blocks) == (
+                2 if has_image else 0
+            )
             args = (
                 '<parameter name="index">1</parameter>'
                 if tool == "tap_element"

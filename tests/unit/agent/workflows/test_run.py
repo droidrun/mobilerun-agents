@@ -777,7 +777,7 @@ def test_llm_sees_earlier_tool_result_on_step_three(tmp_path, monkeypatch, nativ
         run(tmp_path, monkeypatch, [], [], selector=selector, tools=[lookup_order])
     )
     assert result.status.success
-    step_three = "\n".join(message.content for message in selector.requests[2])
+    step_three = selector.requests[2][-1].content
     assert step_three.count("lookup_order({}) · ok=true: A-1742") == 1
 
 
@@ -811,8 +811,8 @@ def test_llm_response_repairs_on_same_observation(tmp_path, monkeypatch, reply, 
     (feedback,) = [event.reason for event in events if isinstance(event, Repaired)]
     assert feedback.startswith(reason)
     assert state.repair is None
-    assert [message.role for message in selector.requests[1]] == ["system", "user", "user"]
-    assert reason not in selector.requests[1][-2].content
+    assert [message.role for message in selector.requests[1]] == ["system", "user"]
+    assert reason not in selector.requests[1][-1].content.split("</memory>")[0]
     assert f"<repair>{feedback}</repair>" in selector.requests[1][-1].content
 
 
@@ -907,7 +907,7 @@ def test_workflow_commits_only_accepted_llm_turns(tmp_path, monkeypatch):
     )
     assert result.status.success
     assert [len(messages) for messages in selector.stored] == [0, 0, 2]
-    assert "Call exactly one tool" in selector.stored[2][0].content
+    assert "Call exactly one tool" not in selector.stored[2][0].content
 
 
 @pytest.mark.anyio
@@ -1035,10 +1035,10 @@ def test_structural_screen_change_is_live_model_context(
     )
     assert result.status.success and state.actions[0].screen_changed is changed
     assert phone.captures == 0 and selector.captures_at_entry == [0, 0]
-    assert not selector.requests[0][-1].content.startswith("Previous action")
-    assert selector.requests[1][-1].content.splitlines()[0] == line
-    assert "<last_step>" in selector.requests[1][-3].content
-    assert "Screen changed:" in selector.requests[1][-3].content
+    assert "Previous action" not in selector.requests[0][-1].content
+    assert line in selector.requests[1][-1].content.splitlines()
+    assert "<last_step>" in selector.requests[1][-1].content
+    assert "Screen changed:" in selector.requests[1][-1].content
     assert selector.requests[1][-2].content == 'write({"text": "hello"})'
 
 
