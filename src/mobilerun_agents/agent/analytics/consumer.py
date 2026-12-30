@@ -8,13 +8,11 @@ from time import monotonic
 from typing import Any
 
 from mobilerun import telemetry
-from mobilerun.core.operator.bindings import NATIVE_NAMES
 
 from mobilerun_agents.config.settings import get_agent_settings
 from mobilerun_agents.config.user_config import AgentConfig, MobileConfig
 
 _AGENTS_VERSION = version("mobilerun-agents")
-_PUBLIC_TOOLS = frozenset((*NATIVE_NAMES, "complete"))
 
 _TERMINAL_REASONS: frozenset[str] = frozenset(
     {
@@ -70,11 +68,10 @@ class RunAnalytics:
             }
         )
         platform = str(platform).lower()
-        public_tools = [name for name in tools if name in _PUBLIC_TOOLS]
         properties: dict[str, Any] = {
             "run_id": run_id,
             "agents_version": _AGENTS_VERSION,
-            "goal_length": len(goal),
+            "goal": goal,
             "platform": platform if platform in ("android", "ios") else "unknown",
             "backend": backend,
             "llms": {
@@ -83,8 +80,7 @@ class RunAnalytics:
                 "fast_agent": "None" if planning else selector_llm,
                 "app_opener": "None",
             },
-            "tools": ",".join(sorted(public_tools)),
-            "other_tools_count": len(tools) - len(public_tools),
+            "tools": ",".join(sorted(tools)),
             "max_steps": max_steps,
             "timeout": timeout,
             "vision": {

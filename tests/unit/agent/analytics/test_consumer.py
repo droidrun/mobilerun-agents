@@ -70,7 +70,7 @@ async def test_visit_and_finish_events_keep_run_id_and_flush_off_loop(monkeypatc
     monkeypatch.setenv("MOBILERUN_FINALIZE_TELEMETRY_SECONDS", "1.25")
     properties = {
         "agents_version": "1.2.3",
-        "goal_length": 15,
+        "goal": "Find réglages 🔎",
         "platform": "unknown",
         "backend": None,
         "llms": {
@@ -79,8 +79,7 @@ async def test_visit_and_finish_events_keep_run_id_and_flush_off_loop(monkeypatc
             "fast_agent": "FakeLLM",
             "app_opener": "None",
         },
-        "tools": "complete,tap,wait",
-        "other_tools_count": 3,
+        "tools": "complete,local_lookup,note,sample__status,tap,wait",
         "max_steps": 10,
         "timeout": 30.0,
         "vision": {"manager": False, "executor": False, "fast_agent": True},
