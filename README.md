@@ -90,7 +90,8 @@ Everything you pass adds to the phone's standard actions. Name single phone acti
 
 Pass `request_user_action(ask)` to either built-in operator. The run waits for your host
 function to return, then reads the screen again. For a check that only shows a
-spinner or says "checking", the agent waits once before asking for help. Raise
+spinner or says "checking", the agent checks again after each of up to five waits,
+aiming for about 20 seconds total before asking for help. Raise
 `StopRun` to end the run.
 This tool asks for help and grants no permissions.
 

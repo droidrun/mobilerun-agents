@@ -34,6 +34,18 @@ async def test_only_captcha_is_available(action):
 
 
 @pytest.mark.anyio
+async def test_captcha_tool_describes_when_to_wait_and_ask(action):
+    turn, _ = action
+    description = turn.registry.by_name["request_user_action"].metadata.description
+    description = " ".join(description.split())
+    assert "read the screen again after each wait" in description
+    assert "up to five waits and aim for about 20 seconds total" in description
+    assert "Continue without asking if the check clears" in description
+    assert "still there after the fifth wait, call this tool alone" in description
+    assert "Never solve, tap or retry the check" in description
+
+
+@pytest.mark.anyio
 async def test_ask_failure_stops_run_without_package(action):
     turn, ask = action
     failure = ValueError("unavailable")

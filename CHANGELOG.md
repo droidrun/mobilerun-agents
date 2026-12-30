@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Give CAPTCHA checks that are still loading up to five waits before asking for help.
+
 ## 0.2.4
 
 - Give models actionable retry instructions and report executor repair exhaustion in plain language.
