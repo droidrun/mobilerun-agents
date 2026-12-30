@@ -48,7 +48,10 @@ The following context is given to you for analysis:
 {% if screenshot_only %}
 - **ui_state**: Screenshot-only device state and guidance. There is no accessibility tree, indexed UI element list, or element index action; inspect the screenshot and use coordinate tools.
 {% else %}
-- **ui_state**: A list of all currently visible UI elements with their indices. Use this to understand what interactive elements are available on the screen.
+- **ui_state**: A list of UI elements. Use this to understand what interactive elements are available on the screen.
+{% if 'tap_element' in available_tools %}
+  Lines starting with `-` have no index and cannot be tapped now, for example if the element is off-screen or disabled. Scroll to bring an off-screen element into view and never guess an index.
+{% endif %}
 {% endif %}
 {% if vision %}
 - **screenshots**: A visual screenshot of the current screen. Memory may also include the screen before the previous step; note key details you'll need later.

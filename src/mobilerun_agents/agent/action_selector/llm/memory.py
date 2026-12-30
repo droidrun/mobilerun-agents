@@ -5,7 +5,8 @@ from uuid import uuid4
 
 from llama_index.core.base.llms.types import ToolCallBlock
 from llama_index.core.llms import ChatMessage, ImageBlock, TextBlock
-from llama_index.core.memory import Memory
+from llama_index.core.memory import InsertMethod, Memory
+from llama_index.core.storage.chat_store.sql import MessageStatus
 
 from mobilerun_agents.agent.logs.memory import report_memory
 from mobilerun_agents.agent.memory import read_memory
@@ -32,7 +33,24 @@ class LlamaIndexPromptMemory:
         vision: bool = True,
         selector: Literal["jev", "llm"] | None = None,
     ) -> list[PromptMessage]:
-        messages = await read_memory(self._source, ctx)
+        source = self._source
+        match source:
+            case Memory() if selector is not None:
+                # Render live blocks separately without changing the shared memory.
+                # Stored turns contain only user, assistant and tool messages.
+                view = source.model_copy(update={"insert_method": InsertMethod.SYSTEM})
+                messages = await read_memory(view, ctx)
+                if selector == "jev":
+                    for message in messages:
+                        text = message.content or ""
+                        if message.role == "user" and text.startswith("<memory>\n"):
+                            _, end, screen = text.partition("\n</memory>\n")
+                            if end:
+                                message.blocks = [TextBlock(text=screen)]
+                if messages and messages[0].role == "system":
+                    messages.append(ChatMessage(role="user", blocks=messages.pop(0).blocks))
+            case _:
+                messages = await read_memory(source, ctx)
         if selector == "jev":
             messages = [message for message in messages if message.role != "tool"]
             for index, message in enumerate(messages):
@@ -109,8 +127,34 @@ class LlamaIndexPromptMemory:
                     additional_kwargs={"tool_call_id": call_id},
                 )
             )
-        if enforce_budget:
+        history_limit = source.token_limit * source.chat_history_token_ratio
+        tokens = source._estimate_token_count(messages)
+        omitted = render_prompt("assets/prompts/llm/earlier_screen.jinja2")
+        if enforce_budget and tokens > history_limit:
+            messages[0].blocks = [TextBlock(text=omitted)]
             tokens = source._estimate_token_count(messages)
-            if tokens > source.token_limit * source.chat_history_token_ratio:
+            if tokens > history_limit:
                 return
+
+        # Compact before aput_messages can evict whole turns. Keep the two
+        # most recent stored screens only while the remaining history fits.
+        history = await source.aget_all(status=MessageStatus.ACTIVE)
+        total = tokens + source._estimate_token_count(history)
+        if total > history_limit:
+            screens = [message for message in history if message.role == "user"]
+            replacement = source._estimate_token_count(omitted)
+            changed = False
+            for index, screen in enumerate(screens):
+                if index >= len(screens) - 2 and total <= history_limit:
+                    break
+                saved = source._estimate_token_count(screen) - replacement
+                if saved <= 0:
+                    continue
+                screen.blocks = [TextBlock(text=omitted)]
+                changed = True
+                total -= saved
+                if total <= history_limit / 2:
+                    break
+            if changed:
+                await source.aset(history)
         await source.aput_messages(messages)

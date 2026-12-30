@@ -1,6 +1,7 @@
 import asyncio
 import json
 import logging
+import re
 from contextlib import AsyncExitStack
 from dataclasses import asdict
 from io import BytesIO
@@ -776,7 +777,7 @@ def test_llm_sees_earlier_tool_result_on_step_three(tmp_path, monkeypatch, nativ
         run(tmp_path, monkeypatch, [], [], selector=selector, tools=[lookup_order])
     )
     assert result.status.success
-    step_three = "\n".join(message.content for message in selector.requests[2])
+    step_three = selector.requests[2][-1].content
     assert step_three.count("lookup_order({}) · ok=true: A-1742") == 1
 
 
@@ -810,9 +811,62 @@ def test_llm_response_repairs_on_same_observation(tmp_path, monkeypatch, reply, 
     (feedback,) = [event.reason for event in events if isinstance(event, Repaired)]
     assert feedback.startswith(reason)
     assert state.repair is None
-    assert [message.role for message in selector.requests[1]] == ["system", "user", "user"]
-    assert reason not in selector.requests[1][-2].content
+    assert [message.role for message in selector.requests[1]] == ["system", "user"]
+    assert reason not in selector.requests[1][-1].content.split("</memory>")[0]
     assert f"<repair>{feedback}</repair>" in selector.requests[1][-1].content
+
+
+@pytest.mark.parametrize("native", [False, True], ids=["xml", "native"])
+def test_llm_repairs_an_untappable_index_before_executing_a_valid_tap(
+    tmp_path, monkeypatch, native
+):
+    async def get_ui_tree(self, **options):
+        tree = await FakeDriver.get_ui_tree(self, **options)
+        tree["a11y_tree"].append(
+            {
+                "className": "Button",
+                "text": "Next",
+                "isClickable": True,
+                "boundsInScreen": {"left": 10, "top": 220, "right": 30, "bottom": 240},
+            }
+        )
+        return tree
+
+    monkeypatch.setattr(Phone, "get_ui_tree", get_ui_tree)
+    selector = chat_selector("off", native=native)
+    if native:
+        replies = [
+            ChatMessage(
+                role="assistant", blocks=[ToolCallBlock(tool_name=name, tool_kwargs=arguments)]
+            )
+            for name, arguments in [
+                ("tap_element", {"index": 168}),
+                ("tap_element", {"index": 1}),
+                ("complete", {"success": True, "message": "done"}),
+            ]
+        ]
+    else:
+        replies = [
+            '<invoke name="tap_element"><parameter name="index">168</parameter></invoke>',
+            '<invoke name="tap_element"><parameter name="index">1</parameter></invoke>',
+            '<invoke name="complete"><parameter name="success">true</parameter>'
+            '<parameter name="message">done</parameter></invoke>',
+        ]
+    selector.replies = iter(replies)
+
+    result, _, _, phone, _ = asyncio.run(
+        run(tmp_path, monkeypatch, [], [], selector=selector, has_tree=True)
+    )
+
+    assert result.status.success
+    hints = re.findall(r"<repair>(.*?)</repair>", selector.requests[1][-1].content)
+    assert hints == [
+        "Element index 168 is not tappable on the current screen. Use only a listed index. "
+        "If the target has no index because it is off-screen, scroll first. Never guess an index."
+    ]
+    assert [(args, kwargs) for name, args, kwargs in phone.calls if name == "tap"] == [
+        ((20, 30), {})
+    ]
 
 
 def test_workflow_commits_only_accepted_llm_turns(tmp_path, monkeypatch):
@@ -853,7 +907,7 @@ def test_workflow_commits_only_accepted_llm_turns(tmp_path, monkeypatch):
     )
     assert result.status.success
     assert [len(messages) for messages in selector.stored] == [0, 0, 2]
-    assert "Call exactly one tool" in selector.stored[2][0].content
+    assert "Call exactly one tool" not in selector.stored[2][0].content
 
 
 @pytest.mark.anyio
@@ -981,10 +1035,10 @@ def test_structural_screen_change_is_live_model_context(
     )
     assert result.status.success and state.actions[0].screen_changed is changed
     assert phone.captures == 0 and selector.captures_at_entry == [0, 0]
-    assert not selector.requests[0][-1].content.startswith("Previous action")
-    assert selector.requests[1][-1].content.splitlines()[0] == line
-    assert "<last_step>" in selector.requests[1][-3].content
-    assert "Screen changed:" in selector.requests[1][-3].content
+    assert "Previous action" not in selector.requests[0][-1].content
+    assert line in selector.requests[1][-1].content.splitlines()
+    assert "<last_step>" in selector.requests[1][-1].content
+    assert "Screen changed:" in selector.requests[1][-1].content
     assert selector.requests[1][-2].content == 'write({"text": "hello"})'
 
 
