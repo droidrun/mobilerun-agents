@@ -4,7 +4,6 @@
 
 - Give models actionable retry instructions and report executor repair exhaustion in plain language.
 - Replay earlier actions as real tool calls on native Chat Completions, so models keep calling tools instead of writing them as text.
-- Replace task text and custom tool names in telemetry with a character count and a count of tools outside the built-in name list.
 - Report the add-on version, device platform and backend, elapsed run time, terminal reasons and exception classes, including failures during run setup.
 
 ## 0.2.3

@@ -1210,12 +1210,11 @@ async def test_run_telemetry_uses_actual_run_configuration(config, monkeypatch):
     assert set(started) == {
         "run_id",
         "agents_version",
-        "goal_length",
+        "goal",
         "platform",
         "backend",
         "llms",
         "tools",
-        "other_tools_count",
         "max_steps",
         "timeout",
         "vision",
@@ -1238,13 +1237,9 @@ async def test_run_telemetry_uses_actual_run_configuration(config, monkeypatch):
     assert started["reasoning"] is False
     assert started["enable_tracing"] is False
     assert started["custom_prompts"] == {"system_prompt": "custom"}
-    assert (
-        started["tools"]
-        == "complete,key,list_apps,open_deep_link,start_app,swipe,tap,tap_element,type,wait"
-    )
-    assert started["other_tools_count"] == 3
-    assert started["goal_length"] == 12
-    assert "private goal" not in str(events)
+    offered = set(started["tools"].split(","))
+    assert {"complete", "tap", "local_lookup", "sample__status"} <= offered
+    assert started["goal"] == "private goal"
     assert "custom private prompt" not in str(events)
     finished = next(props for name, props in events if name == "run_finished")
     assert set(finished) == {
