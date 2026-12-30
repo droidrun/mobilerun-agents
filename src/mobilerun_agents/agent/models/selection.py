@@ -16,7 +16,6 @@ class SelectedCall(BaseModel):
 
 @dataclass(frozen=True)
 class ChatTurn:
-    user: str = field(repr=False)
     assistant: str = field(repr=False)
     calls: tuple[SelectedCall, ...] = field(default=(), repr=False)
 

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Keep earlier thoughts and tool calls in a smaller chat history by omitting past screens.
 - Tell models to scroll before tapping off-screen elements and explain rejected element indices in retry hints.
 - Give CAPTCHA checks that are still loading up to five waits before asking for help.
 

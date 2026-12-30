@@ -265,12 +265,12 @@ class LLMSelector(ActionSelector):
             raise InvalidResponse(error)
         thought = parsed.thought or None
         if self.supports_native_tool_calls and self.native_tool_api == "chat_completions":
-            chat_turn = ChatTurn(user=text, assistant=thought or "", calls=tuple(calls))
+            chat_turn = ChatTurn(assistant=thought or "", calls=tuple(calls))
         else:
             # Keep text replay for protocols without self-contained call history.
             assistant = [thought] if thought else []
             assistant.extend(format_tool_call(call.tool_name, call.tool_kwargs) for call in calls)
-            chat_turn = ChatTurn(user=text, assistant="\n".join(assistant))
+            chat_turn = ChatTurn(assistant="\n".join(assistant))
         return Selection(calls=calls, thought=thought, chat_turn=chat_turn)
 
     @abstractmethod

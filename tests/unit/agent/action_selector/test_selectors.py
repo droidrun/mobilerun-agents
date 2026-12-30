@@ -184,6 +184,54 @@ async def test_executor_request_renders_default_memory_order():
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize("steps", [3, 40])
+async def test_llm_keeps_earlier_thoughts_and_calls_without_their_screens(steps):
+    requests = []
+
+    class Chat(LLMSelector):
+        async def _achat(self, messages, **kwargs):
+            requests.append(messages)
+            return ChatResponse(
+                message=ChatMessage(
+                    role="assistant",
+                    content=(
+                        f"Thought {len(requests)}. <function_calls>"
+                        '<invoke name="wait"></invoke></function_calls>'
+                    ),
+                )
+            )
+
+    turn = _wait_turn()
+    config = MobileConfig(
+        memory=MemoryConfig.model_validate({"token_limit": 14_000, "executor": {"blocks": []}})
+    )
+    turn.memory = RunMemory.for_executor(config, "android")
+    turn.memory.tokenizer_fn = str.split
+    selector = Chat("off")
+    prompt = LlamaIndexPromptMemory(turn.memory)
+    try:
+        for step in range(1, steps + 1):
+            ui = ScreenView(formatted_text=f"Screen marker {step}. " + "large screen " * 300)
+            turn.observe(StepSnapshot(ui=ui))
+            selection = await turn.select(selector)
+            assert selection.chat_turn is not None
+            await prompt.commit(selection.chat_turn, enforce_budget=True)
+
+        assert "Screen marker 1." in requests[0][-1].content
+        history = requests[-1][1:-1]
+        assert [message.content for message in history[:4]] == [
+            "Earlier screen omitted.",
+            "Thought 1.\nwait({})",
+            "Earlier screen omitted.",
+            "Thought 2.\nwait({})",
+        ]
+        assert all("Screen marker 1." not in message.content for message in history)
+        assert "large screen" in requests[-1][-1].content
+    finally:
+        await turn.memory.aclose()
+
+
+@pytest.mark.anyio
 @pytest.mark.parametrize("api", ["responses", "anthropic", "gemini"])
 async def test_llm_replays_text_turns_without_images_or_unmatched_native_calls(image, api):
     requests = []
@@ -226,12 +274,15 @@ async def test_llm_replays_text_turns_without_images_or_unmatched_native_calls(i
             "Thought 2\nwait({})",
             "Thought 3\nwait({})",
         ]
-        assert all(f"Screen hint {step}" in msg.content for step, msg in enumerate(stored[::2], 1))
+        assert all("Earlier screen omitted." in msg.content for msg in stored[::2])
         assert all(isinstance(block, TextBlock) for msg in stored for block in msg.blocks)
 
         system, user1, assistant1, user2, assistant2, current = requests[2]
         assert "<goal>" in user2.content and "Find order" in user2.content
-        assert "Screen hint 1" in user1.content and "Screen hint 2" in user2.content
+        assert user1.content == "Earlier screen omitted."
+        assert "Earlier screen omitted." in user2.content
+        assert all("Screen hint" not in msg.content for msg in (user1, user2))
+        assert "Screen hint 3" in current.content
         assert isinstance(current.blocks[-1], ImageBlock)
         assert all(isinstance(block, TextBlock) for msg in requests[2][:-1] for block in msg.blocks)
         for message in (assistant1, assistant2):
@@ -317,9 +368,10 @@ async def test_chat_completions_replays_calls_and_matching_receipts(image, visio
             "assistant",
             "tool",
         ]
-        assert "Screen hint 1" in history[0]["content"]
-        assert "Screen hint 2" in history[3]["content"]
-        assert "Screen hint 3" in history[7]["content"]
+        assert history[0]["content"] == "Earlier screen omitted."
+        assert history[3]["content"] == "Earlier screen omitted."
+        assert "Earlier screen omitted." in history[7]["content"]
+        assert all("Screen hint" not in history[i]["content"] for i in (0, 3, 7))
         assert [history[i]["content"] for i in (1, 4, 8)] == [
             "Check the screen.",
             "Keep the label.",
@@ -402,7 +454,6 @@ async def test_llm_chat_history_contains_selected_tool_arguments():
         assert await memory.aget_all() == []
         assert selected.chat_turn is not None
         assert declared in selected.chat_turn.assistant
-        assert declared in selected.chat_turn.user
     finally:
         await memory.aclose()
 
@@ -436,7 +487,6 @@ async def test_vault_selection_preserves_other_calls_in_chat_history():
         selection = await turn.select(Chat("off"))
         assert selection.calls[-1].tool_kwargs == {parameter: marker}
         assert selection.chat_turn is not None
-        assert marker in selection.chat_turn.user
         assert marker in selection.chat_turn.assistant
         assert name in selection.chat_turn.assistant
     finally:
@@ -447,9 +497,14 @@ async def test_vault_selection_preserves_other_calls_in_chat_history():
 @pytest.mark.parametrize(
     "token_limit,turn_kwargs,expected",
     [
-        pytest.param(20, {}, ["screen 2", "thought 2", "screen 3", "thought 3"], id="text"),
         pytest.param(
-            62,
+            24,
+            {},
+            ["Earlier screen omitted.", "thought 2", "Earlier screen omitted.", "thought 3"],
+            id="text",
+        ),
+        pytest.param(
+            64,
             {
                 "calls": (
                     SelectedCall(
@@ -460,7 +515,7 @@ async def test_vault_selection_preserves_other_calls_in_chat_history():
                 ),
             },
             [
-                "screen 3",
+                "Earlier screen omitted.",
                 "thought 3",
                 "Call recorded. The next message shows the current screen.",
             ],
@@ -487,7 +542,7 @@ async def test_chat_history_evicts_oldest_turns_using_configured_token_share(
     try:
         for step in (1, 2, 3):
             await prompt.commit(
-                ChatTurn(user=f"screen {step}", assistant=f"thought {step}", **turn_kwargs),
+                ChatTurn(assistant=f"thought {step}", **turn_kwargs),
                 enforce_budget=True,
             )
         assert [msg.content for msg in await memory.aget()] == expected
@@ -499,7 +554,7 @@ async def test_chat_history_evicts_oldest_turns_using_configured_token_share(
 async def test_chat_history_admission_counts_native_call_arguments():
     config = MobileConfig(
         memory=MemoryConfig.model_validate(
-            {"token_limit": 30, "chat_history_ratio": 0.5, "executor": {"blocks": []}}
+            {"token_limit": 40, "chat_history_ratio": 0.5, "executor": {"blocks": []}}
         )
     )
     memory = RunMemory.for_executor(config, "android")
@@ -507,7 +562,6 @@ async def test_chat_history_admission_counts_native_call_arguments():
     try:
         await LlamaIndexPromptMemory(memory).commit(
             ChatTurn(
-                user="screen",
                 assistant="thought",
                 calls=(
                     SelectedCall(
@@ -541,7 +595,6 @@ async def test_jev_reads_native_turn_as_thought_and_call_text(thought, expected)
     try:
         await prompt.commit(
             ChatTurn(
-                user="Find the label.",
                 assistant=thought,
                 calls=(
                     SelectedCall(
@@ -555,7 +608,7 @@ async def test_jev_reads_native_turn_as_thought_and_call_text(thought, expected)
         )
         history = await prompt.read(turn.ctx, vision=False, selector="jev")
         assert [(msg.role, msg.content) for msg in history] == [
-            ("user", "Find the label."),
+            ("user", "Earlier screen omitted."),
             ("assistant", expected),
         ]
     finally:

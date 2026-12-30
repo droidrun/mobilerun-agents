@@ -907,7 +907,7 @@ def test_workflow_commits_only_accepted_llm_turns(tmp_path, monkeypatch):
     )
     assert result.status.success
     assert [len(messages) for messages in selector.stored] == [0, 0, 2]
-    assert "Call exactly one tool" in selector.stored[2][0].content
+    assert selector.stored[2][0].content == "Earlier screen omitted."
 
 
 @pytest.mark.anyio

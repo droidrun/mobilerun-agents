@@ -95,7 +95,10 @@ class LlamaIndexPromptMemory:
         source = self._source
         assistant_text = None if turn.calls and not turn.assistant else turn.assistant
         assistant = ChatMessage(role="assistant", content=assistant_text)
-        messages = [ChatMessage(role="user", content=turn.user), assistant]
+        user = ChatMessage(
+            role="user", content=render_prompt("assets/prompts/llm/earlier_screen_omitted.jinja2")
+        )
+        messages = [user, assistant]
         for call in turn.calls:
             call_id = f"call_{uuid4().hex}"
             block = ToolCallBlock(

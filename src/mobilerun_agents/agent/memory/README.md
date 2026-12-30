@@ -4,9 +4,11 @@
 `Memory.from_defaults(memory_blocks=…, token_limit=…, chat_history_token_ratio=…, insert_method=…)`.
 
 **What belongs here / what doesn't:** Blocks render from live workflow state.
-When the executor workflow accepts a selection from the LLM, it stores the
-user prompt and the assistant's thought. Native Chat Completions stores tool
-calls with fresh IDs and matching receipts. Other LLM paths store calls as
+When the executor workflow accepts a selection from the LLM, it stores a fixed
+user message indicating that the earlier screen was omitted, followed by the
+assistant's thought. The live request carries the current screen and any retry
+hint. Native Chat Completions stores tool calls with fresh IDs and matching
+receipts. Other LLM paths store calls as
 text. The decision selector also reads earlier calls as text. Chat history
 excludes screenshots and provider tool-call IDs.
 Tool arguments, thoughts and screen text can contain sensitive values; the agent
