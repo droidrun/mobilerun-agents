@@ -1,10 +1,10 @@
 # Changelog
 
-## Unreleased
+## 0.2.4
 
 - Give models actionable retry instructions and report executor repair exhaustion in plain language.
 - Replay earlier actions as real tool calls on native Chat Completions, so models keep calling tools instead of writing them as text.
-- Report the add-on version, device platform and backend, elapsed run time, terminal reasons and exception classes, including failures during run setup.
+- Add more details about failed runs to usage telemetry. Set `DO_NOT_TRACK=1` to opt out.
 
 ## 0.2.3
 
