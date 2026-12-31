@@ -79,5 +79,7 @@ Set `macro_file` at construction to pass a separate goal to `do` for
 optional structured output extraction after replay. That goal is not used for
 step repair.
 
+Macro repair keeps the supplied agent's native selection and blocks extension and resource calls. Schema-3 macros can still use `vault.type_secret` with selected Core credentials. Set `mask_screens=True` and `mask_recordings=True` on the macro or its built-in agent to mask the agent's view and macro-owned evidence. A borrowed screen recorder keeps its own mask setting, so pass `resources=[login]` and `mask=True` when creating it.
+
 **Depends on / used by:** Python callers and the CLI use this operator. See
 [agent operators](../agent/operators/README.md) for execution and recording policy.
